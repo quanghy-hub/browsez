@@ -1,6 +1,6 @@
 {
   "name": "@browsez/shared",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Shared core modules, macOS plugins, test-kit and build tools for Browsez extensions",
   "private": true,
   "type": "module",

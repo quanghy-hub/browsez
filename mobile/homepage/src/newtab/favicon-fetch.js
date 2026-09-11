@@ -14,6 +14,15 @@ export function blobToDataUrl(blob) {
 }
 
 /**
+ * Detects Google's generic 16x16 placeholder globe icon returned when a domain
+ * does not have a favicon.
+ */
+export function isPlaceholderGlobe(dataUrl) {
+  if (!dataUrl || typeof dataUrl !== 'string') return false;
+  return dataUrl.length < 1200 && dataUrl.includes('iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9h');
+}
+
+/**
  * Tries each candidate favicon URL in order and resolves with the first
  * successful image data URL along with its source URL.
  *
@@ -31,7 +40,7 @@ export async function fetchFaviconDataUrl(urls) {
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const dataUrl = await blobToDataUrl(await res.blob());
-      if (dataUrl?.startsWith('data:image/')) {
+      if (dataUrl?.startsWith('data:image/') && !isPlaceholderGlobe(dataUrl)) {
         return { dataUrl, sourceUrl: url };
       }
     } catch {

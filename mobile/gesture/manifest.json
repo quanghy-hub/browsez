@@ -1,7 +1,7 @@
 {
     "manifest_version": 3,
     "name": "Gesture",
-    "version": "1.4.6",
+    "version": "1.4.7",
     "description": "Forum layout plus gestures optimized for mobile Chromium browsers (Quetta, Kiwi, Lemur).",
     "icons": {
         "16": "icons/icon16.png",

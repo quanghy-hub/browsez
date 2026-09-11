@@ -43,6 +43,14 @@ Reel.updateBtnPos = function () {
 
   const rect = Reel.getActionAnchorRect(Reel.activeVideo);
   const containerWidth = Reel.container.offsetWidth || 56;
+
+  if (globalThis.BrowsezMedia?.calculateAnchorPosition) {
+    const pos = globalThis.BrowsezMedia.calculateAnchorPosition(rect, containerWidth, 32, { offsetY: 8 });
+    Reel.container.style.top = pos.top + "px";
+    Reel.container.style.left = pos.left + "px";
+    return;
+  }
+
   const top = rect.top + 8 + window.scrollY;
   const left = rect.left + rect.width / 2 - containerWidth / 2 + window.scrollX;
   Reel.container.style.top = top + "px";
@@ -142,6 +150,10 @@ Reel.getActionAnchorRect = function (element) {
 
 Reel.getYoutubeThumbnailAnchor = function (element) {
   if (Reel.platform !== "youtube" || !element?.isConnected) return null;
+  if (globalThis.BrowsezMedia?.getYoutubeThumbnailAnchor) {
+    const anchor = globalThis.BrowsezMedia.getYoutubeThumbnailAnchor(element);
+    if (anchor) return anchor;
+  }
   if (element.matches?.("a.ytp-videowall-still, a#thumbnail, ytd-thumbnail"))
     return element;
 
@@ -154,26 +166,18 @@ Reel.getYoutubeThumbnailAnchor = function (element) {
 
 Reel.isContentElementUnderMouse = function (element) {
   const rect = element.getBoundingClientRect();
-  if (!Reel.isMouseInsideRect(rect) || rect.width <= 50 || rect.height <= 40)
-    return false;
-  const computed = window.getComputedStyle(element);
-  return (
-    computed.display !== "none" &&
-    computed.visibility !== "hidden" &&
-    computed.opacity !== "0"
-  );
+  if (!Reel.isMouseInsideRect(rect)) return false;
+  return globalThis.BrowsezFoundation?.hasVisibleSize
+    ? globalThis.BrowsezFoundation.hasVisibleSize(element, 50, 40)
+    : rect.width > 50 && rect.height > 40;
 };
 
 Reel.isVisibleMediaUnderMouse = function (element) {
   const rect = element.getBoundingClientRect();
-  if (!Reel.isMouseInsideRect(rect) || rect.width <= 50 || rect.height <= 50)
-    return false;
-  const computed = window.getComputedStyle(element);
-  return (
-    computed.display !== "none" &&
-    computed.visibility !== "hidden" &&
-    computed.opacity !== "0"
-  );
+  if (!Reel.isMouseInsideRect(rect)) return false;
+  return globalThis.BrowsezFoundation?.hasVisibleSize
+    ? globalThis.BrowsezFoundation.hasVisibleSize(element, 50, 50)
+    : rect.width > 50 && rect.height > 50;
 };
 
 Reel.isMouseInside = function (element) {
@@ -184,6 +188,9 @@ Reel.isMouseInside = function (element) {
 };
 
 Reel.isMouseInsideRect = function (rect) {
+  if (globalThis.BrowsezMedia?.isPointInsideRect) {
+    return globalThis.BrowsezMedia.isPointInsideRect(Reel.mouseX, Reel.mouseY, rect);
+  }
   return (
     Reel.mouseX >= rect.left &&
     Reel.mouseX <= rect.right &&

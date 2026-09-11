@@ -150,9 +150,100 @@
         "../firefoxz/homepage/src/shared/toast-kit",
         "../firefoxz/gesture/shared/toast-kit",
         "../firefoxz/session/src/shared/toast-kit",
+        "../firefoxz/reel/shared/toast-kit",
         "../mobile/homepage/src/shared/toast-kit",
         "../mobile/gesture/shared/toast-kit",
         "../mobile/session/src/shared/toast-kit"
+      ]
+    },
+    {
+      "module": "worker",
+      "targets": [
+        "../chromez/homepage/worker",
+        "../chromez/session/worker",
+        "../firefoxz/homepage/worker",
+        "../firefoxz/session/worker",
+        "../mobile/homepage/worker",
+        "../mobile/session/worker"
+      ]
+    },
+    {
+      "module": "native-host-reel",
+      "targets": [
+        "../chromez/Reel/host",
+        "../firefoxz/reel/host"
+      ]
+    },
+    {
+      "module": "gesture-core/forum",
+      "targets": [
+        "../chromez/gesture/content/forum",
+        "../firefoxz/gesture/content/forum",
+        "../mobile/gesture/content/forum"
+      ]
+    },
+    {
+      "module": "gesture-core/google-search",
+      "targets": [
+        "../chromez/gesture/content/google-search",
+        "../firefoxz/gesture/content/google-search",
+        "../mobile/gesture/content/google-search"
+      ]
+    },
+    {
+      "module": "gesture-core/inline-translate",
+      "targets": [
+        "../chromez/gesture/content/inline-translate",
+        "../firefoxz/gesture/content/inline-translate",
+        "../mobile/gesture/content/inline-translate"
+      ]
+    },
+    {
+      "module": "gesture-core/quick-search",
+      "targets": [
+        "../chromez/gesture/content/quick-search",
+        "../firefoxz/gesture/content/quick-search",
+        "../mobile/gesture/content/quick-search"
+      ]
+    },
+    {
+      "module": "gesture-core/unblock-copy",
+      "targets": [
+        "../chromez/gesture/content/unblock-copy",
+        "../firefoxz/gesture/content/unblock-copy",
+        "../mobile/gesture/content/unblock-copy"
+      ]
+    },
+    {
+      "module": "gesture-core/video-floating",
+      "targets": [
+        "../chromez/gesture/content/video-floating",
+        "../firefoxz/gesture/content/video-floating",
+        "../mobile/gesture/content/video-floating"
+      ]
+    },
+    {
+      "module": "gesture-core/video-screenshot",
+      "targets": [
+        "../chromez/gesture/content/video-screenshot",
+        "../firefoxz/gesture/content/video-screenshot",
+        "../mobile/gesture/content/video-screenshot"
+      ]
+    },
+    {
+      "module": "gesture-core/youtube-subtitles",
+      "targets": [
+        "../chromez/gesture/content/youtube-subtitles",
+        "../firefoxz/gesture/content/youtube-subtitles",
+        "../mobile/gesture/content/youtube-subtitles"
+      ]
+    },
+    {
+      "module": "homepage-utils",
+      "targets": [
+        "../chromez/homepage/src/shared/utils",
+        "../firefoxz/homepage/src/shared/utils",
+        "../mobile/homepage/src/shared/utils"
       ]
     }
   ]

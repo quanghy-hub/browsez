@@ -11,6 +11,7 @@ HOST_DIR = os.path.join(ROOT_DIR, "host")
 sys.path.insert(0, HOST_DIR)
 
 import download_options
+import firefox_cookies
 import helium_cookies
 import mpv_player
 import runtime
@@ -134,6 +135,49 @@ class HeliumCookiesTests(unittest.TestCase):
         with mock.patch.object(helium_cookies, "_cookies_are_fresh", return_value=False), \
                 mock.patch.object(helium_cookies.os.path, "exists", return_value=False):
             result = helium_cookies.refresh_cookies_file("/tmp/out_cookies.txt", force=True)
+            self.assertFalse(result)
+
+
+class FirefoxCookiesTests(unittest.TestCase):
+    def test_format_netscape_cookie(self):
+        formatted = firefox_cookies.format_netscape_cookie(
+            ".youtube.com", "/", 1, "LOGIN_INFO", "xyz789", 1822921407659
+        )
+        parts = formatted.split("\t")
+        self.assertEqual(parts[0], ".youtube.com")
+        self.assertEqual(parts[1], "TRUE")
+        self.assertEqual(parts[2], "/")
+        self.assertEqual(parts[3], "TRUE")
+        self.assertEqual(parts[4], "1822921407")
+        self.assertEqual(parts[5], "LOGIN_INFO")
+        self.assertEqual(parts[6], "xyz789")
+
+    def test_format_netscape_cookie_non_subdomain(self):
+        formatted = firefox_cookies.format_netscape_cookie(
+            "example.com", "/path", 0, "session", "val", 1700000000
+        )
+        parts = formatted.split("\t")
+        self.assertEqual(parts[0], "example.com")
+        self.assertEqual(parts[1], "FALSE")
+        self.assertEqual(parts[3], "FALSE")
+        self.assertEqual(parts[4], "1700000000")
+
+    def test_find_firefox_cookie_dbs_priority(self):
+        fake_paths = [
+            "/path/to/wbfur2mv.default-release/cookies.sqlite",
+            "/path/to/554qk2lh.dev-edition-default/cookies.sqlite",
+            "/path/to/custom-profile/cookies.sqlite",
+        ]
+        with mock.patch.object(firefox_cookies.glob, "glob", return_value=fake_paths):
+            ordered = firefox_cookies.find_firefox_cookie_dbs()
+            self.assertEqual(ordered[0], "/path/to/554qk2lh.dev-edition-default/cookies.sqlite")
+            self.assertEqual(ordered[1], "/path/to/wbfur2mv.default-release/cookies.sqlite")
+            self.assertEqual(ordered[2], "/path/to/custom-profile/cookies.sqlite")
+
+    def test_refresh_firefox_cookies_missing_dbs(self):
+        with mock.patch.object(firefox_cookies, "_cookies_are_fresh", return_value=False), \
+                mock.patch.object(firefox_cookies, "find_firefox_cookie_dbs", return_value=[]):
+            result = firefox_cookies.refresh_firefox_cookies("/tmp/out_firefox_cookies.txt", force=True)
             self.assertFalse(result)
 
 

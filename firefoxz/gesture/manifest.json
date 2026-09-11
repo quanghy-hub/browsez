@@ -1,7 +1,7 @@
 {
     "manifest_version": 3,
     "name": "Gesture",
-    "version": "1.4.6",
+    "version": "1.4.7",
     "description": "Forum layout plus desktop and mobile gestures for Firefox, Floorp and Chromium.",
     "browser_specific_settings": {
         "gecko": {
