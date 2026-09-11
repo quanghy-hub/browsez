@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "test": "node shared/scripts/test-all.mjs",
+    "test:all": "node shared/scripts/test-all.mjs",
     "symlink": "node shared/scripts/symlink.mjs",
     "symlink:unlink": "node shared/scripts/symlink.mjs --unlink",
     "sync": "node shared/scripts/sync.mjs",
