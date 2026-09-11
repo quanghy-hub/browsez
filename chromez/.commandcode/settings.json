@@ -17,7 +17,9 @@
       "Shell(curl -s -H Authorization: token ghp_CLE8IXCOZqQCIt7BmCFBlIHDj7RQEl4Lbnw https://api.github.com/user)",
       "Shell(curl -s -H \"Authorization: token ghp_CLE8IXCOZqQCIt7BmCFBlIHDj7RQEl4Lbnw\" https://api.github.com/user)",
       "Shell(gh:*)",
-      "Shell(git add . && git commit -F - <<'EOF' feat: initialize browsez unified monorepo for Chrome and Firefox extensions - Consolidate chromez (homepage, gesture, session, Reel) and firefoxz extensions - Unify shared core libraries (11 kits + Cloudflare worker) - Automate symlink management and zero-dependency zip packager - Pass 100% of all 10 test suites across all extensions Co-authored-by: CommandCodeBot <noreply@commandcode.ai> EOF)"
+      "Shell(git add . && git commit -F - <<'EOF' feat: initialize browsez unified monorepo for Chrome and Firefox extensions - Consolidate chromez (homepage, gesture, session, Reel) and firefoxz extensions - Unify shared core libraries (11 kits + Cloudflare worker) - Automate symlink management and zero-dependency zip packager - Pass 100% of all 10 test suites across all extensions Co-authored-by: CommandCodeBot <noreply@commandcode.ai> EOF)",
+      "Shell(git add package.json && git commit -F - <<'EOF' chore: add test:all script alias to root package.json Co-authored-by: CommandCodeBot <noreply@commandcode.ai> EOF git push origin main)",
+      "Shell(git add . && git commit -F - <<'EOF' refactor(firefoxz/session): streamline to Audio & PACS controller - Drop redundant cookie session switching in favor of Firefox native Multi-Account Containers - Remove cookies permission and session slot mutating background scripts - Keep tab & domain audio volume booster up to 400% and PACS viewer integration - Update popup UI and unit tests; 10/10 test suites pass 100% Co-authored-by: CommandCodeBot <noreply@commandcode.ai> EOF)"
     ],
     "deny": [],
     "defaultMode": "default"

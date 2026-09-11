@@ -12,10 +12,9 @@ if (typeof importScripts === "function") {
     "background.crypto.js",
     "background.sync.js",
     "background.tabs.js",
-    "background.cookies.js",
     "background.storage.js",
     "background.browser.js",
-    "background.session.js",
+    "background.sites.js",
     "background.pacs.js",
     "background.audio.js",
   );
@@ -26,12 +25,6 @@ if (typeof importScripts === "function") {
 const MUTATING_COMMANDS = new Set([
   "addSite",
   "removeSite",
-  "addSession",
-  "removeSession",
-  "restoreSession",
-  "renameSession",
-  "saveSession",
-  "applySession",
   "setPacsViewerTabsEnabled",
   "switchProfile",
   "cloudflareVerify",
@@ -72,23 +65,6 @@ async function handleMessage(message, sender) {
       return addSite(message.input);
     case "removeSite":
       return removeSite(message.siteId);
-    case "addSession":
-      return addSession(message.siteId);
-    case "removeSession":
-      return removeSession(message.siteId, message.slot);
-    case "restoreSession":
-      return restoreSession(
-        message.siteId,
-        message.slot,
-        message.session,
-        message.activeSlot,
-      );
-    case "renameSession":
-      return renameSession(message.siteId, message.slot, message.name);
-    case "saveSession":
-      return saveSession(message.siteId, message.slot);
-    case "applySession":
-      return applySession(message.siteId, message.slot, message.targetMode);
     case "getPacsViewerConfig":
       return getPacsViewerConfig(
         message.pageUrl || sender?.url || sender?.tab?.url || "",
@@ -115,9 +91,6 @@ async function handleMessage(message, sender) {
       return getSyncCryptoState();
     case "setSyncPassphrase": {
       const result = await setSyncPassphrase(message.passphrase, message.mode);
-      // A newly active (or rotated) record must reach the cloud quickly so
-      // other devices can adopt it; the next auto-sync re-encrypts and
-      // pushes the current profile.
       if (result.passphraseActive) {
         scheduleAutoSync();
       }

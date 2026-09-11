@@ -93,49 +93,10 @@ function normalizeState(state) {
 }
 
 function normalizeSite(site) {
-  const minimumCount = Array.isArray(site.sessions)
-    ? Math.max(site.sessions.length, 1)
-    : DEFAULT_SESSION_COUNT;
-  const sessions = normalizeSessions(site.sessions, minimumCount);
   return {
     id: site.id || crypto.randomUUID(),
     origin: site.origin,
     host: site.host,
     pacsViewerTabsEnabled: site.pacsViewerTabsEnabled === true,
-    activeSlot: normalizeActiveSlot(site.activeSlot, sessions.length),
-    sessions,
   };
-}
-
-function normalizeSessions(sessions, minimumCount = DEFAULT_SESSION_COUNT) {
-  const sessionCount = Math.max(
-    Array.isArray(sessions) ? sessions.length : 0,
-    minimumCount,
-  );
-  return Array.from({ length: sessionCount }, (_, index) => {
-    const session = Array.isArray(sessions) ? sessions[index] : null;
-    return normalizeSession(session, index);
-  });
-}
-
-function normalizeSession(session, index) {
-  return {
-    name: session?.name || `Session ${index + 1}`,
-    updatedAt: session?.updatedAt || null,
-    cookies: Array.isArray(session?.cookies) ? session.cookies : [],
-    localStorage: normalizeStorageSnapshot(session?.localStorage),
-    sessionStorage: normalizeStorageSnapshot(session?.sessionStorage),
-  };
-}
-
-function normalizeStorageSnapshot(snapshot) {
-  return snapshot && typeof snapshot === "object" && !Array.isArray(snapshot)
-    ? snapshot
-    : {};
-}
-
-function normalizeActiveSlot(slot, sessionCount) {
-  return Number.isInteger(slot) && slot >= 0 && slot < sessionCount
-    ? slot
-    : null;
 }
