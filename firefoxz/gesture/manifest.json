@@ -63,7 +63,7 @@
             "matches": ["<all_urls>"],
             "all_frames": true,
             "match_about_blank": true,
-            "css": ["content/video-floating/styles.css", "content/google-search/styles.css"],
+            "css": ["dist/content-bundle.css"],
             "js": ["dist/content-bundle.js"],
             "run_at": "document_start"
         },

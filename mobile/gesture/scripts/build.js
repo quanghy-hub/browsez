@@ -126,6 +126,11 @@ const ISOLATED_FILES = [
 
 const MAIN_FILES = ['content/video-floating/page-api.js'];
 
+const CSS_FILES = [
+    'content/video-floating/styles.css',
+    'content/google-search/styles.css'
+];
+
 /**
  * Đọc danh sách import của service worker từ background/imports.js
  * (single source of truth) để build-time validation.
@@ -201,6 +206,36 @@ function buildBundle(fileList, outputFileName) {
     console.log(`\x1b[32m✔ Built ${outputFileName}\x1b[0m (${sizeKb} KB) in ${duration}ms`);
 }
 
+function buildCssBundle(fileList, outputFileName) {
+    const startTime = Date.now();
+    const contents = [];
+
+    contents.push(`/**\n * Gesture Extension CSS Bundle: ${outputFileName}\n * Generated: ${new Date().toISOString()}\n */\n`);
+
+    for (const relativePath of fileList) {
+        const absolutePath = path.join(ROOT_DIR, relativePath);
+        if (!fs.existsSync(absolutePath)) {
+            throw new Error(`Source CSS missing: ${relativePath}`);
+        }
+        const fileCode = fs.readFileSync(absolutePath, 'utf8');
+        contents.push(`/* --- Source: ${relativePath} --- */`);
+        contents.push(fileCode.trim());
+        contents.push('\n');
+    }
+
+    if (!fs.existsSync(DIST_DIR)) {
+        fs.mkdirSync(DIST_DIR, { recursive: true });
+    }
+
+    const outputPath = path.join(DIST_DIR, outputFileName);
+    const bundleContent = contents.join('\n');
+    fs.writeFileSync(outputPath, bundleContent, 'utf8');
+
+    const duration = Date.now() - startTime;
+    const sizeKb = (Buffer.byteLength(bundleContent, 'utf8') / 1024).toFixed(1);
+    console.log(`\x1b[32m✔ Built ${outputFileName}\x1b[0m (${sizeKb} KB) in ${duration}ms`);
+}
+
 function build() {
     console.log('\x1b[36mBuilding Gesture Extension content bundles...\x1b[0m');
     try {
@@ -208,6 +243,7 @@ function build() {
         console.log(`\x1b[36m✔ Service worker imports validated (${swImportCount} files).\x1b[0m`);
         buildBundle(ISOLATED_FILES, 'content-bundle.js');
         buildBundle(MAIN_FILES, 'page-api-bundle.js');
+        buildCssBundle(CSS_FILES, 'content-bundle.css');
         console.log('\x1b[32m✔ All bundles built successfully.\x1b[0m');
     } catch (error) {
         console.error('\x1b[31m✘ Build failed:\x1b[0m', error.message);
@@ -223,7 +259,7 @@ if (process.argv.includes('--watch')) {
     watchDirs.forEach((dir) => {
         if (fs.existsSync(dir)) {
             fs.watch(dir, { recursive: true }, (eventType, filename) => {
-                if (!filename || !filename.endsWith('.js')) return;
+                if (!filename || (!filename.endsWith('.js') && !filename.endsWith('.css'))) return;
                 clearTimeout(debounceTimer);
                 debounceTimer = setTimeout(() => {
                     console.log(`\x1b[33mFile changed: ${filename}. Rebuilding...\x1b[0m`);
