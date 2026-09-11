@@ -1,0 +1,21 @@
+export const STORAGE_KEYS = {
+  links: 'links',
+  groups: 'groups',
+  settings: 'settings',
+  profiles: 'profiles',
+  syncWorkerUrl: 'syncWorkerUrl',
+  syncApiCode: 'syncApiCode',
+  syncProfile: 'syncProfile',
+  syncDelaySeconds: 'syncDelaySeconds',
+  syncReady: 'syncReady',
+  syncRevision: 'syncRevision',
+  syncPending: 'syncPending',
+  syncStatus: 'syncStatus',
+  syncStatusType: 'syncStatusType',
+  syncVerifyStatus: 'syncVerifyStatus',
+  syncVerifyStatusType: 'syncVerifyStatusType',
+  recentPage: 'recentPage',
+  faviconCache: 'faviconCache',
+  deletedMap: 'deletedMap',
+  deletedGroupsMap: 'deletedGroupsMap'
+};

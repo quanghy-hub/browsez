@@ -1,0 +1,14 @@
+{
+  "name": "browsez-monorepo",
+  "version": "1.0.0",
+  "description": "Monorepo for Browsez Chrome & Firefox Extensions with unified shared core",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node shared/scripts/test-all.mjs",
+    "symlink": "node shared/scripts/symlink.mjs",
+    "symlink:unlink": "node shared/scripts/symlink.mjs --unlink",
+    "sync": "node shared/scripts/sync.mjs",
+    "sync:verify": "node shared/scripts/sync.mjs --verify"
+  }
+}

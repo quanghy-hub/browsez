@@ -1,0 +1,21 @@
+{
+  "name": "reel-downloader",
+  "version": "1.0.0",
+  "description": "Download any video from YouTube, TikTok, Facebook directly via yt-dlp on macOS.",
+  "private": true,
+  "scripts": {
+    "build": "node scripts/install-dev.mjs",
+    "dev:firefox": "npx web-ext run --source-dir .",
+    "build:firefox": "npx web-ext build --filename \"{name}-{version}.xpi\" --overwrite-dest --ignore-files \"host\" \"host/**\" \"scripts\" \"scripts/**\" \"tests\" \"tests/**\" \"*.md\" \"package*.json\" \"eslint.config.*\" \"install.sh\" \"extract_*.py\" \".gitignore\"",
+    "install:dev": "node scripts/install-dev.mjs",
+    "install:host": "./install.sh",
+    "lint": "./scripts/lint.sh",
+    "test": "python3 -m unittest discover -s tests -p 'test_*.py'",
+    "validate": "./scripts/validate.sh",
+    "format": "./scripts/format.sh"
+  },
+  "devDependencies": {
+    "eslint": "^9.0.0",
+    "prettier": "^3.0.0"
+  }
+}

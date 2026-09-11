@@ -1,0 +1,385 @@
+/**
+ * Apple Human Interface Guidelines (HIG) Popup Design System
+ * Unified styling for Chromium and Firefox extension popups on macOS.
+ */
+
+:root {
+  /* Dimensions */
+  --popup-width: 390px;
+  --popup-max-height: 580px;
+
+  /* Typography */
+  --popup-font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display",
+    "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --popup-font-mono: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+
+  /* Dark Theme Palette (Default for macOS Extensions) */
+  --popup-bg: #1c1c1e;
+  --popup-card-bg: rgba(44, 44, 46, 0.75);
+  --popup-card-hover: rgba(58, 58, 60, 0.85);
+  --popup-border: rgba(255, 255, 255, 0.12);
+  --popup-border-strong: rgba(255, 255, 255, 0.22);
+
+  /* Colors */
+  --popup-accent: #0a84ff;
+  --popup-accent-hover: #0071e3;
+  --popup-success: #30d158;
+  --popup-warning: #ff9f0a;
+  --popup-danger: #ff453a;
+
+  /* Text */
+  --popup-text-primary: #ffffff;
+  --popup-text-secondary: rgba(235, 235, 245, 0.65);
+  --popup-text-tertiary: rgba(235, 235, 245, 0.35);
+
+  /* Elevation */
+  --popup-radius-sm: 6px;
+  --popup-radius-md: 10px;
+  --popup-radius-lg: 14px;
+  --popup-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --popup-bg: #f2f2f7;
+    --popup-card-bg: rgba(255, 255, 255, 0.85);
+    --popup-card-hover: rgba(255, 255, 255, 0.98);
+    --popup-border: rgba(0, 0, 0, 0.1);
+    --popup-border-strong: rgba(0, 0, 0, 0.18);
+    --popup-accent: #007aff;
+    --popup-accent-hover: #0062cc;
+    --popup-text-primary: #1c1c1e;
+    --popup-text-secondary: rgba(60, 60, 67, 0.65);
+    --popup-text-tertiary: rgba(60, 60, 67, 0.35);
+    --popup-shadow: 0 4px 14px rgba(0, 0, 0, 0.1);
+  }
+}
+
+/* Base Reset & Container */
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  width: var(--popup-width);
+  max-height: var(--popup-max-height);
+  background: var(--popup-bg);
+  color: var(--popup-text-primary);
+  font-family: var(--popup-font-family);
+  font-size: 13px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.popup-container {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+}
+
+/* Header */
+.popup-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--popup-border);
+}
+
+.popup-header-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.popup-header-host {
+  margin: 2px 0 0 0;
+  font-size: 11px;
+  color: var(--popup-text-secondary);
+}
+
+.popup-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Card / Panel */
+.popup-card {
+  background: var(--popup-card-bg);
+  border: 1px solid var(--popup-border);
+  border-radius: var(--popup-radius-md);
+  padding: 10px 12px;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.popup-card:hover {
+  border-color: var(--popup-border-strong);
+}
+
+.popup-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.popup-card-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--popup-text-secondary);
+}
+
+/* Buttons */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: var(--popup-radius-sm);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: all 0.15s ease;
+  user-select: none;
+}
+
+.btn-primary {
+  background: var(--popup-accent);
+  color: #ffffff;
+}
+
+.btn-primary:hover {
+  background: var(--popup-accent-hover);
+}
+
+.btn-secondary {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: var(--popup-border);
+  color: var(--popup-text-primary);
+}
+
+.btn-secondary:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.btn-sm {
+  padding: 4px 8px;
+  font-size: 11px;
+}
+
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--popup-text-secondary);
+  border-radius: var(--popup-radius-sm);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.icon-btn:hover {
+  color: var(--popup-text-primary);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+/* Apple iOS/macOS Style Toggle Switch */
+.mac-switch {
+  position: relative;
+  display: inline-block;
+  width: 38px;
+  height: 22px;
+  flex-shrink: 0;
+}
+
+.mac-switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.mac-switch-slider {
+  position: absolute;
+  cursor: pointer;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background-color: rgba(255, 255, 255, 0.18);
+  transition: 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  border-radius: 22px;
+}
+
+.mac-switch-slider::before {
+  position: absolute;
+  content: "";
+  height: 18px;
+  width: 18px;
+  left: 2px;
+  bottom: 2px;
+  background-color: #ffffff;
+  transition: 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  border-radius: 50%;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+
+.mac-switch input:checked + .mac-switch-slider {
+  background-color: var(--popup-success);
+}
+
+.mac-switch input:checked + .mac-switch-slider::before {
+  transform: translateX(16px);
+}
+
+/* Inputs & Form Groups */
+.input-text, .input-select {
+  width: 100%;
+  padding: 6px 10px;
+  background: rgba(0, 0, 0, 0.25);
+  border: 1px solid var(--popup-border);
+  border-radius: var(--popup-radius-sm);
+  color: var(--popup-text-primary);
+  font-family: inherit;
+  font-size: 12px;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+.input-text:focus, .input-select:focus {
+  border-color: var(--popup-accent);
+}
+
+/* Range Slider */
+.mac-slider {
+  -webkit-appearance: none;
+  width: 100%;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.18);
+  outline: none;
+}
+
+.mac-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #ffffff;
+  cursor: pointer;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  transition: transform 0.1s ease;
+}
+
+.mac-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.15);
+}
+
+/* Toast Status Notice */
+.popup-toast {
+  padding: 6px 10px;
+  border-radius: var(--popup-radius-sm);
+  font-size: 11px;
+  font-weight: 500;
+  text-align: center;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-4px);
+}
+
+.popup-toast.visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.popup-toast.success {
+  background: rgba(48, 209, 88, 0.15);
+  color: var(--popup-success);
+  border: 1px solid rgba(48, 209, 88, 0.25);
+}
+
+.popup-toast.danger {
+  background: rgba(255, 69, 58, 0.15);
+  color: var(--popup-danger);
+  border: 1px solid rgba(255, 69, 58, 0.25);
+}
+
+/* Status Badge */
+.status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 12px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+  user-select: none;
+}
+
+.status-badge::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.status-badge.status-idle {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--popup-text-secondary);
+}
+.status-badge.status-idle::before {
+  background: var(--popup-text-tertiary);
+}
+
+.status-badge.status-syncing {
+  background: rgba(10, 132, 255, 0.15);
+  color: var(--popup-accent);
+}
+.status-badge.status-syncing::before {
+  background: var(--popup-accent);
+  box-shadow: 0 0 6px var(--popup-accent);
+  animation: pulse-badge 1.2s infinite ease-in-out;
+}
+
+.status-badge.status-success {
+  background: rgba(48, 209, 88, 0.15);
+  color: var(--popup-success);
+}
+.status-badge.status-success::before {
+  background: var(--popup-success);
+}
+
+.status-badge.status-error {
+  background: rgba(255, 69, 58, 0.15);
+  color: var(--popup-danger);
+}
+.status-badge.status-error::before {
+  background: var(--popup-danger);
+}
+
+@keyframes pulse-badge {
+  0%, 100% { opacity: 0.4; transform: scale(0.85); }
+  50% { opacity: 1; transform: scale(1.15); }
+}

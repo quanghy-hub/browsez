@@ -1,0 +1,9 @@
+{
+  "name": "com.best.ytdlp",
+  "description": "Reel Native Messaging Host",
+  "path": "host/yt_dlp_host.py",
+  "type": "stdio",
+  "allowed_extensions": [
+    "reel@quanghy.hub"
+  ]
+}

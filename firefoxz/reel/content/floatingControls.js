@@ -1,0 +1,193 @@
+window.Reel = window.Reel || {};
+
+Reel.initUi = function () {
+  Reel.container = document.createElement("div");
+  Reel.container.id = "tenzaa-aio-container";
+  Reel.downloadBtn = Reel.createActionButton(
+    "Tải Video (yt-dlp)",
+    "M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z",
+    "tenzaa-download-btn",
+  );
+  Reel.mpvBtn = Reel.createActionButton(
+    "Xem bằng MPV",
+    "M8 5v14l11-7z",
+    "tenzaa-mpv-btn",
+  );
+  Reel.svgIcon = Reel.downloadBtn.querySelector("svg");
+  Reel.mpvIcon = Reel.mpvBtn.querySelector("svg");
+  Reel.container.appendChild(Reel.downloadBtn);
+  Reel.container.appendChild(Reel.mpvBtn);
+  document.body.appendChild(Reel.container);
+};
+
+Reel.createActionButton = function (title, pathData, className) {
+  const button = document.createElement("div");
+  button.className = `tenzaa-action-btn ${className}`;
+  button.title = title;
+
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("d", pathData);
+  svg.appendChild(path);
+  button.appendChild(svg);
+  return button;
+};
+
+Reel.updateBtnPos = function () {
+  if (!Reel.activeVideo || Reel.container.style.display === "none") return;
+  if (!Reel.activeVideo.isConnected) {
+    Reel.hideActions();
+    return;
+  }
+
+  const rect = Reel.getActionAnchorRect(Reel.activeVideo);
+  const containerWidth = Reel.container.offsetWidth || 56;
+  const top = rect.top + 8 + window.scrollY;
+  const left = rect.left + rect.width / 2 - containerWidth / 2 + window.scrollX;
+  Reel.container.style.top = top + "px";
+  Reel.container.style.left = left + "px";
+};
+
+Reel.hideActions = function () {
+  Reel.container.style.display = "none";
+  Reel.activeVideo = null;
+};
+
+Reel.checkHover = function () {
+  if (Reel.mouseX < 0 || Reel.mouseY < 0) return;
+  if (Reel.updateActionHoverState()) return;
+
+  const found = Reel.findHoveredMediaElement();
+  if (found) {
+    Reel.activeVideo = found;
+    Reel.container.style.display = "flex";
+    Reel.updateBtnPos();
+  } else {
+    Reel.hideActions();
+  }
+};
+
+Reel.updateActionHoverState = function () {
+  const hoveringDownload = Reel.isMouseInside(Reel.downloadBtn);
+  const hoveringMpv = Reel.isMouseInside(Reel.mpvBtn);
+  Reel.downloadBtn.classList.toggle("tenzaa-hover-download", hoveringDownload);
+  Reel.mpvBtn.classList.toggle("tenzaa-hover-mpv", hoveringMpv);
+  return hoveringDownload || hoveringMpv;
+};
+
+Reel.findHoveredMediaElement = function () {
+  if (Reel.platform === "youtube") {
+    const thumbnail = Reel.findHoveredYoutubeThumbnail();
+    if (thumbnail) return thumbnail;
+  }
+
+  for (const video of document.querySelectorAll("video")) {
+    if (Reel.isVisibleMediaUnderMouse(video)) return video;
+  }
+  return null;
+};
+
+Reel.findHoveredYoutubeThumbnail = function () {
+  const pointTarget = Reel.findYoutubeThumbnailFromPoint();
+  if (pointTarget) return pointTarget;
+
+  const selector = [
+    "a.ytp-videowall-still",
+    "a#thumbnail",
+    "a.yt-lockup-view-model-wiz__content-image",
+    "ytd-thumbnail",
+    "ytm-shorts-lockup-view-model",
+    "ytm-shorts-lockup-view-model-v2",
+    "ytd-compact-video-renderer",
+    "ytd-video-renderer",
+    "ytd-playlist-panel-video-renderer",
+    "ytd-reel-item-renderer",
+    "ytd-rich-item-renderer",
+    "ytd-grid-video-renderer",
+  ].join(", ");
+  for (const wrapper of document.querySelectorAll(selector)) {
+    if (Reel.isContentElementUnderMouse(wrapper)) return wrapper;
+  }
+  return null;
+};
+
+Reel.findYoutubeThumbnailFromPoint = function () {
+  const element =
+    Reel.lastPointerTarget ||
+    document.elementFromPoint(Reel.mouseX, Reel.mouseY);
+  if (!element) return null;
+
+  const link = element.closest?.(
+    'a[href*="/watch?v="], a[href*="/shorts/"], a.ytp-videowall-still[href]',
+  );
+  if (!link || !Reel.isYoutubeVideoLink(link)) return null;
+
+  return (
+    link.closest(
+      "ytd-compact-video-renderer, ytd-video-renderer, ytd-rich-item-renderer, ytd-grid-video-renderer, ytd-reel-item-renderer, ytm-shorts-lockup-view-model, ytm-shorts-lockup-view-model-v2, ytd-playlist-panel-video-renderer, ytd-thumbnail",
+    ) || link
+  );
+};
+
+Reel.isYoutubeVideoLink = function (link) {
+  const href = link.getAttribute("href") || "";
+  return href.includes("/watch?v=") || href.includes("/shorts/");
+};
+
+Reel.getActionAnchorRect = function (element) {
+  const anchor = Reel.getYoutubeThumbnailAnchor(element) || element;
+  return anchor.getBoundingClientRect();
+};
+
+Reel.getYoutubeThumbnailAnchor = function (element) {
+  if (Reel.platform !== "youtube" || !element?.isConnected) return null;
+  if (element.matches?.("a.ytp-videowall-still, a#thumbnail, ytd-thumbnail"))
+    return element;
+
+  return (
+    element.querySelector?.(
+      'a#thumbnail, ytd-thumbnail, a.ytp-videowall-still, a[href*="/watch?v="] img, a[href*="/shorts/"] img',
+    ) || null
+  );
+};
+
+Reel.isContentElementUnderMouse = function (element) {
+  const rect = element.getBoundingClientRect();
+  if (!Reel.isMouseInsideRect(rect) || rect.width <= 50 || rect.height <= 40)
+    return false;
+  const computed = window.getComputedStyle(element);
+  return (
+    computed.display !== "none" &&
+    computed.visibility !== "hidden" &&
+    computed.opacity !== "0"
+  );
+};
+
+Reel.isVisibleMediaUnderMouse = function (element) {
+  const rect = element.getBoundingClientRect();
+  if (!Reel.isMouseInsideRect(rect) || rect.width <= 50 || rect.height <= 50)
+    return false;
+  const computed = window.getComputedStyle(element);
+  return (
+    computed.display !== "none" &&
+    computed.visibility !== "hidden" &&
+    computed.opacity !== "0"
+  );
+};
+
+Reel.isMouseInside = function (element) {
+  return (
+    Reel.container.style.display === "flex" &&
+    Reel.isMouseInsideRect(element.getBoundingClientRect())
+  );
+};
+
+Reel.isMouseInsideRect = function (rect) {
+  return (
+    Reel.mouseX >= rect.left &&
+    Reel.mouseX <= rect.right &&
+    Reel.mouseY >= rect.top &&
+    Reel.mouseY <= rect.bottom
+  );
+};

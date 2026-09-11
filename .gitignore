@@ -1,0 +1,31 @@
+# OS & Editor
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+
+# Dependencies
+node_modules/
+npm-debug.log*
+
+# Build artifacts & package archives
+dist/
+dist-zip/
+build/
+*.zip
+*.xpi
+*.dmg
+.tmp-*
+test-results/
+
+# Cloudflare Wrangler & Local Configs
+.wrangler/
+worker-config.local.js
+
+# Python cache & artifacts
+__pycache__/
+*.pyc
+*.pyo
+
+# Sensitive data
+cookies.txt

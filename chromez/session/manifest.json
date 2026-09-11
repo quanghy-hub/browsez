@@ -1,0 +1,50 @@
+{
+  "manifest_version": 3,
+  "name": "Session Switcher",
+  "description": "Save and switch cookie-based login sessions for configured sites.",
+  "version": "0.2.0",
+  "minimum_chrome_version": "119",
+  "permissions": [
+    "activeTab",
+    "cookies",
+    "offscreen",
+    "scripting",
+    "storage",
+    "tabCapture",
+    "tabs",
+    "unlimitedStorage"
+  ],
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*",
+    "https://*.workers.dev/*"
+  ],
+  "icons": {
+    "16": "assets/icon-16.png",
+    "32": "assets/icon-32.png",
+    "48": "assets/icon-48.png",
+    "128": "assets/icon-128.png"
+  },
+  "background": {
+    "service_worker": "src/background.js"
+  },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+S",
+        "mac": "Command+Shift+S"
+      },
+      "description": "Open the Session Switcher popup"
+    }
+  },
+  "action": {
+    "default_icon": {
+      "16": "assets/icon-16.png",
+      "32": "assets/icon-32.png",
+      "48": "assets/icon-48.png",
+      "128": "assets/icon-128.png"
+    },
+    "default_popup": "src/popup.html",
+    "default_title": "Session Switcher"
+  }
+}

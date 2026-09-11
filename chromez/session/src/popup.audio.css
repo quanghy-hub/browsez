@@ -1,0 +1,125 @@
+.audio-volume-panel {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  display: grid;
+  gap: 14px;
+  padding: 0;
+}
+
+.audio-volume-heading {
+  align-items: start;
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+}
+
+.audio-volume-heading h2 {
+  margin-bottom: 2px;
+}
+
+.audio-volume-control {
+  align-items: center;
+  display: grid;
+  font-size: 12px;
+  font-weight: 650;
+  gap: 6px;
+  grid-template-columns: 82px minmax(0, 1fr) 40px 26px 26px;
+}
+
+.audio-volume-control output {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.audio-volume-control input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  background: linear-gradient(
+    to right,
+    var(--accent) 0,
+    var(--accent) var(--volume-progress, 50%),
+    color-mix(in srgb, var(--muted) 35%, transparent)
+      var(--volume-progress, 50%),
+    color-mix(in srgb, var(--muted) 35%, transparent) 100%
+  );
+  border: 0;
+  border-radius: 999px;
+  cursor: pointer;
+  height: 4px;
+  min-height: 4px;
+  outline: 0;
+  padding: 0;
+  width: 100%;
+}
+
+.audio-volume-control input[type="range"]::-webkit-slider-runnable-track {
+  background: transparent;
+  border: 0;
+  height: 4px;
+}
+
+.audio-volume-control input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  background: var(--accent);
+  border: 0;
+  border-radius: 50%;
+  height: 14px;
+  margin-top: -5px;
+  width: 14px;
+}
+
+.audio-volume-control input[type="range"]::-moz-range-track {
+  background: color-mix(in srgb, var(--muted) 35%, transparent);
+  border: 0;
+  height: 4px;
+}
+
+.audio-volume-control input[type="range"]::-moz-range-progress {
+  background: var(--accent);
+  border: 0;
+  height: 4px;
+}
+
+.audio-volume-control input[type="range"]::-moz-range-thumb {
+  background: var(--accent);
+  border: 0;
+  border-radius: 50%;
+  height: 14px;
+  width: 14px;
+}
+
+.audio-icon-button {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  color: var(--muted);
+  display: inline-flex;
+  justify-content: center;
+  min-height: 26px;
+  min-width: 26px;
+  padding: 4px;
+}
+
+.audio-icon-button:hover:not(:disabled),
+.audio-icon-button.active {
+  color: var(--accent);
+}
+
+.audio-mute-button.active {
+  color: var(--danger);
+}
+
+.audio-volume-status {
+  min-height: 15px;
+}
+
+.audio-volume-status.error {
+  color: var(--danger);
+}
+
+.audio-volume-panel.unsupported .audio-volume-control {
+  opacity: 0.55;
+}

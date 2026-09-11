@@ -1,0 +1,25 @@
+{
+  "name": "firefoxz-workspace",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Firefox extensions workspace: gesture, homepage, reel, session",
+  "scripts": {
+    "build": "npm run build:gesture && npm run build:homepage && npm run build:session && npm run build:reel",
+    "build:gesture": "npm --prefix gesture run build",
+    "build:homepage": "npm --prefix homepage run build",
+    "build:session": "npm --prefix session run build",
+    "build:reel": "npm --prefix reel run build",
+    "install:all": "node scripts/install-all.mjs",
+    "install:dev": "node scripts/install-all.mjs",
+    "install:homepage": "npm --prefix homepage run install:dev",
+    "install:gesture": "npm --prefix gesture run install:dev",
+    "install:session": "npm --prefix session run install:dev",
+    "install:reel": "npm --prefix reel run install:dev",
+    "dev:gesture": "npm --prefix gesture run dev:firefox",
+    "dev:homepage": "npm --prefix homepage run dev:firefox",
+    "dev:reel": "npm --prefix reel run dev:firefox",
+    "dev:session": "npm --prefix session run dev:firefox",
+    "test": "npm --prefix gesture test && npm --prefix homepage test && npm --prefix session test && npm --prefix reel test",
+    "lint": "npm --prefix gesture run lint && npm --prefix homepage run lint && npm --prefix session run lint && npm --prefix reel run lint"
+  }
+}

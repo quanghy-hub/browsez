@@ -1,0 +1,70 @@
+{
+  "manifest_version": 3,
+  "name": "Reel",
+  "version": "1.0",
+  "description": "Download any video from YouTube, TikTok, Facebook directly via yt-dlp on macOS.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "reel@quanghy.hub",
+      "strict_min_version": "142.0",
+      "data_collection_permissions": {
+        "required": ["none"]
+      }
+    }
+  },
+  "permissions": [
+    "nativeMessaging",
+    "activeTab",
+    "clipboardRead",
+    "tabs",
+    "webRequest"
+  ],
+  "host_permissions": ["<all_urls>"],
+  "icons": {
+    "16": "icon16.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
+  },
+  "action": {
+    "default_title": "Download video by URL",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icon16.png",
+      "48": "icon48.png",
+      "128": "icon128.png"
+    }
+  },
+  "background": {
+    "scripts": ["background/index.js"],
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*.youtube.com/*",
+        "*://x.com/*",
+        "*://twitter.com/*",
+        "*://*.tiktok.com/*",
+        "*://*.instagram.com/*",
+        "*://*.facebook.com/*",
+        "http://*/*",
+        "https://*/*",
+        "file:///*"
+      ],
+      "js": [
+        "popup/foundation-kit/index.global.js",
+        "popup/media-detector/index.global.js",
+        "content/utils.js",
+        "content/extractor.js",
+        "content/ui.js",
+        "content/floatingControls.js",
+        "content/tooling.js",
+        "content/downloadModal.js",
+        "content/downloadActions.js",
+        "content/index.js"
+      ],
+      "css": ["content/ui.css"],
+      "run_at": "document_end"
+    }
+  ]
+}

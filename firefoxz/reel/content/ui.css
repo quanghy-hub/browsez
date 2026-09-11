@@ -1,0 +1,358 @@
+#tenzaa-aio-container {
+  position: absolute;
+  z-index: 2147483647 !important;
+  display: none;
+  flex-direction: row;
+  gap: 4px;
+  pointer-events: none !important;
+}
+
+.tenzaa-action-btn {
+  align-items: center;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: none;
+  border-radius: 50%;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.34);
+  color: #fff;
+  cursor: pointer;
+  display: flex;
+  font-size: 12px;
+  height: 24px;
+  justify-content: center;
+  pointer-events: none !important;
+  transition:
+    background 0.2s,
+    transform 0.15s,
+    box-shadow 0.2s;
+  width: 24px;
+}
+
+.tenzaa-download-btn {
+  background: rgb(220, 38, 38);
+}
+
+.tenzaa-mpv-btn {
+  background: rgb(10, 132, 255);
+}
+
+.tenzaa-action-btn.tenzaa-hover-download {
+  box-shadow: 0 4px 12px rgba(220, 38, 38, 0.36);
+  transform: scale(1.08);
+}
+
+.tenzaa-action-btn.tenzaa-hover-mpv {
+  box-shadow: 0 4px 12px rgba(10, 132, 255, 0.36);
+  transform: scale(1.08);
+}
+
+.tenzaa-action-btn svg {
+  fill: currentColor;
+  height: 12px;
+  pointer-events: none;
+  width: 12px;
+}
+
+#tenzaa-download-modal-overlay {
+  align-items: center;
+  animation: tenzaa-fade-in 0.2s ease-out;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  background: rgba(0, 0, 0, 0.65);
+  bottom: 0;
+  display: flex;
+  font-family:
+    -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial,
+    sans-serif;
+  justify-content: center;
+  left: 0;
+  position: fixed;
+  right: 0;
+  top: 0;
+  z-index: 2147483640 !important;
+}
+
+#tenzaa-download-modal {
+  animation: tenzaa-slide-up 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  backdrop-filter: blur(25px) !important;
+  -webkit-backdrop-filter: blur(25px) !important;
+  background: rgba(28, 28, 30, 0.85) !important;
+  border: 1px solid rgba(255, 255, 255, 0.15) !important;
+  border-radius: 20px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.7) !important;
+  color: #fff !important;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 24px;
+  width: 440px;
+}
+
+@keyframes tenzaa-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes tenzaa-slide-up {
+  from {
+    opacity: 0;
+    transform: translateY(15px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.tenzaa-header {
+  align-items: center;
+  display: flex;
+  gap: 14px;
+}
+
+.tenzaa-thumb {
+  background: #000;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+  height: 75px;
+  object-fit: cover;
+  width: 120px;
+}
+
+.tenzaa-meta-info,
+.tenzaa-field {
+  display: flex;
+  flex-direction: column;
+}
+
+.tenzaa-meta-info {
+  flex: 1;
+  gap: 4px;
+  min-width: 0;
+}
+
+.tenzaa-field {
+  gap: 6px;
+}
+
+.tenzaa-title {
+  color: #fff;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tenzaa-duration {
+  color: rgba(255, 255, 255, 0.5);
+  font-size: 12px;
+}
+
+.tenzaa-platform-tag {
+  align-self: flex-start;
+  background: rgba(220, 38, 38, 0.2);
+  border: 1px solid rgba(220, 38, 38, 0.3);
+  border-radius: 4px;
+  color: #f87171;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  text-transform: uppercase;
+}
+
+.tenzaa-field label,
+.tenzaa-settings-grid label {
+  color: rgba(255, 255, 255, 0.45);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+}
+
+.tenzaa-select,
+.tenzaa-input {
+  background: rgba(45, 45, 48, 0.75) !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  border-radius: 10px;
+  color: #fff !important;
+  font-size: 14px;
+  outline: none;
+}
+
+.tenzaa-select {
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'%3e%3cpath d='M7 10l5 5 5-5z'/%3e%3c/svg%3e") !important;
+  background-position: right 12px center !important;
+  background-repeat: no-repeat !important;
+  background-size: 18px !important;
+  cursor: pointer;
+  padding: 10px 36px 10px 14px;
+}
+
+.tenzaa-select:focus {
+  border-color: rgba(220, 38, 38, 0.8) !important;
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.2) !important;
+}
+
+.tenzaa-input {
+  min-height: 40px;
+  padding: 0 12px;
+}
+
+.tenzaa-media-hint {
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 8px;
+  color: rgba(255, 255, 255, 0.62);
+  font-size: 12px;
+  line-height: 1.4;
+  padding: 8px 10px;
+  word-break: break-all;
+}
+
+.tenzaa-settings-grid {
+  align-items: center;
+  display: grid;
+  gap: 10px;
+  grid-template-columns: 1fr 96px;
+}
+
+.tenzaa-buttons {
+  display: flex;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.tenzaa-btn-cancel,
+.tenzaa-btn-stop,
+.tenzaa-btn-download {
+  border-radius: 10px;
+  color: #fff !important;
+  cursor: pointer;
+  flex: 1;
+  font-size: 14px;
+  font-weight: 600;
+  padding: 12px;
+}
+
+.tenzaa-btn-cancel,
+.tenzaa-btn-stop {
+  background: rgba(255, 255, 255, 0.08) !important;
+  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+}
+
+.tenzaa-btn-cancel:hover {
+  background: rgba(255, 255, 255, 0.15) !important;
+}
+
+.tenzaa-btn-download {
+  background: linear-gradient(135deg, #ef4444, #dc2626) !important;
+  border: none !important;
+  box-shadow: 0 4px 15px rgba(220, 38, 38, 0.4) !important;
+  flex: 2;
+  transition:
+    transform 0.1s,
+    box-shadow 0.2s,
+    background 0.2s;
+}
+
+.tenzaa-btn-download:hover {
+  box-shadow: 0 6px 20px rgba(220, 38, 38, 0.5) !important;
+  transform: translateY(-1px);
+}
+
+#tenzaa-toast-container {
+  position: fixed;
+  bottom: 24px;
+  right: 24px;
+  z-index: 2147483647 !important;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  pointer-events: none !important;
+}
+
+.tenzaa-toast {
+  pointer-events: auto !important;
+  min-width: 260px;
+  max-width: 400px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  font-family:
+    -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial,
+    sans-serif;
+  font-size: 13px;
+  line-height: 1.4;
+  color: #fff;
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  background: rgba(30, 30, 32, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  animation: tenzaa-toast-in 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  transition:
+    opacity 0.2s,
+    transform 0.2s;
+}
+
+.tenzaa-toast-exit {
+  opacity: 0;
+  transform: translateY(10px) scale(0.95);
+}
+
+.tenzaa-toast-info {
+  border-left: 4px solid #3b82f6;
+}
+
+.tenzaa-toast-success {
+  border-left: 4px solid #10b981;
+}
+
+.tenzaa-toast-warning {
+  border-left: 4px solid #f59e0b;
+}
+
+.tenzaa-toast-error {
+  border-left: 4px solid #ef4444;
+}
+
+.tenzaa-toast-message {
+  flex: 1;
+  word-break: break-word;
+  white-space: pre-wrap;
+}
+
+.tenzaa-toast-close {
+  cursor: pointer;
+  opacity: 0.6;
+  font-size: 14px;
+  font-weight: bold;
+  padding: 0 2px;
+  line-height: 1;
+  transition: opacity 0.15s;
+}
+
+.tenzaa-toast-close:hover {
+  opacity: 1;
+}
+
+@keyframes tenzaa-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}

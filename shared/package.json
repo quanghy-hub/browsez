@@ -1,0 +1,15 @@
+{
+  "name": "@browsez/shared",
+  "version": "1.0.0",
+  "description": "Shared core modules, macOS plugins, test-kit and build tools for Browsez extensions",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "test:all": "node scripts/test-all.mjs",
+    "sync": "node scripts/sync.mjs",
+    "sync:verify": "node scripts/sync.mjs --verify",
+    "symlink": "node scripts/symlink.mjs",
+    "symlink:unlink": "node scripts/symlink.mjs --unlink"
+  }
+}

@@ -1,0 +1,75 @@
+{
+  "manifest_version": 3,
+  "name": "Session Switcher",
+  "description": "Save and switch cookie-based login sessions for configured sites.",
+  "version": "0.2.0",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "session-switcher@quanghy.hub",
+      "strict_min_version": "128.0"
+    }
+  },
+  "minimum_chrome_version": "119",
+  "permissions": [
+    "activeTab",
+    "cookies",
+    "scripting",
+    "storage",
+    "tabs",
+    "unlimitedStorage"
+  ],
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*",
+    "https://*.workers.dev/*"
+  ],
+  "icons": {
+    "16": "assets/icon-16.png",
+    "32": "assets/icon-32.png",
+    "48": "assets/icon-48.png",
+    "128": "assets/icon-128.png"
+  },
+  "background": {
+    "service_worker": "src/background.js",
+    "scripts": [
+      "src/shared/foundation-kit/index.global.js",
+      "src/shared/url-kit/index.global.js",
+      "src/shared/offscreen-runtime/index.global.js",
+      "src/shared.js",
+      "src/shared/sync-core/client.global.js",
+      "src/background.constants.js",
+      "src/background.state.js",
+      "src/background.audio-state.js",
+      "src/background.sync-api.js",
+      "src/background.crypto.js",
+      "src/background.sync.js",
+      "src/background.tabs.js",
+      "src/background.cookies.js",
+      "src/background.storage.js",
+      "src/background.browser.js",
+      "src/background.session.js",
+      "src/background.pacs.js",
+      "src/background.audio.js",
+      "src/background.js"
+    ]
+  },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+S",
+        "mac": "Command+Shift+S"
+      },
+      "description": "Open the Session Switcher popup"
+    }
+  },
+  "action": {
+    "default_icon": {
+      "16": "assets/icon-16.png",
+      "32": "assets/icon-32.png",
+      "48": "assets/icon-48.png",
+      "128": "assets/icon-128.png"
+    },
+    "default_popup": "src/popup.html",
+    "default_title": "Session Switcher"
+  }
+}

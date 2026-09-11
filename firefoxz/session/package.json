@@ -1,0 +1,19 @@
+{
+  "name": "session-switcher",
+  "version": "0.2.0",
+  "description": "Save and switch cookie-based login sessions for configured sites.",
+  "private": true,
+  "scripts": {
+    "build": "node scripts/install-dev.mjs",
+    "test": "node scripts/run-tests.mjs",
+    "test:file": "node --test",
+    "dev:firefox": "npx web-ext run --source-dir .",
+    "lint": "eslint .",
+    "build:zip": "node scripts/zip.mjs",
+    "build:firefox": "npx web-ext build --filename \"{name}-{version}.xpi\" --overwrite-dest --ignore-files \"tests\" \"scripts\" \"worker\" \"*.md\" \"eslint.config.mjs\" \"package*.json\"",
+    "install:dev": "node scripts/install-dev.mjs"
+  },
+  "devDependencies": {
+    "eslint": "^9.0.0"
+  }
+}

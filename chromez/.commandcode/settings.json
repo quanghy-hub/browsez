@@ -1,0 +1,25 @@
+{
+  "permissions": {
+    "allow": [
+      "Shell(npm:*)",
+      "Shell(./scripts/validate.sh:*)",
+      "Shell(for:*)",
+      "Shell(do:*)",
+      "Shell(git:*)",
+      "Shell(done:*)",
+      "Shell(grep:*)",
+      "Shell(node -e ' const fs = require(\"fs\"); const path = require(\"path\"); const tmp = fs.mkdtempSync(\"/tmp/test-sym-\"); fs.mkdirSync(path.join(tmp, \"real-dir\")); fs.writeFileSync(path.join(tmp, \"real-dir\", \"hello.txt\"), \"hi\"); fs.symlinkSync(path.join(tmp, \"real-dir\"), path.join(tmp, \"sym-dir\")); const entries = fs.readdirSync(tmp, { withFileTypes: true }); for (const e of entries) { console.log(e.name, \"isDirectory:\", e.isDirectory(), \"isSymlink:\", e.isSymbolicLink()); } fs.rmSync(tmp, { recursive: true }); ')",
+      "Shell(node --test tests/pack-zip.test.mjs)",
+      "Shell(for repo in $(find /Users/huy/repo/browsez -maxdepth 3 -name \".git\" -exec dirname {} \\;); do echo \"=== $repo ===\" git -C \"$repo\" remote -v git -C \"$repo\" status --short done)",
+      "Shell(du -sh $(find /Users/huy/repo/browsez -maxdepth 3 -name \".git\"))",
+      "Shell(mkdir -p ~/.browsez-git-backup && tar -czf ~/.browsez-git-backup/child-repos-git-$(date +%Y%m%d%H%M%S).tar.gz $(find /Users/huy/repo/browsez -maxdepth 3 -name \".git\"))",
+      "Shell(find:*)",
+      "Shell(curl -s -H Authorization: token ghp_CLE8IXCOZqQCIt7BmCFBlIHDj7RQEl4Lbnw https://api.github.com/user)",
+      "Shell(curl -s -H \"Authorization: token ghp_CLE8IXCOZqQCIt7BmCFBlIHDj7RQEl4Lbnw\" https://api.github.com/user)",
+      "Shell(gh:*)",
+      "Shell(git add . && git commit -F - <<'EOF' feat: initialize browsez unified monorepo for Chrome and Firefox extensions - Consolidate chromez (homepage, gesture, session, Reel) and firefoxz extensions - Unify shared core libraries (11 kits + Cloudflare worker) - Automate symlink management and zero-dependency zip packager - Pass 100% of all 10 test suites across all extensions Co-authored-by: CommandCodeBot <noreply@commandcode.ai> EOF)"
+    ],
+    "deny": [],
+    "defaultMode": "default"
+  }
+}
