@@ -13,6 +13,7 @@ npm-debug.log*
 # Build artifacts & package archives
 dist/
 dist-zip/
+dist-mobile/
 build/
 web-ext-artifacts/
 *.zip

@@ -78,6 +78,25 @@ const testSuites = [
     dir: path.join(ROOT_DIR, 'firefoxz', 'reel'),
     cmd: 'python3 -m unittest discover -s tests -p "test_*.py"',
     category: 'Firefox'
+  },
+  // Mobile Extensions (Chromium: Quetta, Kiwi, Lemur)
+  {
+    name: 'mobile/homepage',
+    dir: path.join(ROOT_DIR, 'mobile', 'homepage'),
+    cmd: 'npm test',
+    category: 'Mobile'
+  },
+  {
+    name: 'mobile/gesture',
+    dir: path.join(ROOT_DIR, 'mobile', 'gesture'),
+    cmd: 'npm test',
+    category: 'Mobile'
+  },
+  {
+    name: 'mobile/session',
+    dir: path.join(ROOT_DIR, 'mobile', 'session'),
+    cmd: 'npm test',
+    category: 'Mobile'
   }
 ];
 

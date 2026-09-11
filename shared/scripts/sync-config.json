@@ -8,7 +8,10 @@
         "../chromez/session/src/shared/sync-core",
         "../firefoxz/homepage/src/shared/sync-core",
         "../firefoxz/gesture/shared/sync-core",
-        "../firefoxz/session/src/shared/sync-core"
+        "../firefoxz/session/src/shared/sync-core",
+        "../mobile/homepage/src/shared/sync-core",
+        "../mobile/gesture/shared/sync-core",
+        "../mobile/session/src/shared/sync-core"
       ]
     },
     {
@@ -21,7 +24,10 @@
         "../firefoxz/homepage/src/shared/platform-mac",
         "../firefoxz/gesture/shared/platform-mac",
         "../firefoxz/session/src/shared/platform-mac",
-        "../firefoxz/reel/popup/platform-mac"
+        "../firefoxz/reel/popup/platform-mac",
+        "../mobile/homepage/src/shared/platform-mac",
+        "../mobile/gesture/shared/platform-mac",
+        "../mobile/session/src/shared/platform-mac"
       ]
     },
     {
@@ -32,7 +38,10 @@
         "../chromez/session/src/shared/browser-compat",
         "../firefoxz/homepage/src/shared/browser-compat",
         "../firefoxz/gesture/shared/browser-compat",
-        "../firefoxz/session/src/shared/browser-compat"
+        "../firefoxz/session/src/shared/browser-compat",
+        "../mobile/homepage/src/shared/browser-compat",
+        "../mobile/gesture/shared/browser-compat",
+        "../mobile/session/src/shared/browser-compat"
       ]
     },
     {
@@ -41,7 +50,9 @@
         "../chromez/homepage/src/shared/test-kit",
         "../chromez/session/src/shared/test-kit",
         "../firefoxz/homepage/src/shared/test-kit",
-        "../firefoxz/session/src/shared/test-kit"
+        "../firefoxz/session/src/shared/test-kit",
+        "../mobile/homepage/src/shared/test-kit",
+        "../mobile/session/src/shared/test-kit"
       ]
     },
     {
@@ -54,7 +65,10 @@
         "../firefoxz/homepage/src/shared/popup-kit",
         "../firefoxz/gesture/shared/popup-kit",
         "../firefoxz/session/src/shared/popup-kit",
-        "../firefoxz/reel/popup/popup-kit"
+        "../firefoxz/reel/popup/popup-kit",
+        "../mobile/homepage/src/shared/popup-kit",
+        "../mobile/gesture/shared/popup-kit",
+        "../mobile/session/src/shared/popup-kit"
       ]
     },
     {
@@ -67,7 +81,10 @@
         "../firefoxz/homepage/src/shared/foundation-kit",
         "../firefoxz/gesture/shared/foundation-kit",
         "../firefoxz/session/src/shared/foundation-kit",
-        "../firefoxz/reel/popup/foundation-kit"
+        "../firefoxz/reel/popup/foundation-kit",
+        "../mobile/homepage/src/shared/foundation-kit",
+        "../mobile/gesture/shared/foundation-kit",
+        "../mobile/session/src/shared/foundation-kit"
       ]
     },
     {
@@ -80,7 +97,10 @@
         "../firefoxz/homepage/src/shared/url-kit",
         "../firefoxz/gesture/shared/url-kit",
         "../firefoxz/session/src/shared/url-kit",
-        "../firefoxz/reel/popup/url-kit"
+        "../firefoxz/reel/popup/url-kit",
+        "../mobile/homepage/src/shared/url-kit",
+        "../mobile/gesture/shared/url-kit",
+        "../mobile/session/src/shared/url-kit"
       ]
     },
     {
@@ -89,7 +109,9 @@
         "../chromez/gesture/shared/offscreen-runtime",
         "../chromez/session/src/shared/offscreen-runtime",
         "../firefoxz/gesture/shared/offscreen-runtime",
-        "../firefoxz/session/src/shared/offscreen-runtime"
+        "../firefoxz/session/src/shared/offscreen-runtime",
+        "../mobile/gesture/shared/offscreen-runtime",
+        "../mobile/session/src/shared/offscreen-runtime"
       ]
     },
     {
@@ -99,7 +121,8 @@
         "../chromez/Reel/Reel/popup/media-detector",
         "../chromez/Reel/Reel/shared/media-detector",
         "../firefoxz/gesture/shared/media-detector",
-        "../firefoxz/reel/popup/media-detector"
+        "../firefoxz/reel/popup/media-detector",
+        "../mobile/gesture/shared/media-detector"
       ]
     },
     {
@@ -111,7 +134,10 @@
         "../chromez/Reel/Reel/shared/storage-kit",
         "../firefoxz/homepage/src/shared/storage-kit",
         "../firefoxz/gesture/shared/storage-kit",
-        "../firefoxz/session/src/shared/storage-kit"
+        "../firefoxz/session/src/shared/storage-kit",
+        "../mobile/homepage/src/shared/storage-kit",
+        "../mobile/gesture/shared/storage-kit",
+        "../mobile/session/src/shared/storage-kit"
       ]
     },
     {
@@ -123,7 +149,10 @@
         "../chromez/Reel/Reel/shared/toast-kit",
         "../firefoxz/homepage/src/shared/toast-kit",
         "../firefoxz/gesture/shared/toast-kit",
-        "../firefoxz/session/src/shared/toast-kit"
+        "../firefoxz/session/src/shared/toast-kit",
+        "../mobile/homepage/src/shared/toast-kit",
+        "../mobile/gesture/shared/toast-kit",
+        "../mobile/session/src/shared/toast-kit"
       ]
     }
   ]

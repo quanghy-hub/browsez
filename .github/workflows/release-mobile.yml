@@ -1,0 +1,104 @@
+name: Release Mobile Extensions
+
+on:
+  push:
+    tags:
+      - 'v*'
+      - 'mobile-v*'
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Release tag (ví dụ: v1.0.0 hoặc mobile-latest)'
+        required: false
+        default: 'mobile-latest'
+      draft:
+        description: 'Tạo bản nháp (Draft)?'
+        type: boolean
+        default: false
+      prerelease:
+        description: 'Đánh dấu bản thử nghiệm (Prerelease)?'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build & Publish Mobile Extensions for Android
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run test suite
+        run: npm test
+
+      - name: Build mobile zip packages
+        run: npm run build:mobile
+
+      - name: Determine Release Tag
+        id: release_info
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag_name }}"
+          else
+            TAG="${GITHUB_REF#refs/tags/}"
+          fi
+          echo "tag=$TAG" >> $GITHUB_OUTPUT
+
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: browsez-mobile-android
+          path: |
+            dist-mobile/mobile-gesture.zip
+            dist-mobile/mobile-homepage.zip
+            dist-mobile/mobile-session.zip
+            dist-mobile/SHA256SUMS.txt
+          retention-days: 90
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.release_info.outputs.tag }}
+          name: "Browsez Mobile for Android (${{ steps.release_info.outputs.tag }})"
+          draft: ${{ github.event.inputs.draft || false }}
+          prerelease: ${{ github.event.inputs.prerelease || false }}
+          files: |
+            dist-mobile/mobile-gesture.zip
+            dist-mobile/mobile-homepage.zip
+            dist-mobile/mobile-session.zip
+            dist-mobile/SHA256SUMS.txt
+          body: |
+            ## 📱 Browsez Extensions dành cho Android (Quetta, Kiwi, Lemur Browser)
+
+            Bộ tiện ích mở rộng được tối ưu hóa đặc thù cho điện thoại Android chạy nhân Chromium.
+
+            ---
+
+            ### 📦 Danh sách file tải về trực tiếp:
+            - **[`mobile-gesture.zip`](https://github.com/${{ github.repository }}/releases/download/${{ steps.release_info.outputs.tag }}/mobile-gesture.zip)**: Quản lý cử chỉ chạm, vuốt cạnh màn hình (edge swipe), giữ link mở tab, tương thích cử chỉ Back của Android.
+            - **[`mobile-homepage.zip`](https://github.com/${{ github.repository }}/releases/download/${{ steps.release_info.outputs.tag }}/mobile-homepage.zip)**: Trang tab mới tùy biến nhóm lối tắt, chống pull-to-refresh vô ý, tích hợp phím Back đóng modal.
+            - **[`mobile-session.zip`](https://github.com/${{ github.repository }}/releases/download/${{ steps.release_info.outputs.tag }}/mobile-session.zip)**: Quản lý đăng nhập nhiều tài khoản qua cookie/session, điều khiển âm lượng tab/domain với thanh trượt cảm ứng 20px.
+            - **`SHA256SUMS.txt`**: Mã băm kiểm tra tính toàn vẹn của file zip.
+
+            ---
+
+            ### 📲 Hướng dẫn cài đặt trên điện thoại:
+            1. Tải file `.zip` của tiện ích muốn dùng về điện thoại.
+            2. Mở trình duyệt hỗ trợ Extension (như **Quetta**, **Kiwi Browser**, hoặc **Lemur Browser**).
+            3. Vào menu **Tiện ích mở rộng (Extensions)**:
+               - Bật **Chế độ dành cho nhà phát triển (Developer mode)**.
+               - Bấm chọn **+(from .zip/.crx/.user.js)** hoặc **Load unpacked**.
+               - Chọn file `.zip` vừa tải trong máy để cài đặt.

@@ -1,0 +1,706 @@
+/* ============================================
+   FLOATING VIDEO PLAYER - EXTENSION STYLES
+   ============================================ */
+
+/* Base Elements */
+#fvp-master-icon,
+#fvp-menu,
+#fvp-container {
+    position: fixed;
+}
+
+#fvp-master-icon[hidden],
+#fvp-menu[hidden],
+#fvp-container[hidden] {
+    display: none !important;
+}
+
+#fvp-master-icon {
+    z-index: 2147483646;
+    width: 46px;
+    height: 46px;
+    padding: 0;
+    line-height: 0;
+    background: transparent;
+    backdrop-filter: none;
+    border: none;
+    outline: none;
+    border-radius: 0;
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    pointer-events: auto;
+    overflow: visible;
+    box-shadow: none;
+    transition:
+        transform 0.2s,
+        opacity 0.3s,
+        color 0.2s;
+    touch-action: none;
+    will-change: transform, opacity;
+}
+
+#fvp-master-icon .fvp-master-icon-svg {
+    width: 34px;
+    height: 34px;
+    display: block;
+    fill: currentColor;
+    flex: 0 0 auto;
+    transform: translate(0.5px, -0.5px);
+}
+
+#fvp-master-icon.fvp-idle {
+    opacity: 0.4;
+}
+
+#fvp-master-icon:hover,
+#fvp-master-icon:active {
+    opacity: 1;
+    transform: scale(1.05);
+    color: #7dd3fc;
+}
+
+.gesture-floating-badge {
+    position: absolute;
+    top: 0;
+    right: 0;
+    transform: translate(22%, -22%);
+    background: #ff3b30;
+    color: #fff;
+    font-size: 10px;
+    font-weight: 700;
+    min-width: 19px;
+    height: 19px;
+    padding: 0 5px;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    border-radius: 999px;
+    border: none;
+    pointer-events: none;
+    z-index: 10;
+    box-sizing: border-box;
+    line-height: 1;
+}
+
+#fvp-menu {
+    z-index: 2147483646;
+    flex-direction: column;
+    background: rgba(20, 20, 20, 0.95);
+    backdrop-filter: blur(20px);
+    border-radius: 12px;
+    width: fit-content;
+    min-width: 156px;
+    max-width: min(196px, calc(100vw - 40px));
+    max-height: 50vh;
+    overflow-y: auto;
+    padding: 6px 8px;
+    color: #eee;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+    box-sizing: border-box;
+}
+
+.fvp-menu-item {
+    padding: 10px 12px;
+    font-size: 13px;
+    cursor: pointer;
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    transition: background 0.2s;
+    border-radius: 10px;
+    white-space: nowrap;
+}
+
+.fvp-menu-item:hover {
+    background: rgba(255, 255, 255, 0.1);
+}
+
+.fvp-menu-item.active {
+    background: rgba(255, 255, 255, 0.08);
+    color: #4caf50;
+    font-weight: 600;
+}
+
+.fvp-menu-icon {
+    width: 18px;
+    height: 18px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #7dd3fc;
+    flex: 0 0 auto;
+}
+
+.fvp-menu-icon-svg {
+    width: 18px;
+    height: 18px;
+    display: block;
+    fill: currentColor;
+}
+
+/* Player Container */
+#fvp-container {
+    z-index: 2147483647;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: min(680px, 100vw);
+    height: 420px;
+    min-width: 200px;
+    min-height: 120px;
+    max-width: 100vw;
+    max-height: calc(100vh - 60px);
+    background: #000;
+    border-radius: 12px;
+    box-shadow: 0 10px 40px rgba(0, 0, 0, 0.6);
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    overflow: hidden;
+    will-change: transform, width, height;
+    animation: fvp-fade-in 0.2s ease-out;
+}
+
+@media (max-width: 640px) {
+    #fvp-container {
+        max-width: none;
+    }
+}
+
+#fvp-wrapper {
+    width: 100%;
+    height: 100%;
+    position: relative;
+    background: #000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+}
+
+#fvp-center-play {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 24;
+    width: auto;
+    height: auto;
+    padding: 0;
+    border: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: transparent;
+    color: #fff;
+    font-size: 80px;
+    line-height: 1;
+    cursor: pointer;
+    box-shadow: none;
+    transition:
+        transform 0.16s ease,
+        opacity 0.16s ease;
+    text-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+#fvp-center-play:hover,
+#fvp-center-play:active {
+    transform: translate(-50%, -50%) scale(1.04);
+}
+
+#fvp-center-play[hidden] {
+    display: none !important;
+}
+
+#fvp-wrapper video {
+    width: 100% !important;
+    height: 100% !important;
+    max-width: none !important;
+    max-height: none !important;
+    object-position: center !important;
+    position: absolute;
+    top: 0;
+    left: 0;
+    transition: transform 0.3s ease;
+    pointer-events: none;
+}
+
+/* Cross-origin players need native interaction (play button, quality menu).
+   Wrapper gestures never receive events from inside an OOPIF anyway, while our
+   per-frame agent (iframe-gestures.js) handles wheel/touch inside the frame.
+   Geometry (size + centering) is computed in ui-controls.js from the inner
+   video's reported dimensions — CSS only provides static defaults. */
+#fvp-wrapper iframe {
+    position: absolute;
+    border: none !important;
+    transform-origin: center center;
+    transition:
+        width 0.25s ease,
+        height 0.25s ease,
+        left 0.25s ease,
+        top 0.25s ease,
+        transform 0.3s ease;
+    pointer-events: auto;
+}
+
+.fvp-transition-layer {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    background: #000;
+    will-change: transform, opacity;
+}
+
+.fvp-transition-layer video {
+    transition: none !important;
+}
+
+.fvp-transition-layer.is-outgoing-up,
+.fvp-transition-layer.is-outgoing-down {
+    transform: translateY(0);
+    opacity: 1;
+}
+
+.fvp-transition-layer.is-incoming-from-bottom {
+    transform: translateY(100%);
+    opacity: 0.78;
+}
+
+.fvp-transition-layer.is-incoming-from-top {
+    transform: translateY(-100%);
+    opacity: 0.78;
+}
+
+.fvp-transition-layer.is-outgoing-up.is-animating {
+    transform: translateY(-100%);
+    opacity: 0.35;
+    transition:
+        transform 0.24s ease,
+        opacity 0.22s ease;
+}
+
+.fvp-transition-layer.is-outgoing-down.is-animating {
+    transform: translateY(100%);
+    opacity: 0.35;
+    transition:
+        transform 0.24s ease,
+        opacity 0.22s ease;
+}
+
+.fvp-transition-layer.is-incoming-from-bottom.is-animating,
+.fvp-transition-layer.is-incoming-from-top.is-animating {
+    transform: translateY(0);
+    opacity: 1;
+    transition:
+        transform 0.24s ease,
+        opacity 0.22s ease;
+}
+
+/* Overlay Controls */
+.fvp-overlay {
+    position: absolute;
+    left: 0;
+    width: 100%;
+    padding: 0 12px;
+    display: flex;
+    align-items: center;
+    box-sizing: border-box;
+    opacity: 1;
+    z-index: 20;
+    pointer-events: none;
+}
+
+.fvp-overlay > * {
+    pointer-events: auto;
+}
+
+#fvp-left-drag {
+    position: absolute;
+    cursor: move;
+    touch-action: none;
+    left: 22px;
+    right: 22px;
+    bottom: 30px;
+    height: 30px;
+    z-index: 22;
+    pointer-events: auto;
+}
+
+/* Left Panel - Vertical button stack */
+#fvp-left-panel {
+    position: absolute;
+    left: 2px;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 21;
+    display: grid;
+    grid-auto-flow: row;
+    grid-auto-rows: 30px;
+    align-items: center;
+    justify-items: center;
+    row-gap: 4px;
+    opacity: 0.4;
+    transition: opacity 0.2s;
+}
+
+#fvp-left-panel:hover,
+#fvp-left-panel:active {
+    opacity: 1;
+}
+
+#fvp-left-panel .fvp-btn {
+    width: 30px;
+    height: 30px;
+    min-width: 30px;
+    min-height: 30px;
+    margin: 0;
+    line-height: 1;
+    font-size: 15px;
+    background: rgba(58, 58, 58, 0.4);
+    border-radius: 6px;
+    box-sizing: border-box;
+}
+
+#fvp-left-panel .fvp-side-badge {
+    width: 30px;
+    height: 30px;
+    min-width: 30px;
+    min-height: 30px;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    line-height: 1;
+    border-radius: 6px;
+    background: rgba(58, 58, 58, 0.4);
+    color: #fff;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    box-sizing: border-box;
+}
+
+#fvp-left-panel .fvp-side-badge[hidden] {
+    display: none !important;
+}
+
+#fvp-left-panel .fvp-separator {
+    width: 20px;
+    height: 1px;
+    background: rgba(255, 255, 255, 0.15);
+    margin: 0;
+}
+
+#fvp-close:hover,
+#fvp-close:active {
+    background: rgba(255, 0, 0, 0.6) !important;
+}
+
+#fvp-ctrl {
+    bottom: 0;
+    height: 30px;
+    padding: 0 12px;
+    flex-direction: row;
+    justify-content: center;
+    gap: 0;
+}
+
+/* Resolution Popup */
+#fvp-speed-popup,
+#fvp-res-popup {
+    position: absolute;
+    left: 38px;
+    bottom: 50%;
+    transform: translateY(50%);
+    z-index: 22;
+    display: none;
+    flex-direction: column;
+    background: rgba(20, 20, 20, 0.95);
+    backdrop-filter: blur(15px);
+    border-radius: 8px;
+    padding: 4px 0;
+    min-width: max-content;
+    box-shadow: 0 4px 15px rgba(0, 0, 0, 0.5);
+}
+
+.fvp-res-item {
+    padding: 6px 10px;
+    font-size: 11px;
+    font-weight: 500;
+    color: #ccc;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.15s;
+}
+
+.fvp-res-item:hover {
+    background: rgba(255, 255, 255, 0.1);
+}
+
+.fvp-res-item.active {
+    color: #1da6f0;
+    font-weight: 600;
+}
+
+/* Seek Bar */
+#fvp-seek-row {
+    --fvp-seek-side-safe: 22px;
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    width: calc(100% - (var(--fvp-seek-side-safe) * 2));
+    margin: 0 auto;
+}
+
+#fvp-time-display {
+    flex-shrink: 0;
+    font-size: 10px;
+    color: #1da6f0;
+    font-weight: 500;
+    white-space: nowrap;
+    pointer-events: none;
+    min-width: 16px;
+}
+
+#fvp-seek-container {
+    --fvp-seek-track-height: 8px;
+    --fvp-seek-thumb-size: 20px;
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    padding: 0;
+    margin: 0;
+}
+
+#fvp-seek-track {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    height: var(--fvp-seek-track-height);
+    background: rgba(255, 255, 255, 0.2);
+    border-radius: 999px;
+    overflow: hidden;
+    pointer-events: none;
+    z-index: 1;
+}
+
+#fvp-buffer {
+    position: absolute;
+    top: 0;
+    left: 0;
+    height: 100%;
+    width: 0%;
+    background: rgba(255, 255, 255, 0.5);
+    border-radius: inherit;
+}
+
+#fvp-seek {
+    width: 100%;
+    height: var(--fvp-seek-thumb-size);
+    margin: 0;
+    z-index: 2;
+    position: relative;
+    background: transparent;
+    display: block;
+    box-sizing: border-box;
+    -webkit-appearance: none;
+    appearance: none;
+    cursor: pointer;
+    touch-action: none;
+    outline: none;
+    border: none;
+    padding: 0;
+}
+
+#fvp-seek::-webkit-slider-runnable-track {
+    height: var(--fvp-seek-track-height);
+    background: transparent;
+    border: none;
+    border-radius: 999px;
+}
+
+#fvp-seek::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: var(--fvp-seek-thumb-size);
+    height: var(--fvp-seek-thumb-size);
+    margin-top: calc((var(--fvp-seek-track-height) - var(--fvp-seek-thumb-size)) / 2);
+    background: #1da6f0;
+    border-radius: 50%;
+    border: none;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+}
+
+#fvp-seek:active::-webkit-slider-thumb {
+    background: #0d8fd8;
+}
+
+#fvp-seek::-moz-range-track {
+    height: var(--fvp-seek-track-height);
+    background: transparent;
+    border: none;
+    border-radius: 999px;
+}
+
+#fvp-seek::-moz-range-thumb {
+    width: var(--fvp-seek-thumb-size);
+    height: var(--fvp-seek-thumb-size);
+    background: #1da6f0;
+    border-radius: 50%;
+    border: none;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+}
+
+/* Buttons */
+.fvp-btn {
+    background: transparent;
+    border: none;
+    color: rgba(255, 255, 255, 0.9);
+    cursor: pointer;
+    font-size: 18px;
+    padding: 0;
+    min-width: 32px;
+    min-height: 32px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 6px;
+    flex-shrink: 0;
+    transition:
+        background 0.15s,
+        transform 0.1s;
+    touch-action: manipulation;
+}
+
+.fvp-btn:active,
+.fvp-btn:hover {
+    background: rgba(255, 255, 255, 0.2);
+    transform: scale(0.95);
+    color: #fff;
+}
+
+/* Resize Handles */
+.fvp-resize-handle {
+    position: absolute;
+    z-index: 100;
+    touch-action: none;
+    width: 28px;
+    height: 28px;
+}
+
+.fvp-resize-br {
+    bottom: 34px;
+    right: 34px;
+    cursor: se-resize;
+    z-index: 101;
+}
+
+.fvp-resize-br::after {
+    content: '';
+    position: absolute;
+    bottom: 7px;
+    right: 7px;
+    width: 10px;
+    height: 10px;
+    pointer-events: none;
+    border-bottom: 2px solid rgba(255, 255, 255, 0.5);
+    border-right: 2px solid rgba(255, 255, 255, 0.5);
+    border-radius: 0 0 2px 0;
+}
+
+.fvp-resize-bl {
+    bottom: 34px;
+    left: 34px;
+    cursor: sw-resize;
+    z-index: 101;
+}
+
+.fvp-resize-bl::after {
+    content: '';
+    position: absolute;
+    bottom: 7px;
+    left: 7px;
+    width: 10px;
+    height: 10px;
+    pointer-events: none;
+    border-bottom: 2px solid rgba(255, 255, 255, 0.5);
+    border-left: 2px solid rgba(255, 255, 255, 0.5);
+    border-radius: 0 0 0 2px;
+}
+
+/* Placeholder */
+.fvp-ph {
+    background: #111;
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0.5;
+}
+
+/* Fullscreen */
+#fvp-container:fullscreen {
+    width: 100vw !important;
+    height: 100vh !important;
+    max-width: none !important;
+    max-height: none !important;
+    border-radius: 0 !important;
+}
+
+#fvp-container:fullscreen #fvp-wrapper {
+    width: 100% !important;
+    height: 100% !important;
+}
+
+@keyframes fvp-fade-in {
+    from {
+        opacity: 0;
+        transform: scale(0.95);
+    }
+
+    to {
+        opacity: 1;
+        transform: scale(1);
+    }
+}
+
+/* ============================================
+   VIDEO CONTROLS - SEEK NOTICE
+   ============================================ */
+.vf-notice {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    background: rgba(0, 0, 0, 0.65);
+    color: #fff;
+    padding: 6px 12px;
+    border-radius: 6px;
+    z-index: 2147483647;
+    pointer-events: none;
+    white-space: nowrap;
+    opacity: 0;
+    transform: scale(0.95);
+    transition:
+        opacity 0.2s ease,
+        transform 0.2s ease;
+    font: 500 13px/1 sans-serif;
+    letter-spacing: 0.3px;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+}
+
+.vf-notice.show {
+    opacity: 1;
+    transform: scale(1);
+}

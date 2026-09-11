@@ -7,6 +7,8 @@
   "scripts": {
     "test": "node shared/scripts/test-all.mjs",
     "test:all": "node shared/scripts/test-all.mjs",
+    "build:mobile": "node shared/scripts/pack-mobile.mjs",
+    "build:mobile:zip": "node shared/scripts/pack-mobile.mjs",
     "symlink": "node shared/scripts/symlink.mjs",
     "symlink:unlink": "node shared/scripts/symlink.mjs --unlink",
     "sync": "node shared/scripts/sync.mjs",
