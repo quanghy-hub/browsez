@@ -12,8 +12,7 @@ import {
 } from '../platform-mac/trackpad.js';
 
 test('keys: isMacOS detects darwin on Node or Mac on browser', () => {
-  // In Node on macOS, process.platform is 'darwin'
-  assert.equal(isMacOS(), true);
+  assert.equal(isMacOS(), process.platform === 'darwin');
 });
 
 test('keys: normalizeShortcut translates metaKey to Cmd on macOS', () => {
@@ -25,7 +24,7 @@ test('keys: normalizeShortcut translates metaKey to Cmd on macOS', () => {
     shiftKey: false,
   };
 
-  assert.equal(normalizeShortcut(macEvent), 'Cmd+K');
+  assert.equal(normalizeShortcut(macEvent, true), 'Cmd+K');
 
   const macMultiEvent = {
     key: 'p',
@@ -35,10 +34,20 @@ test('keys: normalizeShortcut translates metaKey to Cmd on macOS', () => {
     shiftKey: true,
   };
 
-  assert.equal(normalizeShortcut(macMultiEvent), 'Cmd+Shift+P');
+  assert.equal(normalizeShortcut(macMultiEvent, true), 'Cmd+Shift+P');
 
   // Bare modifier should return empty
-  assert.equal(normalizeShortcut({ key: 'Meta', metaKey: true }), '');
+  assert.equal(normalizeShortcut({ key: 'Meta', metaKey: true }, true), '');
+
+  // Windows/Linux with Ctrl
+  const winEvent = {
+    key: 's',
+    metaKey: false,
+    ctrlKey: true,
+    altKey: false,
+    shiftKey: false,
+  };
+  assert.equal(normalizeShortcut(winEvent, false), 'Ctrl+S');
 });
 
 test('keys: formatShortcutDisplay generates Apple symbols on Mac', () => {

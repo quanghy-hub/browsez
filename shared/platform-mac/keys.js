@@ -34,10 +34,9 @@ export function isMacOS() {
  * @param {KeyboardEvent} event
  * @returns {string} e.g. "Cmd+Shift+P", "Ctrl+Alt+S"
  */
-export function normalizeShortcut(event) {
+export function normalizeShortcut(event, isMac = isMacOS()) {
   if (!event || !event.key) return '';
 
-  const isMac = isMacOS();
   const parts = [];
 
   // On Mac, metaKey is Command (Cmd).
