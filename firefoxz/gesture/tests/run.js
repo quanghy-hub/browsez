@@ -990,6 +990,11 @@ async function runAllTests() {
     // ============================================================================
     // 10. Build Bundles Integrity Tests
     // ============================================================================
+    const contentBundle = path.resolve(__dirname, '..', 'dist/content-bundle.js');
+    if (!fs.existsSync(contentBundle)) {
+        execFileSync(process.execPath, [path.resolve(__dirname, '..', 'scripts/build.js')]);
+    }
+
     runTest('buildBundle: file dist/content-bundle.js phải tồn tại và > 400KB', () => {
         const bundlePath = path.resolve(__dirname, '..', 'dist/content-bundle.js');
         assert.equal(fs.existsSync(bundlePath), true, 'dist/content-bundle.js does not exist');
