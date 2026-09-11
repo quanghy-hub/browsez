@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Reel",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Download any video from YouTube, TikTok, Facebook directly via yt-dlp on macOS.",
   "permissions": [
     "nativeMessaging",
@@ -10,7 +10,9 @@
     "tabs",
     "webRequest"
   ],
-  "host_permissions": ["<all_urls>"],
+  "host_permissions": [
+    "<all_urls>"
+  ],
   "icons": {
     "16": "icon16.png",
     "48": "icon48.png",
@@ -55,8 +57,10 @@
         "content/downloadActions.js",
         "content/index.js"
       ],
-      "css": ["shared/toast-kit/toast.css", "content/ui.css"],
-
+      "css": [
+        "shared/toast-kit/toast.css",
+        "content/ui.css"
+      ],
       "run_at": "document_end"
     }
   ]

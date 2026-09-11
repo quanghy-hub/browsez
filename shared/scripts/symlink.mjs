@@ -82,7 +82,9 @@ function runSymlink() {
         }
       }
 
-      fs.symlinkSync(relativeSource, destDir, 'dir');
+      const stat = fs.statSync(srcModuleDir);
+      const symlinkType = stat.isDirectory() ? 'dir' : 'file';
+      fs.symlinkSync(relativeSource, destDir, symlinkType);
       console.log(`  ➔ Linked ${targetRelPath} -> ${relativeSource}`);
       symlinkCount++;
     }

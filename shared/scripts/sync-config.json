@@ -4,13 +4,10 @@
       "module": "sync-core",
       "targets": [
         "../chromez/homepage/src/shared/sync-core",
-        "../chromez/gesture/shared/sync-core",
         "../chromez/session/src/shared/sync-core",
         "../firefoxz/homepage/src/shared/sync-core",
-        "../firefoxz/gesture/shared/sync-core",
         "../firefoxz/session/src/shared/sync-core",
         "../mobile/homepage/src/shared/sync-core",
-        "../mobile/gesture/shared/sync-core",
         "../mobile/session/src/shared/sync-core"
       ]
     },
@@ -18,15 +15,10 @@
       "module": "platform-mac",
       "targets": [
         "../chromez/homepage/src/shared/platform-mac",
-        "../chromez/gesture/shared/platform-mac",
         "../chromez/session/src/shared/platform-mac",
-        "../chromez/Reel/Reel/popup/platform-mac",
         "../firefoxz/homepage/src/shared/platform-mac",
-        "../firefoxz/gesture/shared/platform-mac",
         "../firefoxz/session/src/shared/platform-mac",
-        "../firefoxz/reel/popup/platform-mac",
         "../mobile/homepage/src/shared/platform-mac",
-        "../mobile/gesture/shared/platform-mac",
         "../mobile/session/src/shared/platform-mac"
       ]
     },
@@ -34,13 +26,10 @@
       "module": "browser-compat",
       "targets": [
         "../chromez/homepage/src/shared/browser-compat",
-        "../chromez/gesture/shared/browser-compat",
         "../chromez/session/src/shared/browser-compat",
         "../firefoxz/homepage/src/shared/browser-compat",
-        "../firefoxz/gesture/shared/browser-compat",
         "../firefoxz/session/src/shared/browser-compat",
         "../mobile/homepage/src/shared/browser-compat",
-        "../mobile/gesture/shared/browser-compat",
         "../mobile/session/src/shared/browser-compat"
       ]
     },
@@ -59,15 +48,10 @@
       "module": "popup-kit",
       "targets": [
         "../chromez/homepage/src/shared/popup-kit",
-        "../chromez/gesture/shared/popup-kit",
         "../chromez/session/src/shared/popup-kit",
-        "../chromez/Reel/Reel/popup/popup-kit",
         "../firefoxz/homepage/src/shared/popup-kit",
-        "../firefoxz/gesture/shared/popup-kit",
         "../firefoxz/session/src/shared/popup-kit",
-        "../firefoxz/reel/popup/popup-kit",
         "../mobile/homepage/src/shared/popup-kit",
-        "../mobile/gesture/shared/popup-kit",
         "../mobile/session/src/shared/popup-kit"
       ]
     },
@@ -75,15 +59,10 @@
       "module": "foundation-kit",
       "targets": [
         "../chromez/homepage/src/shared/foundation-kit",
-        "../chromez/gesture/shared/foundation-kit",
         "../chromez/session/src/shared/foundation-kit",
-        "../chromez/Reel/Reel/popup/foundation-kit",
         "../firefoxz/homepage/src/shared/foundation-kit",
-        "../firefoxz/gesture/shared/foundation-kit",
         "../firefoxz/session/src/shared/foundation-kit",
-        "../firefoxz/reel/popup/foundation-kit",
         "../mobile/homepage/src/shared/foundation-kit",
-        "../mobile/gesture/shared/foundation-kit",
         "../mobile/session/src/shared/foundation-kit"
       ]
     },
@@ -91,52 +70,36 @@
       "module": "url-kit",
       "targets": [
         "../chromez/homepage/src/shared/url-kit",
-        "../chromez/gesture/shared/url-kit",
         "../chromez/session/src/shared/url-kit",
-        "../chromez/Reel/Reel/popup/url-kit",
         "../firefoxz/homepage/src/shared/url-kit",
-        "../firefoxz/gesture/shared/url-kit",
         "../firefoxz/session/src/shared/url-kit",
-        "../firefoxz/reel/popup/url-kit",
         "../mobile/homepage/src/shared/url-kit",
-        "../mobile/gesture/shared/url-kit",
         "../mobile/session/src/shared/url-kit"
       ]
     },
     {
       "module": "offscreen-runtime",
       "targets": [
-        "../chromez/gesture/shared/offscreen-runtime",
         "../chromez/session/src/shared/offscreen-runtime",
-        "../firefoxz/gesture/shared/offscreen-runtime",
         "../firefoxz/session/src/shared/offscreen-runtime",
-        "../mobile/gesture/shared/offscreen-runtime",
         "../mobile/session/src/shared/offscreen-runtime"
       ]
     },
     {
       "module": "media-detector",
       "targets": [
-        "../chromez/gesture/shared/media-detector",
-        "../chromez/Reel/Reel/popup/media-detector",
-        "../chromez/Reel/Reel/shared/media-detector",
-        "../firefoxz/gesture/shared/media-detector",
-        "../firefoxz/reel/popup/media-detector",
-        "../mobile/gesture/shared/media-detector"
+        "../chromez/Reel/Reel/shared/media-detector"
       ]
     },
     {
       "module": "storage-kit",
       "targets": [
         "../chromez/homepage/src/shared/storage-kit",
-        "../chromez/gesture/shared/storage-kit",
         "../chromez/session/src/shared/storage-kit",
         "../chromez/Reel/Reel/shared/storage-kit",
         "../firefoxz/homepage/src/shared/storage-kit",
-        "../firefoxz/gesture/shared/storage-kit",
         "../firefoxz/session/src/shared/storage-kit",
         "../mobile/homepage/src/shared/storage-kit",
-        "../mobile/gesture/shared/storage-kit",
         "../mobile/session/src/shared/storage-kit"
       ]
     },
@@ -144,15 +107,12 @@
       "module": "toast-kit",
       "targets": [
         "../chromez/homepage/src/shared/toast-kit",
-        "../chromez/gesture/shared/toast-kit",
         "../chromez/session/src/shared/toast-kit",
         "../chromez/Reel/Reel/shared/toast-kit",
         "../firefoxz/homepage/src/shared/toast-kit",
-        "../firefoxz/gesture/shared/toast-kit",
         "../firefoxz/session/src/shared/toast-kit",
         "../firefoxz/reel/shared/toast-kit",
         "../mobile/homepage/src/shared/toast-kit",
-        "../mobile/gesture/shared/toast-kit",
         "../mobile/session/src/shared/toast-kit"
       ]
     },
@@ -244,6 +204,335 @@
         "../chromez/homepage/src/shared/utils",
         "../firefoxz/homepage/src/shared/utils",
         "../mobile/homepage/src/shared/utils"
+      ]
+    },
+    {
+      "module": "homepage-constants",
+      "targets": [
+        "../chromez/homepage/src/shared/constants",
+        "../firefoxz/homepage/src/shared/constants",
+        "../mobile/homepage/src/shared/constants"
+      ]
+    },
+    {
+      "module": "homepage-popup",
+      "targets": [
+        "../chromez/homepage/src/popup",
+        "../firefoxz/homepage/src/popup",
+        "../mobile/homepage/src/popup"
+      ]
+    },
+    {
+      "module": "reel-core/background",
+      "targets": [
+        "../chromez/Reel/Reel/background",
+        "../firefoxz/reel/background"
+      ]
+    },
+    {
+      "module": "reel-core/content",
+      "targets": [
+        "../chromez/Reel/Reel/content",
+        "../firefoxz/reel/content"
+      ]
+    },
+    {
+      "module": "reel-core/popup",
+      "targets": [
+        "../chromez/Reel/Reel/popup",
+        "../firefoxz/reel/popup"
+      ]
+    },
+    {
+      "module": "reel-core/popup.html",
+      "targets": [
+        "../chromez/Reel/Reel/popup.html",
+        "../firefoxz/reel/popup.html"
+      ]
+    },
+    {
+      "module": "reel-core/popup.css",
+      "targets": [
+        "../chromez/Reel/Reel/popup.css",
+        "../firefoxz/reel/popup.css"
+      ]
+    },
+    {
+      "module": "gesture-core/shared",
+      "targets": [
+        "../chromez/gesture/shared",
+        "../firefoxz/gesture/shared",
+        "../mobile/gesture/shared"
+      ]
+    },
+    {
+      "module": "gesture-core/gestures",
+      "targets": [
+        "../chromez/gesture/content/gestures",
+        "../firefoxz/gesture/content/gestures",
+        "../mobile/gesture/content/gestures"
+      ]
+    },
+    {
+      "module": "gesture-core/bootstrap.js",
+      "targets": [
+        "../chromez/gesture/content/bootstrap.js",
+        "../firefoxz/gesture/content/bootstrap.js",
+        "../mobile/gesture/content/bootstrap.js"
+      ]
+    },
+    {
+      "module": "gesture-core/build.js",
+      "targets": [
+        "../chromez/gesture/scripts/build.js",
+        "../firefoxz/gesture/scripts/build.js",
+        "../mobile/gesture/scripts/build.js"
+      ]
+    },
+    {
+      "module": "gesture-core/offscreen",
+      "targets": [
+        "../chromez/gesture/offscreen",
+        "../firefoxz/gesture/offscreen",
+        "../mobile/gesture/offscreen"
+      ]
+    },
+    {
+      "module": "gesture-core/icons/providers",
+      "targets": [
+        "../chromez/gesture/icons/providers",
+        "../firefoxz/gesture/icons/providers",
+        "../mobile/gesture/icons/providers"
+      ]
+    },
+    {
+      "module": "gesture-core/background/api-services",
+      "targets": [
+        "../chromez/gesture/background/api-services",
+        "../firefoxz/gesture/background/api-services",
+        "../mobile/gesture/background/api-services"
+      ]
+    },
+    {
+      "module": "gesture-core/background/api-service-registry.js",
+      "targets": [
+        "../chromez/gesture/background/api-service-registry.js",
+        "../firefoxz/gesture/background/api-service-registry.js",
+        "../mobile/gesture/background/api-service-registry.js"
+      ]
+    },
+    {
+      "module": "gesture-core/background/message-handlers.js",
+      "targets": [
+        "../chromez/gesture/background/message-handlers.js",
+        "../firefoxz/gesture/background/message-handlers.js",
+        "../mobile/gesture/background/message-handlers.js"
+      ]
+    },
+    {
+      "module": "gesture-core/background/offline-tts.js",
+      "targets": [
+        "../chromez/gesture/background/offline-tts.js",
+        "../firefoxz/gesture/background/offline-tts.js",
+        "../mobile/gesture/background/offline-tts.js"
+      ]
+    },
+    {
+      "module": "gesture-core/background/imports.js",
+      "targets": [
+        "../chromez/gesture/background/imports.js",
+        "../firefoxz/gesture/background/imports.js",
+        "../mobile/gesture/background/imports.js"
+      ]
+    },
+    {
+      "module": "session-core/audio.offscreen.js",
+      "targets": [
+        "../chromez/session/src/audio.offscreen.js",
+        "../firefoxz/session/src/audio.offscreen.js",
+        "../mobile/session/src/audio.offscreen.js"
+      ]
+    },
+    {
+      "module": "session-core/background.audio-state.js",
+      "targets": [
+        "../chromez/session/src/background.audio-state.js",
+        "../firefoxz/session/src/background.audio-state.js",
+        "../mobile/session/src/background.audio-state.js"
+      ]
+    },
+    {
+      "module": "session-core/background.audio.js",
+      "targets": [
+        "../chromez/session/src/background.audio.js",
+        "../firefoxz/session/src/background.audio.js",
+        "../mobile/session/src/background.audio.js"
+      ]
+    },
+    {
+      "module": "session-core/background.browser.js",
+      "targets": [
+        "../chromez/session/src/background.browser.js",
+        "../firefoxz/session/src/background.browser.js",
+        "../mobile/session/src/background.browser.js"
+      ]
+    },
+    {
+      "module": "session-core/background.crypto.js",
+      "targets": [
+        "../chromez/session/src/background.crypto.js",
+        "../firefoxz/session/src/background.crypto.js",
+        "../mobile/session/src/background.crypto.js"
+      ]
+    },
+    {
+      "module": "session-core/background.pacs.js",
+      "targets": [
+        "../chromez/session/src/background.pacs.js",
+        "../firefoxz/session/src/background.pacs.js",
+        "../mobile/session/src/background.pacs.js"
+      ]
+    },
+    {
+      "module": "session-core/background.storage.js",
+      "targets": [
+        "../chromez/session/src/background.storage.js",
+        "../firefoxz/session/src/background.storage.js",
+        "../mobile/session/src/background.storage.js"
+      ]
+    },
+    {
+      "module": "session-core/background.sync-api.js",
+      "targets": [
+        "../chromez/session/src/background.sync-api.js",
+        "../firefoxz/session/src/background.sync-api.js",
+        "../mobile/session/src/background.sync-api.js"
+      ]
+    },
+    {
+      "module": "session-core/background.sync.js",
+      "targets": [
+        "../chromez/session/src/background.sync.js",
+        "../firefoxz/session/src/background.sync.js",
+        "../mobile/session/src/background.sync.js"
+      ]
+    },
+    {
+      "module": "session-core/background.tabs.js",
+      "targets": [
+        "../chromez/session/src/background.tabs.js",
+        "../firefoxz/session/src/background.tabs.js",
+        "../mobile/session/src/background.tabs.js"
+      ]
+    },
+    {
+      "module": "session-core/content.audio.js",
+      "targets": [
+        "../chromez/session/src/content.audio.js",
+        "../firefoxz/session/src/content.audio.js",
+        "../mobile/session/src/content.audio.js"
+      ]
+    },
+    {
+      "module": "session-core/content.pacs-main.js",
+      "targets": [
+        "../chromez/session/src/content.pacs-main.js",
+        "../firefoxz/session/src/content.pacs-main.js",
+        "../mobile/session/src/content.pacs-main.js"
+      ]
+    },
+    {
+      "module": "session-core/content.pacs.js",
+      "targets": [
+        "../chromez/session/src/content.pacs.js",
+        "../firefoxz/session/src/content.pacs.js",
+        "../mobile/session/src/content.pacs.js"
+      ]
+    },
+    {
+      "module": "session-core/popup.actions.js",
+      "targets": [
+        "../chromez/session/src/popup.actions.js",
+        "../firefoxz/session/src/popup.actions.js",
+        "../mobile/session/src/popup.actions.js"
+      ]
+    },
+    {
+      "module": "session-core/popup.audio.js",
+      "targets": [
+        "../chromez/session/src/popup.audio.js",
+        "../firefoxz/session/src/popup.audio.js",
+        "../mobile/session/src/popup.audio.js"
+      ]
+    },
+    {
+      "module": "session-core/popup.client.js",
+      "targets": [
+        "../chromez/session/src/popup.client.js",
+        "../firefoxz/session/src/popup.client.js",
+        "../mobile/session/src/popup.client.js"
+      ]
+    },
+    {
+      "module": "session-core/popup.constants.js",
+      "targets": [
+        "../chromez/session/src/popup.constants.js",
+        "../firefoxz/session/src/popup.constants.js",
+        "../mobile/session/src/popup.constants.js"
+      ]
+    },
+    {
+      "module": "session-core/popup.dom.js",
+      "targets": [
+        "../chromez/session/src/popup.dom.js",
+        "../firefoxz/session/src/popup.dom.js",
+        "../mobile/session/src/popup.dom.js"
+      ]
+    },
+    {
+      "module": "session-core/popup.formatters.js",
+      "targets": [
+        "../chromez/session/src/popup.formatters.js",
+        "../firefoxz/session/src/popup.formatters.js",
+        "../mobile/session/src/popup.formatters.js"
+      ]
+    },
+    {
+      "module": "session-core/popup.state.js",
+      "targets": [
+        "../chromez/session/src/popup.state.js",
+        "../firefoxz/session/src/popup.state.js",
+        "../mobile/session/src/popup.state.js"
+      ]
+    },
+    {
+      "module": "session-core/popup.status.js",
+      "targets": [
+        "../chromez/session/src/popup.status.js",
+        "../firefoxz/session/src/popup.status.js",
+        "../mobile/session/src/popup.status.js"
+      ]
+    },
+    {
+      "module": "session-core/shared.js",
+      "targets": [
+        "../chromez/session/src/shared.js",
+        "../firefoxz/session/src/shared.js",
+        "../mobile/session/src/shared.js"
+      ]
+    },
+    {
+      "module": "session-core/background.cookies.js",
+      "targets": [
+        "../chromez/session/src/background.cookies.js",
+        "../mobile/session/src/background.cookies.js"
+      ]
+    },
+    {
+      "module": "session-core/background.session.js",
+      "targets": [
+        "../chromez/session/src/background.session.js",
+        "../mobile/session/src/background.session.js"
       ]
     }
   ]

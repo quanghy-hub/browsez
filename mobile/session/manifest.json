@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Session Switcher",
   "description": "Save and switch cookie-based login sessions optimized for mobile Chromium browsers (Quetta, Kiwi, Lemur).",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "minimum_chrome_version": "119",
   "permissions": [
     "activeTab",
