@@ -44,7 +44,7 @@
     const DEFAULT_CONFIG = Object.freeze({
         version: 1,
         offlineTranslation: {
-            enabled: false
+            enabled: true
         },
         unblockCopy: {
             enabled: true
