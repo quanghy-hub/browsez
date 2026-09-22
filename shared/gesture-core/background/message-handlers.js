@@ -50,7 +50,7 @@
         const targetLanguage = payload?.targetLanguage ?? registry.detectTargetLanguage(text);
         const detectedSource = payload?.sourceLanguage || ext.background.translateApi?.detectSourceLanguage?.(text, targetLanguage) || '';
 
-        // Offline-first: model Bergamot en→vi / vi→en chạy local (nếu đã tải +
+        // Offline-first: model Bergamot en→vi chạy local (nếu đã tải +
         // bật) giúp hội thoại nhanh không phụ thuộc mạng; lỗi thì lặng lẽ rơi online.
         let provider = '';
         let translatedText = '';

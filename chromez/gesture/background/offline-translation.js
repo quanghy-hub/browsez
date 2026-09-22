@@ -5,7 +5,7 @@
  *   bật tính năng, lưu IndexedDB (permission unlimitedStorage).
  * - Nguồn model chính thức của Firefox Translations (GCS công khai), engine từ
  *   release browsermt/bergamot-translator v0.4.5.
- * - Hỗ trợ cặp: en→vi, vi→en. Cặp khác rơi về online.
+ * - Hỗ trợ cặp: en→vi (ưu tiên). Vi→en và cặp khác rơi về online.
  * - Tách ORT wasm của TTS ra khỏi REQUIRED_KEYS để dịch không bị chặn bởi TTS.
  */
 (() => {
@@ -38,13 +38,6 @@
             exportDir: '/models/en-vi/test_prompsit_Ep8JhBQ3QRizDT91JVy8KQ/exported',
             filePrefix: 'envi',
             modelSha256: '04fa6044593a404c2aa02b3096f203880852df6f8f41e5eb966ed9f2b4366737'
-        },
-        'vi-en': {
-            sourceLanguage: 'vi',
-            targetLanguage: 'en',
-            exportDir: '/models/vi-en/spring-2024_Nc0SHbrgQaiFt4_FmKBXOA/exported',
-            filePrefix: 'vien',
-            modelSha256: 'de4bf2b9ffb4d910e32720ec3a43655fb6f4062ce5219332f824fc1bdca7a5f4'
         }
     };
 
@@ -214,13 +207,11 @@
     }
 
     function resolvePair(sourceLanguage, targetLanguage) {
-        const src = normalizeLang(sourceLanguage);
         const trg = normalizeLang(targetLanguage);
+        // Ưu tiên en→vi: mọi request dịch sang tiếng Việt đều dùng model en→vi
+        // offline (kể cả khi nguồn không nhận diện được). Các chiều khác → online.
         if (trg === 'vi' && PAIRS['en-vi']) {
             return 'en-vi';
-        }
-        if (src === 'vi' && trg === 'en' && PAIRS['vi-en']) {
-            return 'vi-en';
         }
         return null;
     }
