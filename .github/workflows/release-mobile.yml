@@ -41,14 +41,16 @@ permissions:
 jobs:
   build-and-release:
     name: Build & Publish Mobile Extensions for Android
-    runs-on: ubuntu-latest
+    # Pin Ubuntu 24.04 (LTS) thay vì ubuntu-latest để tránh tự đổi môi trường
+    # khi ubuntu-latest migrate sang Ubuntu 26 (19/10/2026).
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -76,7 +78,7 @@ jobs:
           echo "tag=$TAG" >> $GITHUB_OUTPUT
 
       - name: Upload Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: browsez-mobile-android
           path: |
@@ -87,7 +89,7 @@ jobs:
           retention-days: 90
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.release_info.outputs.tag }}
           name: "Browsez Mobile for Android (${{ steps.release_info.outputs.tag }})"
