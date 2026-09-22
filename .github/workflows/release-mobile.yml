@@ -1,10 +1,20 @@
 name: Release Mobile Extensions
 
+# Tự động release BẢN MOBILE mỗi khi push lên main và chạm code mobile/shared.
+# (Path filter không áp cho tag push → tag v*/mobile-v* vẫn luôn chạy.)
 on:
   push:
+    branches:
+      - main
     tags:
       - 'v*'
       - 'mobile-v*'
+    paths:
+      - 'mobile/**'
+      - 'shared/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/release-mobile.yml'
   workflow_dispatch:
     inputs:
       tag_name:
@@ -19,6 +29,11 @@ on:
         description: 'Đánh dấu bản thử nghiệm (Prerelease)?'
         type: boolean
         default: false
+
+# Không chạy chồng lên nhau (rolling release mobile-latest có thể bị race)
+concurrency:
+  group: release-mobile
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -52,8 +67,11 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             TAG="${{ github.event.inputs.tag_name }}"
-          else
+          elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
             TAG="${GITHUB_REF#refs/tags/}"
+          else
+            # Push lên main: rolling release duy nhất, luôn cập nhật asset mới nhất
+            TAG="mobile-latest"
           fi
           echo "tag=$TAG" >> $GITHUB_OUTPUT
 
