@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import worker from '../src/index.js';
+import worker, { RateLimiter } from '../src/index.js';
 
 function createMockBucket() {
   const store = new Map();
@@ -131,4 +131,64 @@ test('worker handles backup slot endpoints', async () => {
   assert.equal(backupGet.status, 200);
   const backupData = await backupGet.json();
   assert.equal(backupData.backupSlot, 'a');
+});
+
+test('RateLimiter Durable Object tracks requests and persists to storage', async () => {
+  const store = new Map();
+  const mockState = {
+    storage: {
+      async get(key) {
+        return store.get(key);
+      },
+      async put(key, val) {
+        store.set(key, val);
+      }
+    }
+  };
+
+  const limiter = new RateLimiter(mockState);
+  let lastRes;
+  for (let i = 0; i < 60; i++) {
+    lastRes = await limiter.fetch(new Request('https://rate-limiter/check'));
+    const body = await lastRes.json();
+    assert.equal(body.limited, false);
+  }
+
+  // 61st request in the window triggers rate limit
+  const overRes = await limiter.fetch(new Request('https://rate-limiter/check'));
+  const overBody = await overRes.json();
+  assert.equal(overBody.limited, true);
+  assert.equal(store.get('timestamps').length, 61);
+});
+
+test('worker integrates with Durable Object RATE_LIMITER binding', async () => {
+  const mockLimiter = {
+    async fetch() {
+      return new Response(JSON.stringify({ limited: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+  };
+
+  const env = {
+    SYNC_API_KEY: 'secret-key',
+    EXTENSION_BUCKET: createMockBucket(),
+    RATE_LIMITER: {
+      idFromName(_name) {
+        return 'mock-id';
+      },
+      get(_id) {
+        return mockLimiter;
+      }
+    }
+  };
+
+  const req = new Request('https://worker.dev/sync/homepage/state', {
+    method: 'GET',
+    headers: { Authorization: 'Bearer secret-key' }
+  });
+  const res = await worker.fetch(req, env);
+  assert.equal(res.status, 429);
+  assert.equal(res.headers.get('Retry-After'), '60');
 });

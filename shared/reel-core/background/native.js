@@ -1,6 +1,9 @@
 export function sendToNativeHost(message, callback) {
-  if (typeof browser !== "undefined" && browser?.runtime?.sendNativeMessage) {
-    browser.runtime
+  const browserApi = typeof globalThis.browser !== "undefined" ? globalThis.browser : null;
+  const chromeApi = typeof globalThis.chrome !== "undefined" ? globalThis.chrome : null;
+
+  if (browserApi?.runtime?.sendNativeMessage) {
+    browserApi.runtime
       .sendNativeMessage("com.best.ytdlp", message)
       .then((response) => {
         callback({ success: true, data: response });
@@ -13,16 +16,18 @@ export function sendToNativeHost(message, callback) {
     return;
   }
 
-  chrome.runtime.sendNativeMessage("com.best.ytdlp", message, (response) => {
-    if (chrome.runtime.lastError) {
-      console.error(
-        "Native Messaging Error:",
-        chrome.runtime.lastError.message,
-      );
-      callback({ success: false, error: chrome.runtime.lastError.message });
-    } else {
-      callback({ success: true, data: response });
-    }
-  });
+  if (chromeApi?.runtime?.sendNativeMessage) {
+    chromeApi.runtime.sendNativeMessage("com.best.ytdlp", message, (response) => {
+      if (chromeApi.runtime.lastError) {
+        console.error(
+          "Native Messaging Error:",
+          chromeApi.runtime.lastError.message,
+        );
+        callback({ success: false, error: chromeApi.runtime.lastError.message });
+      } else {
+        callback({ success: true, data: response });
+      }
+    });
+  }
 }
 

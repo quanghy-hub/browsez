@@ -3,7 +3,6 @@ import {
   normalizeWorkerUrl,
   getEndpoints
 } from '../shared/sync-core/client.js';
-import { mergeTombstones } from '../shared/sync-core/conflict.js';
 
 export const SYNC_APP_ID = 'homepage';
 export const BACKUP_SLOTS = ['a', 'b'];

@@ -2,12 +2,15 @@ import {
   CORS_HEADERS,
   APP_ID_PATTERN,
   BACKUP_SLOT_PATTERN,
+  checkRateLimit,
   errorResponse,
   isAuthorized,
-  isRateLimited,
   jsonResponse,
 } from './utils.js';
 import { readBackup, readState, runScheduledBackups, writeBackup, writeState } from './storage.js';
+import { RateLimiter } from './rate-limiter.js';
+
+export { RateLimiter };
 
 function getAppId(pathname) {
   const match = pathname.match(/^\/sync\/([^/]+)\/state\/?$/);
@@ -51,7 +54,7 @@ export default {
       request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim() ||
       'unknown';
 
-    if (isRateLimited(`${clientIp}:${appId}`)) {
+    if (await checkRateLimit(`${clientIp}:${appId}`, env)) {
       return new Response(
         JSON.stringify({ ok: false, error: 'Too many requests' }),
         {

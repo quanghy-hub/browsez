@@ -32,8 +32,8 @@ module.exports = [
         }
     },
     {
-        // ort-shim.js là ES Module (re-export từ window.ort cho import map)
-        files: ['offscreen/**/ort-shim.js'],
+        // ort-shim.js and build scripts are ES Modules
+        files: ['offscreen/**/ort-shim.js', 'scripts/build.js', '**/*.mjs'],
         languageOptions: { sourceType: 'module' }
     }
 ];

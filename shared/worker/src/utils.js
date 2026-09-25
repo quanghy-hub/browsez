@@ -36,6 +36,23 @@ export function isRateLimited(key) {
   return recent.length > RATE_LIMIT_MAX_REQUESTS;
 }
 
+export async function checkRateLimit(key, env) {
+  if (env?.RATE_LIMITER && typeof env.RATE_LIMITER.idFromName === 'function') {
+    try {
+      const id = env.RATE_LIMITER.idFromName(key);
+      const stub = env.RATE_LIMITER.get(id);
+      const res = await stub.fetch(`https://rate-limiter/check?key=${encodeURIComponent(key)}`);
+      if (res.ok) {
+        const data = await res.json();
+        return Boolean(data?.limited);
+      }
+    } catch {
+      // Fallback to memory tracking if Durable Object call fails
+    }
+  }
+  return isRateLimited(key);
+}
+
 export function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), {
     status,

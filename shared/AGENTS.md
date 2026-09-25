@@ -9,9 +9,9 @@ Single source of truth for modules shared across all 8 browsez extension repos.
 - `firefox-dev/`: Profile detection, native host registration, hot .xpi installer.
 - `test-kit/`: Universal mocks (storage, fetch, tabs, runtime).
 - `popup-kit/`: Apple HIG popup styling, macOS switches, status badges, tab/host utilities.
-- `scripts/`: `sync.mjs` (distributor) and `test-all.mjs` (universal 9-suite runner).
+- `scripts/`: `sync.mjs` (distributor) and `test-all.mjs` (universal test runner).
 
 ## Essential Commands
-- Run all 9 test suites: `npm run test:all`
+- Run all test suites: `npm run test:all`
 - Run shared core tests: `npm test`
 - Distribute all modules: `npm run sync`

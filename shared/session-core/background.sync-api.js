@@ -1,6 +1,7 @@
+/* global sanitizeHeaderValue, SYNC_APP_ID */
 // sanitizeHeaderValue is provided by shared/sync-core/client.global.js
-const sanitizeToken = typeof sanitizeHeaderValue === "function"
-  ? sanitizeHeaderValue
+const sanitizeToken = typeof globalThis.sanitizeHeaderValue === "function"
+  ? globalThis.sanitizeHeaderValue
   : (val) => String(val || "").trim();
 
 async function fetchCloudflareState(workerUrl, apiCode) {

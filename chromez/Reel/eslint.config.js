@@ -5,6 +5,7 @@ export default [
       ecmaVersion: "latest",
       sourceType: "module",
       globals: {
+        browser: "readonly",
         chrome: "readonly",
         window: "readonly",
         document: "readonly",
@@ -43,6 +44,7 @@ export default [
       ecmaVersion: "latest",
       sourceType: "script",
       globals: {
+        browser: "readonly",
         chrome: "readonly",
         window: "readonly",
         document: "readonly",

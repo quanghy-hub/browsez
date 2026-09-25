@@ -46,6 +46,7 @@ export default [
         SYNC_STATUS_TYPE_KEY: "writable",
         SYNC_SITE_VOLUMES_KEY: "writable",
         SYNC_APP_ID: "writable",
+        sanitizeHeaderValue: "readonly",
         DEFAULT_WORKER_URL: "writable",
         DEFAULT_SESSION_COUNT: "writable",
         getState: "writable",

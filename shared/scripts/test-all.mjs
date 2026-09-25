@@ -147,6 +147,6 @@ console.log('================================================================\n'
 if (failedCount > 0) {
   process.exit(1);
 } else {
-  console.log('🎉 TẤT CẢ 10 TEST SUITES (CORE, WORKER & 8 EXTENSIONS) ĐỀU ĐẠT 100% PASS!\n');
+  console.log(`🎉 TẤT CẢ ${results.length} TEST SUITES (CORE, WORKER & EXTENSIONS) ĐỀU ĐẠT 100% PASS!\n`);
   process.exit(0);
 }
