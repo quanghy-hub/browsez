@@ -11,8 +11,7 @@
     //   vị trí phát vài chục giây) → lấy trước được phần đã tải; phần chưa về
     //   vẫn rơi vào đường dịch live như cũ.
     youtubeSubtitles.createPrefetcher = (deps) => {
-        const { state, settings, translator, shouldDefer } = deps;
-        const { MAX_VISIBLE_CAPTION_WORDS } = youtubeSubtitles;
+        const { state, settings, translator, speaker, shouldDefer } = deps;
         const { normalizeCueText } = youtubeSubtitles.captionSource;
 
         let queue = [];
@@ -24,16 +23,21 @@
         const lookaheadSeconds = () => youtubeSubtitles.PREFETCH_LOOKAHEAD_SECONDS || 90;
         const maxConcurrent = () => youtubeSubtitles.PREFETCH_MAX_CONCURRENT || 2;
 
+        // Hâm nóng audio TTS cho một câu đã dịch, song song với prefetch bản dịch.
+        // Speaker tự bỏ qua khi TTS tắt / thiếu offscreen API.
+        const warmSpeakerFor = (translatedText) => {
+            if (!state.enabled || !speaker?.prefetch) return;
+            try {
+                speaker.prefetch(translatedText);
+            } catch {}
+        };
+
         // Thu thập text cần dịch trước từ track đang bật, sắp xếp theo thứ tự
-        // phát. Chunk hiển thị là các cửa sổ cố định MAX_VISIBLE_CAPTION_WORDS
-        // từ (xem getDisplayCaptionText) nên prefetch đúng từng cửa sổ để khớp
-        // key cache tại thời điểm render.
-        //
-        // CHỈ quét cue bắt đầu sau mốc currentTime + MIN_LEAD: cue đang phát/
-        // sắp active là vùng ASR tự viết lại text liên tục — dịch các snapshot
-        // đó là thuần phí request và có thể dọa rate-limit provider làm treo cả
-        // bản dịch live. Cue thủ công thì text ổn định nên khi nó vào vùng lead
-        // đủ xa, toàn bộ cửa sổ của nó đã được dịch sẵn.
+        // phát. Key phải là CHÍNH XÁC chunk mà getDisplayCaptionText sẽ trả về tại
+        // thời điểm render — dùng enumerateDisplayChunks để mô phỏng lại chuỗi
+        // chunk theo đúng state chunking. Trước đây cắt thô theo cửa sổ
+        // MAX_VISIBLE_CAPTION_WORDS (18 từ) nên key không bao giờ khớp chunk 5-6 từ
+        // thực tế → mọi prefetch (dịch lẫn TTS) trượt cache, phụ đề vẫn trễ.
         const collectCandidates = (video) => {
             const track = youtubeSubtitles.captionSource.getActiveCaptionTrack(video);
             const cues = Array.from(track?.cues || []);
@@ -43,27 +47,26 @@
             const currentTime = Number(video.currentTime) || 0;
             const fromTime = currentTime + (youtubeSubtitles.PREFETCH_MIN_LEAD_SECONDS || 4);
             const toTime = currentTime + lookaheadSeconds();
+            // Chỉ lấy các cue sắp phát (đủ xa để text ổn định) và SẮP theo thứ
+            // tự phát trước khi mô phỏng chunking — enumerateDisplayChunks phụ
+            // thuộc thứ tự nên không thể dùng thứ tự tuỳ tiện trong mảng cues.
+            const upcoming = cues
+                .filter((cue) => {
+                    const startTime = Number(cue?.startTime);
+                    return Number.isFinite(startTime) && startTime >= fromTime && startTime <= toTime;
+                })
+                .sort((a, b) => Number(a.startTime) - Number(b.startTime));
+            const texts = upcoming.map((cue) => normalizeCueText(cue.text));
+            const displayChunks = youtubeSubtitles.captionSource.enumerateDisplayChunks(texts);
             const candidates = [];
             const seenKeys = new Set();
-            for (const cue of cues) {
-                const startTime = Number(cue?.startTime);
-                if (!Number.isFinite(startTime) || startTime < fromTime || startTime > toTime) {
-                    continue;
+            displayChunks.forEach((key, index) => {
+                if (!key || seenKeys.has(key)) {
+                    return;
                 }
-                const text = normalizeCueText(cue.text);
-                if (!text) {
-                    continue;
-                }
-                const words = text.split(/\s+/);
-                for (let offset = 0; offset < words.length; offset += MAX_VISIBLE_CAPTION_WORDS) {
-                    const key = words.slice(offset, offset + MAX_VISIBLE_CAPTION_WORDS).join(' ');
-                    if (!key || seenKeys.has(key)) {
-                        continue;
-                    }
-                    seenKeys.add(key);
-                    candidates.push({ key, startTime });
-                }
-            }
+                seenKeys.add(key);
+                candidates.push({ key, startTime: Number(upcoming[index]?.startTime) || fromTime });
+            });
             candidates.sort((a, b) => a.startTime - b.startTime);
             return candidates;
         };
@@ -78,13 +81,20 @@
                 const item = queue.shift();
                 if (translator.hasCached(item.key)) {
                     queuedKeys.delete(item.key);
+                    // Bản dịch đã có trong cache → lấy ra rồi tổng hợp trước audio
+                    // TTS cho ĐÚNG bản dịch (không phải text gốc).
+                    Promise.resolve(translator.translateCaption(item.key, settings()))
+                        .then((result) => warmSpeakerFor(result?.text))
+                        .catch(() => {});
                     continue;
                 }
                 activeCount += 1;
                 Promise.resolve()
                     .then(() => translator.translateCaption(item.key, settings()))
                     .then((result) => {
-                        if ((!result?.text || result?.error) && !translator.hasCached(item.key)) {
+                        if (result?.text && !result?.error) {
+                            warmSpeakerFor(result.text);
+                        } else if (!translator.hasCached(item.key)) {
                             failedAt.set(item.key, Date.now());
                         }
                     })

@@ -639,10 +639,13 @@
                                 /></span>
                             </div>
                             <div class="offline-row">
-                                <span class="label-main" style="font-size: 11px; color: #9ca3af">Giọng (hệ thống)</span>
+                                <span class="label-main" style="font-size: 11px; color: #9ca3af">Giọng (Edge TTS)</span>
                                 <span class="param"
                                     ><select id="youtube-subtitles-tts-voice" aria-label="TTS voice">
-                                        <option value="">Mặc định</option>
+                                        <option value="vi-VN-HoaiMyNeural">Hoài My (Nữ)</option>
+                                        <option value="vi-VN-NamMinhNeural">Nam Minh (Nam)</option>
+                                        <option value="en-US-JennyNeural">Jenny (EN)</option>
+                                        <option value="en-US-GuyNeural">Guy (EN)</option>
                                     </select></span
                                 >
                             </div>
@@ -654,25 +657,8 @@
                                         <option value="1">1x</option>
                                         <option value="1.5">1.5x</option>
                                         <option value="2">2x</option>
-                                        <option value="2.5">2.5x</option>
-                                        <option value="3">3x</option>
                                     </select></span
                                 >
-                            </div>
-                            <div class="offline-row">
-                                <span class="label-main" style="font-size: 11px; color: #9ca3af">Engine</span>
-                                <span class="param"
-                                    ><select id="youtube-subtitles-tts-engine" aria-label="TTS engine">
-                                        <option value="os">Hệ thống</option>
-                                        <option value="offline">Offline (VITS vi)</option>
-                                    </select></span
-                                >
-                            </div>
-                            <div id="tts-offline-status" class="offline-status-line">—</div>
-                            <div class="offline-actions">
-                                <button id="tts-offline-download-btn" class="secondary inline-button" type="button">
-                                    Tải giọng offline</button
-                                ><button id="tts-offline-remove-btn" class="secondary inline-button" type="button">Xoá</button>
                             </div>
                         </div>
                     </div>

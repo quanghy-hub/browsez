@@ -159,6 +159,15 @@ gemm-precision: int8shiftAll
         await creatingOffscreen;
     }
 
+    // Edge TTS cần document context vì rule declarativeNetRequest sửa User-Agent
+    // không áp dụng cho WebSocket phát từ service worker (crbug.com/1285664). Chỉ
+    // khả dụng khi runtime có offscreen API và getContexts để phát hiện offscreen
+    // document đang chạy — thiếu thì lùi về service worker/Google TTS.
+    function offscreenTtsSupported() {
+        return typeof chrome.offscreen?.createDocument === 'function'
+            && typeof chrome.runtime?.getContexts === 'function';
+    }
+
     function sendToEngine(type, payload, timeoutMs = 20000) {
         return new Promise((resolve, reject) => {
             const timeout = setTimeout(() => reject(new Error('Offline engine timeout')), timeoutMs);
@@ -192,6 +201,7 @@ gemm-precision: int8shiftAll
         prepareAligned,
         hasOffscreen,
         ensureOffscreen,
+        offscreenTtsSupported,
         sendToEngine
     };
 })();

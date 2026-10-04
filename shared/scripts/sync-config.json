@@ -330,11 +330,11 @@
       ]
     },
     {
-      "module": "gesture-core/background/offline-tts.js",
+      "module": "gesture-core/background/edge-tts.js",
       "targets": [
-        "../chromez/gesture/background/offline-tts.js",
-        "../firefoxz/gesture/background/offline-tts.js",
-        "../mobile/gesture/background/offline-tts.js"
+        "../chromez/gesture/background/edge-tts.js",
+        "../firefoxz/gesture/background/edge-tts.js",
+        "../mobile/gesture/background/edge-tts.js"
       ]
     },
     {

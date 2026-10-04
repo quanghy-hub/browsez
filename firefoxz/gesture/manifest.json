@@ -20,7 +20,8 @@
     "unlimitedStorage",
     "downloads",
     "scripting",
-    "clipboardWrite"
+    "clipboardWrite",
+    "declarativeNetRequest"
   ],
   "content_security_policy": {
     "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
@@ -52,7 +53,7 @@
       "background/api-service-registry.js",
       "shared/offline-store.js",
       "background/offline-translation.js",
-      "background/offline-tts.js",
+      "background/edge-tts.js",
       "background/message-handlers.js",
       "background/service-worker.js"
     ]

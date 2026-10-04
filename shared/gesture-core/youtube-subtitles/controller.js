@@ -67,6 +67,7 @@
             state,
             settings: () => settings,
             translator: youtubeSubtitles.translator,
+            speaker,
             // Bản dịch live đang chờ → prefetch nhường đường, không khởi request mới.
             shouldDefer: () => !!state.liveTranslatePending
         });

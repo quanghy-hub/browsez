@@ -115,6 +115,7 @@ const ISOLATED_FILES = [
     'content/youtube-subtitles/caption-source.js',
     'content/youtube-subtitles/translator.js',
     'content/youtube-subtitles/prefetch.js',
+    'background/edge-tts.js',
     'content/youtube-subtitles/tts.js',
     'content/youtube-subtitles/caption-manager.js',
     'content/youtube-subtitles/video-sync.js',

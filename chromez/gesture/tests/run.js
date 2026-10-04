@@ -660,19 +660,179 @@ async function runAllTests() {
         assert.equal(state.consumedWordCount, 10);
     });
 
-    runTest('youtubeSubtitles tts: hook đọc phụ đề qua Web Speech API', () => {
+    runTest('youtubeSubtitles tts: hook đọc phụ đề qua Edge Neural TTS', () => {
         const managerSource = fs.readFileSync(path.resolve(__dirname, '..', 'content/youtube-subtitles/caption-manager.js'), 'utf8');
         const controllerSource = fs.readFileSync(path.resolve(__dirname, '..', 'content/youtube-subtitles/controller.js'), 'utf8');
         const schemaSource = fs.readFileSync(path.resolve(__dirname, '..', 'shared/config-schema.js'), 'utf8');
 
         // Chỉ đọc nhánh dịch thành công; cancel khi tua/tắt
-        assert.match(managerSource, /speaker\?\.enqueue\?\.\(translated\)/);
+        assert.match(managerSource, /speaker\?\.enqueue\?\.(\(translated\))/);
         assert.match(controllerSource, /createSpeaker\(\{ settings/);
         assert.match(controllerSource, /speaker\.cancel\(\)/);
         assert.match(schemaSource, /ttsEnabled:\s*false/);
-        // Engine nạp dạng classic script đã biến đổi (không dùng dynamic import)
-        const globalLib = fs.readFileSync(path.resolve(__dirname, '..', 'offscreen/vendor/transformers.global.js'), 'utf8');
-        assert.match(globalLib, /window\.transformers=Object\.assign/);
+        assert.match(schemaSource, /ttsEngine:\s*'edge'/);
+    });
+
+    await runTest('edge-tts: ưu tiên offscreen (Chromium) và gọi trực tiếp trong background (Firefox)', async () => {
+        const edgeSource = fs.readFileSync(path.resolve(__dirname, '..', 'background/edge-tts.js'), 'utf8');
+
+        function makeTts(store, { withDocument = false } = {}) {
+            const ctx = {
+                console: { log() {}, warn() {}, debug() {}, error() {} },
+                crypto: globalThis.crypto,
+                btoa: globalThis.btoa,
+                atob: globalThis.atob,
+                TextEncoder,
+                Uint8Array,
+                WebSocket: function () {},
+                setTimeout,
+                clearTimeout
+            };
+            if (withDocument) {
+                ctx.document = {};
+            }
+            ctx.globalThis = ctx;
+            ctx.GestureExtension = { shared: { offlineStore: store } };
+            vm.runInNewContext(edgeSource, ctx);
+            return ctx.GestureExtension.background.edgeTts;
+        }
+
+        // Chromium: offscreen chạy được → trả audio từ offscreen, KHÔNG đụng WebSocket.
+        let swTouched = false;
+        const viaOffscreen = makeTts({
+            offscreenTtsSupported: () => true,
+            ensureOffscreen: async () => {},
+            sendToEngine: async () => ({ ok: true, result: { audioBase64: 'OFFSCREEN', format: 'mp3' } })
+        });
+        viaOffscreen.synthesize = async () => { swTouched = true; return { audioBase64: 'SW' }; };
+        const offscreenResult = await viaOffscreen.synthesizeWithFallback('xin chào các bạn', {});
+        assert.equal(offscreenResult.audioBase64, 'OFFSCREEN');
+        assert.equal(swTouched, false);
+
+        // Firefox MV3 event page: không có offscreen API nhưng có document →
+        // gọi Edge TRỰC TIẾP trong background (document context nên rule UA áp dụng).
+        const firefox = makeTts({ offscreenTtsSupported: () => false }, { withDocument: true });
+        let directCalled = false;
+        firefox.synthesize = async () => { directCalled = true; return { audioBase64: 'FIREFOX-DIRECT', format: 'mp3' }; };
+        const firefoxResult = await firefox.synthesizeWithFallback('xin chào', {});
+        assert.equal(firefoxResult.audioBase64, 'FIREFOX-DIRECT');
+        assert.equal(directCalled, true);
+
+        // Không offscreen, không document (môi trường lạ) → báo lỗi rõ ràng.
+        const unsupported = makeTts({ offscreenTtsSupported: () => false });
+        await assert.rejects(() => unsupported.synthesizeWithFallback('xin chào', {}), /không hỗ trợ Edge TTS/);
+    });
+
+    await runTest('tts speaker: prefetch tổng hợp trước và enqueue dùng lại cache (không gọi lại)', async () => {
+        const ttsSource = fs.readFileSync(path.resolve(__dirname, '..', 'content/youtube-subtitles/tts.js'), 'utf8');
+        const synthCalls = [];
+        const ctx = {
+            console: { log() {}, warn() {}, error() {}, debug() {} },
+            setTimeout,
+            clearTimeout,
+            atob: (s) => Buffer.from(s, 'base64').toString('binary'),
+            btoa: (s) => Buffer.from(s, 'binary').toString('base64'),
+            Uint8Array,
+            AudioContext: class {
+                constructor() { this.state = 'running'; this.destination = {}; }
+                decodeAudioData() { return Promise.resolve({ duration: 0.1 }); }
+                createBufferSource() {
+                    const node = { buffer: null, playbackRate: {}, connect() {}, start() {}, stop() {} };
+                    Object.defineProperty(node, 'onended', {
+                        set(fn) { node._fn = fn; setTimeout(() => fn && fn(), 5); },
+                        get() { return node._fn; }
+                    });
+                    return node;
+                }
+                resume() { return Promise.resolve(); }
+            },
+            document: { hidden: false, addEventListener() {}, querySelector() { return null; } }
+        };
+        ctx.globalThis = ctx;
+        ctx.GestureExtension = {
+            shared: {
+                messaging: {
+                    sendRuntimeMessage: (type, payload) => {
+                        synthCalls.push(payload.text);
+                        return new Promise((resolve) => setTimeout(() => resolve({ audioBase64: 'QQ==' }), 20));
+                    }
+                }
+            },
+            youtubeSubtitles: {
+                TTS_DUCK_VOLUME: 0.15,
+                TTS_STALE_SECONDS: 8,
+                TTS_QUEUE_MAX: 2,
+                dom: { getCurrentVideo: () => ({ currentTime: 0, volume: 1 }) }
+            }
+        };
+        vm.runInNewContext(ttsSource, ctx);
+        const speaker = ctx.GestureExtension.youtubeSubtitles.createSpeaker({
+            settings: () => ({ ttsEnabled: true, ttsVoiceName: 'vi-VN-HoaiMyNeural' })
+        });
+
+        // Prefetch trùng text chỉ tổng hợp MỘT lần; enqueue sau đó dùng lại cache.
+        speaker.prefetch('Xin chào các bạn');
+        speaker.prefetch('Xin chào các bạn');
+        speaker.enqueue('Xin chào các bạn');
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        assert.equal(synthCalls.length, 1);
+        assert.equal(synthCalls[0], 'Xin chào các bạn');
+    });
+
+    await runTest('tts speaker: sau khi tua (cancel) không phát audio tổng hợp của vị trí cũ', async () => {
+        const ttsSource = fs.readFileSync(path.resolve(__dirname, '..', 'content/youtube-subtitles/tts.js'), 'utf8');
+        const resolveSynth = [];
+        let playCount = 0;
+        const ctx = {
+            console: { log() {}, warn() {}, error() {}, debug() {} },
+            setTimeout,
+            clearTimeout,
+            atob: (s) => Buffer.from(s, 'base64').toString('binary'),
+            btoa: (s) => Buffer.from(s, 'binary').toString('base64'),
+            Uint8Array,
+            AudioContext: class {
+                constructor() { this.state = 'running'; this.destination = {}; }
+                decodeAudioData() { return Promise.resolve({ duration: 0.1 }); }
+                createBufferSource() {
+                    playCount += 1;
+                    const node = { buffer: null, playbackRate: {}, connect() {}, start() {}, stop() {} };
+                    Object.defineProperty(node, 'onended', {
+                        set(fn) { node._fn = fn; setTimeout(() => fn && fn(), 5); },
+                        get() { return node._fn; }
+                    });
+                    return node;
+                }
+                resume() { return Promise.resolve(); }
+            },
+            document: { hidden: false, addEventListener() {}, querySelector() { return null; } }
+        };
+        ctx.globalThis = ctx;
+        ctx.GestureExtension = {
+            shared: {
+                messaging: {
+                    sendRuntimeMessage: () => new Promise((resolve) => resolveSynth.push(resolve))
+                }
+            },
+            youtubeSubtitles: {
+                TTS_DUCK_VOLUME: 0.15,
+                TTS_STALE_SECONDS: 8,
+                TTS_QUEUE_MAX: 2,
+                dom: { getCurrentVideo: () => ({ currentTime: 0, volume: 1 }) }
+            }
+        };
+        vm.runInNewContext(ttsSource, ctx);
+        const speaker = ctx.GestureExtension.youtubeSubtitles.createSpeaker({
+            settings: () => ({ ttsEnabled: true, ttsVoiceName: 'vi-VN-HoaiMyNeural' })
+        });
+
+        speaker.enqueue('đoạn cũ trước khi tua');
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        // Tua trong lúc synthesis đang bay.
+        speaker.cancel();
+        // Synthesis cũ hoàn tất SAU khi tua → không được phát.
+        resolveSynth.forEach((resolve) => resolve({ audioBase64: 'QQ==' }));
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        assert.equal(playCount, 0, 'audio đoạn cũ không được phát sau khi tua');
     });
 
     runTest('youtubeSubtitles: hỗ trợ caption fallback khi mobile YouTube không expose nút CC desktop', () => {
@@ -724,36 +884,48 @@ async function runAllTests() {
         assert.deepEqual(events, ['render', 'reset', 'render', 'reset', 'render']);
     });
 
-    runTest('youtubeSubtitles prefetch: dịch trước đúng thứ tự phát, đủ cửa sổ 18 từ, tôn trọng cache/failure', async () => {
+    runTest('youtubeSubtitles prefetch: khoá prefetch khớp đúng chunk hiển thị thật (rolling ASR), tôn trọng cache', async () => {
         const ns = sandbox.globalThis.GestureExtension.youtubeSubtitles;
         const created = [];
-        const cachedKeys = new Set(['cached line']);
-        const failingKeys = new Set(['second line']);
+        const cachedKeys = new Set();
         const translator = {
             hasCached: (key) => cachedKeys.has(String(key)),
             async translateCaption(key) {
                 created.push(key);
-                if (failingKeys.has(key)) {
-                    return { text: '', error: 'boom' };
-                }
                 cachedKeys.add(key);
-                return { text: 'ok', error: '' };
+                return { text: 'DỊCH:' + key, error: '' };
             }
         };
-        const longText = Array.from({ length: 20 }, (_, index) => `w${index + 1}`).join(' ');
-        const expectedWindows = [longText.split(/\s+/).slice(0, 18).join(' '), longText.split(/\s+/).slice(18).join(' ')];
-        const track = {
-            kind: 'captions',
-            mode: 'showing',
-            cues: [
-                { startTime: 5000, text: 'far future line' },
-                { startTime: 100, text: 'second line' },
-                { startTime: 60, text: 'cached line' },
-                { startTime: 55, text: '' },
-                { startTime: 120, text: longText },
-                { startTime: 70, text: 'first line' }
-            ]
+        const flushMicrotasks = async () => {
+            for (let i = 0; i < 12; i += 1) {
+                await Promise.resolve();
+            }
         };
+
+        // Auto caption rolling: text nối dài dần qua từng cue (đúng kiểu ASR).
+        const words = Array.from({ length: 24 }, (_, index) => `w${index + 1}`);
+        const cues = [];
+        for (let n = 5; n <= words.length; n += 1) {
+            cues.push({ startTime: 60 + n, text: words.slice(0, n).join(' ') });
+        }
+        cues.push({ startTime: 1000, text: 'quá xa ngoài lookahead nên bỏ' });
+        cues.push({ startTime: 70, text: '' });
+
+        // Kỳ vọng = chunk mà ĐƯỜNG RENDER thật sẽ yêu cầu: chạy
+        // getDisplayCaptionText trên đúng chuỗi cue sắp phát theo thứ tự.
+        const ordered = cues
+            .filter((cue) => cue.text && cue.startTime >= 54 && cue.startTime <= 140)
+            .sort((a, b) => a.startTime - b.startTime);
+        const expected = [];
+        const renderState = { consumedWordCount: 0 };
+        let prevSource = '';
+        for (const cue of ordered) {
+            const chunk = ns.captionSource.getDisplayCaptionText(cue.text, prevSource, renderState);
+            prevSource = cue.text;
+            if (chunk && !expected.includes(chunk)) expected.push(chunk);
+        }
+
+        const track = { kind: 'captions', mode: 'showing', cues };
         const state = { enabled: true, video: { currentTime: 50, textTracks: [track] }, captionTrack: track };
         const prefetcher = ns.createPrefetcher({
             state,
@@ -761,29 +933,19 @@ async function runAllTests() {
             translator
         });
 
-        // Xả hết chuỗi microtask của pipeline prefetch (fake translator không
-        // dùng timer thật nên chỉ cần bơm microtask là đủ — an toàn với
-        // process.exit cuối runner).
-        // Xả chuỗi microtask của pipeline prefetch (số vòng vừa đủ cho vài chục
-        // hop promise; dùng macro-task thật sẽ bị process.exit của runner cắt).
-        const flushMicrotasks = async () => {
-            for (let i = 0; i < 12; i += 1) {
-                await Promise.resolve();
-            }
-        };
-
         prefetcher.pump({ force: true });
         await flushMicrotasks();
-        console.assert(created.length > 0, 'prefetch phải gọi translator');
 
-        // Thứ tự theo startTime, bỏ cue ngoài lookahead / trong vùng lead (ASR
-        // đang cuộn text) / cue trống / đã cache
-        assert.deepEqual(created, ['first line', 'second line', ...expectedWindows]);
+        // Điều kiện sống còn: key prefetch PHẢI khớp chunk hiển thị, nếu không
+        // cache dịch/audio trượt lúc render → phụ đề vẫn trễ (lỗi cũ: cửa sổ 18 từ).
+        assert.ok(expected.length >= 3, 'kịch bản phải sinh nhiều chunk');
+        assert.deepEqual(created, expected);
 
-        // Pump lại: key thành công đã có cache, key fail đang cooldown → không request thêm
+        // Key đã cache: pump lần nữa không request thêm.
+        const before = created.length;
         prefetcher.pump({ force: true });
         await flushMicrotasks();
-        assert.equal(created.length, 4);
+        assert.equal(created.length, before);
     });
 
     runTest('youtubeSubtitles prefetch: hoãn khởi request mới khi bản dịch live đang chờ', async () => {
@@ -800,8 +962,8 @@ async function runAllTests() {
             kind: 'captions',
             mode: 'showing',
             cues: [
-                { startTime: 70, text: 'future cue one' },
-                { startTime: 90, text: 'future cue two' }
+                { startTime: 70, text: 'future cue one alpha beta' },
+                { startTime: 90, text: 'future cue two gamma delta' }
             ]
         };
         let defer = true;
@@ -1117,7 +1279,7 @@ async function runAllTests() {
 
     runTest('manifest: permission surface tối thiểu (không khai báo quyền tabs)', () => {
         const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'manifest.json'), 'utf8'));
-        assert.deepEqual(manifest.permissions, ['storage', 'unlimitedStorage', 'downloads', 'scripting', 'clipboardWrite', 'offscreen']);
+        assert.deepEqual(manifest.permissions, ['storage', 'unlimitedStorage', 'downloads', 'scripting', 'clipboardWrite', 'declarativeNetRequest', 'offscreen']);
         // Dịch offline chạy WASM trong extension page → cần cho phép instantiate wasm
         assert.match(manifest.content_security_policy.extension_pages, /'wasm-unsafe-eval'/);
     });

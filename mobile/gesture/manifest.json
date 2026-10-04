@@ -15,6 +15,7 @@
     "downloads",
     "scripting",
     "clipboardWrite",
+    "declarativeNetRequest",
     "offscreen"
   ],
   "content_security_policy": {

@@ -116,9 +116,9 @@
             containerAlignment: 'left',
             ttsEnabled: false,
             ttsRate: 1,
-            ttsVoiceName: '',
-            ttsEngine: 'os',
-            enabled: false
+            ttsVoiceName: 'vi-VN-HoaiMyNeural',
+            ttsEngine: 'edge',
+            enabled: true
         },
         apiServices: DEFAULT_API_SERVICES,
         forum: {

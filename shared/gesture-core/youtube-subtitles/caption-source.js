@@ -188,6 +188,23 @@
             const chunkWords = availableWords.slice(0, MAX_VISIBLE_CAPTION_WORDS);
             state.consumedWordCount += chunkWords.length;
             return chunkWords.join(' ');
+        },
+        // Tái tạo chuỗi chunk mà đường hiển thị SẼ dùng cho một danh sách cue theo
+        // thứ tự phát. Prefetch dùng hàm này để khoá dịch khớp y hệt khoá lúc render
+        // (nếu không, prefetch dịch cửa sổ 18 từ còn render xin chunk 5-6 từ → trượt
+        // cache, mọi công prefetch thành vô ích và phụ đề vẫn trễ).
+        enumerateDisplayChunks(texts) {
+            const localState = { consumedWordCount: 0 };
+            let previousSource = '';
+            return (texts || []).map((raw) => {
+                const source = normalizeCueText(raw);
+                if (!source) {
+                    return '';
+                }
+                const display = youtubeSubtitles.captionSource.getDisplayCaptionText(source, previousSource, localState);
+                previousSource = source;
+                return display || '';
+            });
         }
     };
 })();

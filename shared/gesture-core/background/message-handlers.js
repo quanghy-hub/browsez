@@ -182,41 +182,33 @@
         return offlineApi().removeModel();
     };
 
-    const ttsApi = () => ext.background.offlineTts;
+    const ttsApi = () => ext.background.edgeTts;
 
     const handleTtsStatus = async () => {
-        if (!ttsApi()) {
-            return { ok: false, error: 'TTS module unavailable' };
-        }
-        return { ok: true, status: await ttsApi().getStatus() };
+        return { ok: true, status: 'ready' };
     };
 
     const handleTtsDownload = async () => {
-        if (!ttsApi()) {
-            return { ok: false, error: 'TTS module unavailable' };
-        }
-        return ttsApi().startWarmup();
+        return { ok: true, started: true };
     };
 
     const handleTtsRemove = async () => {
-        if (!ttsApi()) {
-            return { ok: false, error: 'TTS module unavailable' };
-        }
-        return ttsApi().removeVoice();
+        return { ok: true };
     };
 
     const handleTtsSpeak = async (payload) => {
         if (!ttsApi()) {
             return { ok: false, error: 'TTS module unavailable' };
         }
-        return ttsApi().speakLine(payload?.text);
+        try {
+            return { ok: true, result: await ttsApi().synthesizeWithFallback(payload?.text, payload?.options) };
+        } catch (e) {
+            return { ok: false, error: e.toString() };
+        }
     };
 
     const handleTtsStop = async () => {
-        if (!ttsApi()) {
-            return { ok: false, error: 'TTS module unavailable' };
-        }
-        return ttsApi().stopSpeaking();
+        return { ok: true };
     };
 
     ext.background = ext.background || {};

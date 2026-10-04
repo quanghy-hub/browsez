@@ -1,13 +1,16 @@
 /**
- * Đọc phụ đề tiếng Việt — speaker phía content script.
+ * Đọc phụ đề tiếng Việt — Edge Neural TTS.
  *
- * Engine 'os'      : speechSynthesis built-in (giọng hệ điều hành)
- * Engine 'offline' : background tổng hợp VITS vi → WAV base64 → phát NGAY TRÊN
- *                    TRANG này bằng AudioContext (trang có user activation nên
- *                    không bị autoplay policy chặn như offscreen document).
+ * Engine: Edge TTS chạy trong offscreen document (qua background messaging) —
+ * offscreen là document context nên rule declarativeNetRequest sửa được
+ * User-Agent, tránh 403 khi WebSocket tạo từ service worker.
  *
- * Ducking: đang phát/tổng hợp → volume video hạ về TTS_DUCK_VOLUME; kết thúc
+ * Ducking: đang phát → volume video hạ về TTS_DUCK_VOLUME; kết thúc
  * hoặc cancel → trả đúng volume gốc.
+ *
+ * Độ trễ: audio được prefetch (tổng hợp trước) cho các câu sắp phát, song song
+ * với prefetch bản dịch. Khi câu tới lượt, audio thường đã có trong cache nên
+ * phát gần như tức thì thay vì chờ dịch xong rồi mới tổng hợp.
  */
 (() => {
     const ext = globalThis.GestureExtension;
@@ -15,60 +18,32 @@
 
     youtubeSubtitles.createSpeaker = ({ settings }) => {
         let queue = [];
-        let speaking = false;
-        let voice = null;
-        let voicesHooked = false;
+        let busy = false;
         let restoreVideo = null;
         let originalVolume = null;
+        // Mỗi lần tua/tắt tăng generation: promise tổng hợp đang bay của vị trí cũ
+        // khi resolve sẽ thấy generation đổi và tự bỏ, không phát chồng lên đoạn mới.
+        let generation = 0;
 
-        // Audio playback cho engine offline
+        // Audio playback
         let pageAudioCtx = null;
         let currentPageSource = null;
 
-        const supported = () => typeof speechSynthesis !== 'undefined' && !!speechSynthesis;
-
-        function pickVoice() {
-            if (voice && (!settings().ttsVoiceName || voice.name === settings().ttsVoiceName)) {
-                return voice;
-            }
-            const prefix = youtubeSubtitles.TTS_LANG_PREFIX || 'vi';
-            try {
-                const all = speechSynthesis.getVoices();
-                const wanted = settings().ttsVoiceName;
-                if (wanted) {
-                    voice = all.find((candidate) => candidate.name === wanted) || null;
-                    if (voice) {
-                        return voice;
-                    }
-                }
-                voice = all.find((candidate) => candidate.lang && candidate.lang.toLowerCase().startsWith(prefix)) || null;
-            } catch {
-                voice = null;
-            }
-            return voice;
-        }
-
-        function hookVoices() {
-            if (voicesHooked || !supported()) {
-                return;
-            }
-            voicesHooked = true;
-            try {
-                speechSynthesis.addEventListener('voiceschanged', () => {
-                    voice = null;
-                    pickVoice();
-                });
-            } catch {
-                // Trình duyệt cũ không có voiceschanged — bỏ qua.
-            }
-        }
+        // Cache audio đã tổng hợp theo (giọng|rate|pitch|text) + gom request
+        // đang bay để prefetch và đường live dùng chung một lần tổng hợp.
+        const audioCache = new Map();
+        const AUDIO_CACHE_MAX = 120;
+        const synthPending = new Map();
+        // Trần số tổng hợp Edge chạy song song. Prefetch vượt trần thì bỏ qua
+        // (đường live sẽ tự tổng hợp khi câu tới lượt) — tránh mở hàng loạt
+        // WebSocket tới Edge TTS gây nghẽn/rate-limit.
+        const MAX_SYNTH_CONCURRENT = 3;
+        let synthInFlight = 0;
 
         const getCurrentVideo = () => ext.youtubeSubtitles.dom?.getCurrentVideo?.() || document.querySelector('video');
 
         function duck(video) {
-            if (!video || video.muted) {
-                return;
-            }
+            if (!video || video.muted) return;
             if (restoreVideo !== video) {
                 restoreVideo = video;
                 originalVolume = video.volume;
@@ -80,51 +55,12 @@
             if (restoreVideo && originalVolume !== null) {
                 try {
                     restoreVideo.volume = originalVolume;
-                } catch {
-                    // Video đã bị remove giữa chừng — bỏ qua.
-                }
+                } catch {}
             }
             restoreVideo = null;
             originalVolume = null;
         }
 
-        // ---- Engine 'os': speechSynthesis ----
-        function speakNext() {
-            if (!supported()) {
-                return;
-            }
-            if (!queue.length) {
-                speaking = false;
-                restoreVolume();
-                return;
-            }
-            const text = queue.shift();
-            hookVoices();
-            pickVoice();
-            const video = getCurrentVideo();
-            duck(video);
-
-            const utterance = new SpeechSynthesisUtterance(text);
-            if (voice) {
-                utterance.voice = voice;
-            }
-            utterance.lang = voice?.lang || `${youtubeSubtitles.TTS_LANG_PREFIX || 'vi'}-VN`;
-            utterance.rate = Math.max(0.5, Math.min(2, Number(settings().ttsRate) || 1));
-            const done = () => {
-                speaking = false;
-                if (queue.length) {
-                    speakNext();
-                } else {
-                    restoreVolume();
-                }
-            };
-            utterance.onend = done;
-            utterance.onerror = done;
-            speaking = true;
-            speechSynthesis.speak(utterance);
-        }
-
-        // ---- Engine 'offline': nhận WAV từ background, phát trên trang ----
         function base64ToArrayBuffer(base64) {
             const binary = atob(base64);
             const bytes = new Uint8Array(binary.length);
@@ -135,39 +71,28 @@
         }
 
         function getPageAudioContext() {
-            if (!pageAudioCtx) {
-                pageAudioCtx = new AudioContext();
-            }
-            if (pageAudioCtx.state === 'suspended') {
-                pageAudioCtx.resume().catch(() => {});
-            }
+            if (!pageAudioCtx) pageAudioCtx = new AudioContext();
+            if (pageAudioCtx.state === 'suspended') pageAudioCtx.resume().catch(() => {});
             return pageAudioCtx;
         }
 
         function playWav(wavBuffer) {
             const context = getPageAudioContext();
-            const decodePromise = context.decodeAudioData(wavBuffer.slice(0));
-            return decodePromise.then((audioBuffer) => {
+            return context.decodeAudioData(wavBuffer.slice(0)).then((audioBuffer) => {
                 duck(getCurrentVideo());
                 const source = context.createBufferSource();
                 source.buffer = audioBuffer;
-                // Tăng tốc phát theo settings; giữ nguyên cao độ giọng
+
                 const rate = Math.max(0.5, Math.min(3, Number(settings().ttsRate) || 1));
-                try {
-                    source.playbackRate.value = rate;
-                    source.preservesPitch = true;
-                    source.webkitPreservesPitch = true;
-                } catch {
-                    // Trình duyệt cũ không hỗ trợ preservesPitch — vẫn đổi rate.
-                }
+                source.playbackRate.value = rate;
+
                 currentPageSource = source;
                 source.onended = () => {
                     if (currentPageSource === source) {
                         currentPageSource = null;
                         restoreVolume();
-                        if (offlineQueue.length && !speaking) {
-                            speakNextOfflineQueue();
-                        }
+                        busy = false;
+                        processQueue();
                     }
                 };
                 source.connect(context.destination);
@@ -175,116 +100,136 @@
             });
         }
 
-        let offlineBusy = false;
-        let offlineQueue = [];
+        const normalizeText = (text) => String(text || '').replace(/\s+/g, ' ').trim();
+        const buildOptions = () => ({
+            voice: settings().ttsVoiceName || 'vi-VN-HoaiMyNeural',
+            rate: '+0%',
+            pitch: '+0Hz'
+        });
+        // Khoá cache gồm cả giọng/tốc độ để đổi giọng không phát lại audio cũ.
+        const cacheKey = (text) => {
+            const options = buildOptions();
+            return `${options.voice}|${options.rate}|${options.pitch}|${normalizeText(text)}`;
+        };
 
-        function speakNextOfflineQueue() {
-            if (offlineBusy) {
-                return;
+        function cacheAudio(key, base64) {
+            if (audioCache.size >= AUDIO_CACHE_MAX) {
+                audioCache.delete(audioCache.keys().next().value);
             }
-            // Bỏ các câu đã trễ so với vị trí video hiện tại — giữ nhịp
-            // dubbing thay vì trễ tích luỹ vô hạn khi tổng hợp chậm.
+            audioCache.set(key, base64);
+        }
+
+        // Tổng hợp qua background (→ offscreen Edge TTS) và cache lại. Gọi trùng
+        // text dùng chung một request đang bay.
+        function synthesize(text) {
+            const clean = normalizeText(text);
+            if (!clean) {
+                return Promise.reject(new Error('Empty text'));
+            }
+            const key = cacheKey(clean);
+            const cached = audioCache.get(key);
+            if (cached) {
+                return Promise.resolve(cached);
+            }
+            const pending = synthPending.get(key);
+            if (pending) {
+                return pending;
+            }
+            const promise = ext.shared.messaging
+                .sendRuntimeMessage('gesture-ext/tts-speak', { text: clean, options: buildOptions() }, { unwrapResult: true })
+                .then((result) => {
+                    const audioBase64 = result?.audioBase64;
+                    if (!audioBase64) {
+                        throw new Error(result?.error || 'No audio received');
+                    }
+                    cacheAudio(key, audioBase64);
+                    return audioBase64;
+                })
+                .finally(() => {
+                    synthInFlight -= 1;
+                    synthPending.delete(key);
+                });
+            synthInFlight += 1;
+            synthPending.set(key, promise);
+            return promise;
+        }
+
+        // Tổng hợp trước audio cho câu sắp phát. Lỗi thì im lặng — đường live sẽ
+        // thử lại khi câu tới lượt. Vượt trần song song thì bỏ qua.
+        function prefetch(text) {
+            const clean = normalizeText(text);
+            if (!clean || !settings().ttsEnabled) return;
+            const key = cacheKey(clean);
+            if (audioCache.has(key) || synthPending.has(key)) return;
+            if (synthInFlight >= MAX_SYNTH_CONCURRENT) return;
+            synthesize(clean).catch(() => {});
+        }
+
+        function processQueue() {
+            if (busy || queue.length === 0) return;
+
             const video = getCurrentVideo();
             const now = video?.currentTime ?? 0;
             const staleLimit = youtubeSubtitles.TTS_STALE_SECONDS ?? 8;
-            while (offlineQueue.length && offlineQueue[0].t !== undefined && now - offlineQueue[0].t > staleLimit) {
-                offlineQueue.shift();
+
+            // Drop stale
+            while (queue.length > 0 && queue[0].t !== undefined && now - queue[0].t > staleLimit) {
+                queue.shift();
             }
-            const item = offlineQueue.shift();
-            if (!item) {
-                return;
-            }
-            offlineBusy = true;
-            ext.shared.messaging
-                .sendRuntimeMessage('gesture-ext/tts-speak', { text: item.text }, { unwrapResult: true })
-                .then((result) => {
-                    const wavBase64 = result?.wavBase64;
-                    if (!wavBase64) {
-                        throw new Error(result?.error || 'Không nhận được audio');
-                    }
-                    return playWav(base64ToArrayBuffer(wavBase64));
-                })
-                .then(() => {
-                    offlineBusy = false;
-                    speakNextOfflineQueue();
+
+            const item = queue.shift();
+            if (!item) return;
+
+            const myGeneration = generation;
+            busy = true;
+            synthesize(item.text)
+                .then((audioBase64) => {
+                    // Đã tua/tắt trong lúc tổng hợp → bỏ kết quả cũ, không phát.
+                    if (myGeneration !== generation) return undefined;
+                    return playWav(base64ToArrayBuffer(audioBase64));
                 })
                 .catch((error) => {
-                    offlineBusy = false;
-                    restoreVolume();
-                    console.warn('[gesture][tts-offline]', String(error?.message || error));
-                    speakNextOfflineQueue();
+                    console.warn('[gesture][tts]', String(error?.message || error));
+                    // Chỉ nhả busy nếu vẫn còn ở generation hiện tại; onended lo
+                    // phần nhả busy khi phát xong bình thường.
+                    if (myGeneration === generation) {
+                        busy = false;
+                        restoreVolume();
+                        processQueue();
+                    }
                 });
         }
 
         function enqueue(text) {
-            const clean = String(text || '')
-                .replace(/\s+/g, ' ')
-                .trim();
-            if (!clean) {
-                return;
-            }
-            hookVoices();
-            if (!supported() || !settings().ttsEnabled) {
-                return;
-            }
-            if ((settings().ttsEngine || 'os') === 'offline') {
-                if (offlineQueue[offlineQueue.length - 1]?.text === clean) {
-                    return;
-                }
-                const max = youtubeSubtitles.TTS_QUEUE_MAX ?? 2;
-                while (offlineQueue.length >= max) {
-                    offlineQueue.shift();
-                }
-                offlineQueue.push({ text: clean, t: getCurrentVideo()?.currentTime ?? 0 });
-                duck(getCurrentVideo());
-                speakNextOfflineQueue();
-                return;
-            }
-            if (queue[queue.length - 1] === clean) {
-                return;
-            }
+            const clean = normalizeText(text);
+            if (!clean || !settings().ttsEnabled) return;
+
             const max = youtubeSubtitles.TTS_QUEUE_MAX ?? 2;
-            while (queue.length >= max) {
-                queue.shift();
-            }
-            queue.push(clean);
-            if (!speaking) {
-                speakNext();
-            }
+            if (queue.length >= max) queue.shift();
+
+            queue.push({ text: clean, t: getCurrentVideo()?.currentTime ?? 0 });
+            processQueue();
         }
 
         function cancel() {
+            // Tăng generation trước để vô hiệu hoá mọi promise đang bay của vị trí cũ.
+            generation += 1;
             queue = [];
-            offlineQueue = [];
-            try {
-                if (supported()) {
-                    speechSynthesis.cancel();
-                }
-            } catch {
-                // Bỏ qua — trạng thái sẽ tự reset qua onend/onerror.
-            }
-            speaking = false;
             if (currentPageSource) {
-                try {
-                    currentPageSource.stop();
-                } catch {
-                    // Bỏ qua.
-                }
+                try { currentPageSource.stop(); } catch {}
                 currentPageSource = null;
             }
             restoreVolume();
+            busy = false;
         }
 
-        document.addEventListener('visibilitychange', () => {
-            if (document.hidden) {
-                cancel();
-            }
-        });
+        document.addEventListener('visibilitychange', () => { if (document.hidden) cancel(); });
 
         return {
             enqueue,
             cancel,
-            isSupported: () => !!supported()
+            prefetch,
+            isSupported: () => true
         };
     };
 })();
