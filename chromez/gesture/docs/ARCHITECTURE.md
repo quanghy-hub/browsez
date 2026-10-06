@@ -1,7 +1,7 @@
 # Gesture Extension — Architecture & Invariants Reference
 
 > **Canonical Living Tree Note**: `/Users/huy/data/note/concepts/gesture-extension-master-tree.md`  
-> **Verified Commit**: `0b843304843f1297cd0044a0a0cd51aec62fd146`  
+> **Verified Commit**: `b289805434623d2a4d721a89ff277738419c127d`  
 > **Status**: `ACTIVE` (Synced with current verified baseline)  
 
 This file serves as the portable in-repo anchor for AI agents and maintainers across different environments (local, remote CI, container).
