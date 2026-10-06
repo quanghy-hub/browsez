@@ -33,3 +33,6 @@ __pycache__/
 
 # Sensitive data
 cookies.txt
+
+# Orca Worktrees
+.worktrees/
