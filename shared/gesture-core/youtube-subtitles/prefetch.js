@@ -40,22 +40,46 @@
         // thực tế → mọi prefetch (dịch lẫn TTS) trượt cache, phụ đề vẫn trễ.
         const collectCandidates = (video) => {
             const track = youtubeSubtitles.captionSource.getActiveCaptionTrack(video);
-            const cues = Array.from(track?.cues || []);
-            if (!cues.length) {
-                return [];
-            }
             const currentTime = Number(video.currentTime) || 0;
             const fromTime = currentTime + (youtubeSubtitles.PREFETCH_MIN_LEAD_SECONDS || 4);
             const toTime = currentTime + lookaheadSeconds();
-            // Chỉ lấy các cue sắp phát (đủ xa để text ổn định) và SẮP theo thứ
-            // tự phát trước khi mô phỏng chunking — enumerateDisplayChunks phụ
-            // thuộc thứ tự nên không thể dùng thứ tự tuỳ tiện trong mảng cues.
-            const upcoming = cues
-                .filter((cue) => {
-                    const startTime = Number(cue?.startTime);
-                    return Number.isFinite(startTime) && startTime >= fromTime && startTime <= toTime;
-                })
-                .sort((a, b) => Number(a.startTime) - Number(b.startTime));
+
+            let upcoming = [];
+            const timedtext = youtubeSubtitles.timedtextSource;
+            const videoId = timedtext?.getVideoId?.(video);
+            if (timedtext?.getCuesForWindow) {
+                upcoming = timedtext.getCuesForWindow(fromTime, toTime, { videoId, video });
+            }
+            if (timedtext?.ensureCuesForVideo && !upcoming.length) {
+                Promise.resolve(timedtext.ensureCuesForVideo(video, { videoId, track }))
+                    .then((cues) => {
+                        if (Array.isArray(cues) && cues.length) {
+                            pump({ force: true });
+                        }
+                    })
+                    .catch(() => {});
+            }
+
+            // Timedtext json3 có full transcript nên ưu tiên nguồn này để prefetch
+            // xa hơn streaming TextTrack ASR. Nếu chưa có timedtext/không tải được,
+            // fallback mượt về track.cues như cũ.
+            if (!upcoming.length) {
+                const cues = Array.from(track?.cues || []);
+                if (!cues.length) {
+                    return [];
+                }
+                // Chỉ lấy các cue sắp phát (đủ xa để text ổn định) và SẮP theo thứ
+                // tự phát trước khi mô phỏng chunking — enumerateDisplayChunks phụ
+                // thuộc thứ tự nên không thể dùng thứ tự tuỳ tiện trong mảng cues.
+                upcoming = cues
+                    .filter((cue) => {
+                        const startTime = Number(cue?.startTime);
+                        return Number.isFinite(startTime) && startTime >= fromTime && startTime <= toTime;
+                    })
+                    .sort((a, b) => Number(a.startTime) - Number(b.startTime));
+            } else {
+                upcoming = upcoming.sort((a, b) => Number(a.startTime) - Number(b.startTime));
+            }
             const texts = upcoming.map((cue) => normalizeCueText(cue.text));
             const displayChunks = youtubeSubtitles.captionSource.enumerateDisplayChunks(texts);
             const candidates = [];

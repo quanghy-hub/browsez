@@ -158,6 +158,7 @@ try {
     loadScript('content/quick-search/constants.js');
     loadScript('content/youtube-subtitles/constants.js');
     loadScript('content/youtube-subtitles/caption-source.js');
+    loadScript('content/youtube-subtitles/timedtext-source.js');
     loadScript('content/youtube-subtitles/prefetch.js');
     loadScript('content/youtube-subtitles/video-sync.js');
     loadScript('content/video-floating/constants.js');
@@ -184,7 +185,7 @@ const {
 const { storage, cloudflareSync, selectionCore, domUtils, touchCore } = sandbox.globalThis.GestureExtension.shared;
 const { messageHandlers } = sandbox.globalThis.GestureExtension.background;
 const { splitTranslateText } = sandbox.globalThis.GestureExtension.background.apiServiceRegistry;
-const { captionSource } = sandbox.globalThis.GestureExtension.youtubeSubtitles;
+const { captionSource, timedtextSource } = sandbox.globalThis.GestureExtension.youtubeSubtitles;
 const { quickSearch } = sandbox.globalThis.GestureExtension;
 const { desktopPager, mobileScroll } = sandbox.globalThis.GestureExtension.gestures;
 
@@ -882,6 +883,53 @@ async function runAllTests() {
         await listeners.loadedmetadata({ type: 'loadedmetadata' });
 
         assert.deepEqual(events, ['render', 'reset', 'render', 'reset', 'render']);
+    });
+
+    runTest('youtubeSubtitles timedtext: parse json3 và truy xuất cues theo window', () => {
+        timedtextSource.clearCache();
+        const cues = timedtextSource.parseTimedTextEvents({
+            events: [
+                { tStartMs: 1000, dDurationMs: 1500, segs: [{ utf8: 'Hello' }, { utf8: ' ' }, { utf8: 'world' }] },
+                { tStartMs: 4000, dDurationMs: 1000, segs: [{ utf8: '\n' }] },
+                { tStartMs: 6000, dDurationMs: 2000, segs: [{ utf8: 'Second' }, { utf8: ' cue' }] }
+            ]
+        });
+        assert.deepEqual(toMainContext(cues), [
+            { startTime: 1, endTime: 2.5, text: 'Hello world' },
+            { startTime: 6, endTime: 8, text: 'Second cue' }
+        ]);
+
+        timedtextSource.setCuesForVideo('abc123', cues);
+        assert.deepEqual(toMainContext(timedtextSource.getCuesForWindow(0, 3, { videoId: 'abc123' })), [
+            { startTime: 1, endTime: 2.5, text: 'Hello world' }
+        ]);
+    });
+
+    runTest('youtubeSubtitles prefetch: ưu tiên timedtext full transcript trước streaming track.cues', async () => {
+        const ns = sandbox.globalThis.GestureExtension.youtubeSubtitles;
+        ns.timedtextSource.clearCache();
+        ns.timedtextSource.setCuesForVideo('vid-tt', [
+            { startTime: 70, endTime: 74, text: 'timedtext cue one alpha beta' },
+            { startTime: 90, endTime: 94, text: 'timedtext cue two gamma delta' }
+        ]);
+        const created = [];
+        const translator = {
+            hasCached: () => false,
+            async translateCaption(key) {
+                created.push(key);
+                return { text: 'ok', error: '' };
+            }
+        };
+        const track = {
+            kind: 'captions',
+            mode: 'showing',
+            cues: [{ startTime: 70, text: 'streaming fallback should not be used' }]
+        };
+        const state = { enabled: true, video: { currentTime: 50, dataset: { videoId: 'vid-tt' }, textTracks: [track] } };
+        const prefetcher = ns.createPrefetcher({ state, settings: () => ({}), translator });
+        prefetcher.pump({ force: true });
+        for (let i = 0; i < 12; i += 1) await Promise.resolve();
+        assert.deepEqual(toMainContext(created), ['timedtext cue one alpha beta', 'timedtext cue two gamma delta']);
     });
 
     runTest('youtubeSubtitles prefetch: khoá prefetch khớp đúng chunk hiển thị thật (rolling ASR), tôn trọng cache', async () => {
