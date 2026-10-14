@@ -4,8 +4,12 @@
     videoFloating.media = videoFloating.media || {};
 
     const getUtils = () => videoFloating.core.utils || {};
-    const getRect = (node) => (getUtils().getRect ? getUtils().getRect(node) : node?.getBoundingClientRect?.() || { width: 0, height: 0, left: 0, right: 0, top: 0, bottom: 0 });
-    const getViewportIntersection = (rect) => (getUtils().getViewportIntersection ? getUtils().getViewportIntersection(rect) : { area: 0, ratio: 0 });
+    const getRect = (node) =>
+        getUtils().getRect
+            ? getUtils().getRect(node)
+            : node?.getBoundingClientRect?.() || { width: 0, height: 0, left: 0, right: 0, top: 0, bottom: 0 };
+    const getViewportIntersection = (rect) =>
+        getUtils().getViewportIntersection ? getUtils().getViewportIntersection(rect) : { area: 0, ratio: 0 };
     const getViewportCenterDistance = (rect) => (getUtils().getViewportCenterDistance ? getUtils().getViewportCenterDistance(rect) : 0);
     const getTopVideoAtPoint = (x, y) => (getUtils().getTopVideoAtPoint ? getUtils().getTopVideoAtPoint(x, y) : null);
     const queryAllDeep = (sel) => (getUtils().queryAllDeep ? getUtils().queryAllDeep(sel) : [...document.querySelectorAll(sel)]);
@@ -54,7 +58,7 @@
 
         if (video.currentTime > 0 || (Number.isFinite(video.duration) && video.duration > 0 && !video.paused)) return true;
         if (video.readyState > 0 || (video.videoWidth > 0 && video.videoHeight > 0)) return true;
-        if (Boolean(getVideoSourceCandidate(video))) return true;
+        if (getVideoSourceCandidate(video)) return true;
 
         return false;
     };
@@ -94,7 +98,8 @@
     const isValidMediaUrl = (url) => {
         if (!url || typeof url !== 'string') return false;
         const clean = url.trim();
-        if (!clean || clean === 'about:blank' || clean === 'true' || clean === 'false' || clean === 'null' || clean === 'undefined') return false;
+        if (!clean || clean === 'about:blank' || clean === 'true' || clean === 'false' || clean === 'null' || clean === 'undefined')
+            return false;
         if (typeof location !== 'undefined' && clean === location.href) return false;
         if (/^(https?:|\/\/|blob:|data:video\/|\/|\.\/|\.\.\/)/i.test(clean)) return true;
         if (/\.(mp4|m3u8|webm|mov|m4v|ogg|mp3)(\?|#|$)/i.test(clean)) return true;

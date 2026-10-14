@@ -13,7 +13,10 @@
     });
   }
 
+  // Page scripts can synthesize mouse/pointer events; only real user input
+  // may move the hover target or press the Reel buttons.
   function trackPointer(e) {
+    if (!e.isTrusted) return;
     Reel.mouseX = e.clientX;
     Reel.mouseY = e.clientY;
     Reel.lastPointerTarget = e.target;
@@ -82,6 +85,7 @@
     window.addEventListener(
       eventType,
       (e) => {
+        if (!e.isTrusted) return;
         const buttonType = isOverButtons(e.clientX, e.clientY);
         if (buttonType) {
           e.preventDefault();

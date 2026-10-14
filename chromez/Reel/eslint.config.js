@@ -1,6 +1,6 @@
 export default [
   {
-    files: ["reel/background/**/*.js", "reel/popup/**/*.js"],
+    files: ["Reel/background/**/*.js", "Reel/popup/**/*.js"],
     languageOptions: {
       ecmaVersion: "latest",
       sourceType: "module",
@@ -39,7 +39,7 @@ export default [
     },
   },
   {
-    files: ["reel/content/**/*.js"],
+    files: ["Reel/content/**/*.js"],
     languageOptions: {
       ecmaVersion: "latest",
       sourceType: "script",

@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import { createFaviconController, FAVICON_CACHE_TTL } from '../src/newtab/favicon-controller.js';
 import { FAVICON_SOURCES, getDefaultFaviconUrl } from '../src/shared/utils/link-utils.js';
+import { restoreGlobalsAfter } from './test-globals.mjs';
 
 const flush = async () => {
   for (let i = 0; i < 20; i += 1) await Promise.resolve();
@@ -78,7 +79,8 @@ test('shows a useful letter while image sources are unavailable', () => {
   });
 });
 
-test('replaces the letter fallback immediately after a successful fetch', async () => {
+test('replaces the letter fallback immediately after a successful fetch', async (t) => {
+  restoreGlobalsAfter(t, ['FileReader', 'document', 'fetch']);
   let idleTask;
   let appendedNode = null;
   let removedClass = '';
@@ -125,12 +127,10 @@ test('replaces the letter fallback immediately after a successful fetch', async 
   assert.equal(img.src, 'data:image/png;base64,aWNvbg==');
   assert.equal(appendedNode, img);
   assert.equal(removedClass, 'fallback-ready');
-  delete globalThis.fetch;
-  delete globalThis.FileReader;
-  delete globalThis.document;
 });
 
-test('refreshes an expired Google cache with Google candidates', async () => {
+test('refreshes an expired Google cache with Google candidates', async (t) => {
+  restoreGlobalsAfter(t, ['FileReader', 'document', 'fetch']);
   const pageUrl = 'https://example.com/';
   const googleUrl = getDefaultFaviconUrl(pageUrl);
   const cache = {
@@ -178,12 +178,10 @@ test('refreshes an expired Google cache with Google candidates', async () => {
   assert.equal(persisted, true);
   assert.ok(fetchedUrls.length > 0);
   assert.equal(fetchedUrls[0], googleUrl);
-  delete globalThis.fetch;
-  delete globalThis.FileReader;
-  delete globalThis.document;
 });
 
-test('handles Chrome source directly without fetching or caching', () => {
+test('handles Chrome source directly without fetching or caching', (t) => {
+  restoreGlobalsAfter(t, ['chrome']);
   globalThis.chrome = { runtime: { id: 'extension-id' } };
   let idleTaskScheduled = false;
   const controller = createFaviconController({
@@ -222,7 +220,6 @@ test('handles Chrome source directly without fetching or caching', () => {
   );
   assert.equal(appendedImg, img);
   assert.equal(idleTaskScheduled, false);
-  delete globalThis.chrome;
 });
 
 test('falls back to direct favicon URL when fetchFaviconDataUrl fails (e.g. CORS in Firefox)', async () => {

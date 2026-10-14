@@ -9,7 +9,7 @@ Reel là extension dành cho Firefox trên macOS hỗ trợ trích xuất, xem t
 - `popup/` & `popup.html`: Giao diện popup điều khiển chọn chất lượng, thư mục lưu, số luồng và downloader.
 - `content/`: Floating controls và modal hiển thị trên trang xem video.
 - `host/`: Python Native Messaging Host (`yt_dlp_host.py`, `firefox_cookies.py`,...).
-  - Tự động trích xuất cookie từ profile Firefox (`cookies.sqlite`) sang `cookies.txt` để hỗ trợ tải các trang yêu cầu đăng nhập.
+  - Tự động trích xuất cookie từ profile Firefox (`cookies.sqlite`) sang `~/.cache/reel/cookies-<browser>.txt` (quyền 0600, nằm ngoài thư mục extension) để hỗ trợ tải các trang yêu cầu đăng nhập. Log: `~/Library/Logs/Reel/native-host.log`.
 - `scripts/`:
   - `install-dev.mjs`: Tự động build `.xpi`, cài đặt vào profile Firefox Developer Edition và đăng ký Native Messaging Host.
   - `install.sh`: Script đăng ký Native Messaging Host vào `~/Library/Application Support/Mozilla/NativeMessagingHosts/`.

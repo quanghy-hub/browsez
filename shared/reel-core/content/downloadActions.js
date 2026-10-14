@@ -16,6 +16,13 @@ Reel.triggerPlayMpv = function () {
 };
 
 Reel.loadMpv = function (targetUrl, fallbackUrl) {
+  // The hovered element's own direct source beats any tab-wide guess.
+  const elementUrl = Reel.getElementMediaUrl(Reel.activeVideo);
+  if (elementUrl) {
+    Reel.requestMpvPlayback(targetUrl, elementUrl);
+    return;
+  }
+
   const localCandidates = Reel.getRecentMediaCandidates();
   Reel.rememberContentMediaCandidates(localCandidates);
 
@@ -104,6 +111,12 @@ Reel.triggerDownload = function () {
 };
 
 Reel.loadDownloadInfo = function (targetUrl, fallbackUrl) {
+  const elementUrl = Reel.getElementMediaUrl(Reel.activeVideo);
+  if (elementUrl) {
+    Reel.requestDownloadFormats(targetUrl, elementUrl, 1);
+    return;
+  }
+
   const localCandidates = Reel.getRecentMediaCandidates();
   Reel.rememberContentMediaCandidates(localCandidates);
 

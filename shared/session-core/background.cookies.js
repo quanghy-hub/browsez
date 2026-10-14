@@ -50,9 +50,28 @@ async function removeCookies(cookies, activeStoreId) {
   return removed;
 }
 
-async function setCookies(cookies, activeStoreId) {
+// Cookies restored for a site must belong to that site: its host or a
+// subdomain (what getSiteCookies captures). The cookie domain also decides
+// the URL a cookie is written to, so a synced or imported session could
+// otherwise plant cookies on any granted site.
+function cookieBelongsToHost(cookie, host) {
+  const siteHost = String(host || "").toLowerCase();
+  const cookieHost = String(cookie?.domain || "")
+    .replace(/^\./, "")
+    .toLowerCase();
+  return Boolean(
+    siteHost &&
+      cookieHost &&
+      (cookieHost === siteHost || cookieHost.endsWith(`.${siteHost}`)),
+  );
+}
+
+async function setCookies(cookies, activeStoreId, allowedHost) {
   let restored = 0;
   for (const cookie of cookies) {
+    if (!cookieBelongsToHost(cookie, allowedHost)) {
+      continue;
+    }
     const details = {
       url: cookieUrl(cookie),
       name: cookie.name,

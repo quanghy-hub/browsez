@@ -15,6 +15,7 @@ import {
   normalizeSettings
 } from '../src/newtab/storage.js';
 import { createSyncController } from '../src/newtab/sync-controller.js';
+import { mockGlobal } from './test-globals.mjs';
 
 test('normalizeWorkerUrl handles various edge cases correctly', () => {
   assert.equal(normalizeWorkerUrl(null), '');
@@ -196,14 +197,14 @@ test('normalizeProfile ensures fallback to valid default pinned and selected gro
   assert.equal(result.settings.iconSize, 56);
 });
 
-test('bootstrapCloud handles network failure cleanly without throwing', async () => {
-  globalThis.chrome = {
+test('bootstrapCloud handles network failure cleanly without throwing', async (t) => {
+  mockGlobal(t, 'chrome', {
     storage: {
       local: {
         set: () => {}
       }
     }
-  };
+  });
 
   let statusMsg = '';
   let statusType = '';
@@ -227,10 +228,9 @@ test('bootstrapCloud handles network failure cleanly without throwing', async ()
   };
 
   // Mock global fetch to throw network error
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => {
+  mockGlobal(t, 'fetch', async () => {
     throw new TypeError('Failed to fetch');
-  };
+  });
 
   const controller = createSyncController({
     applyImportedState: () => {},
@@ -248,17 +248,14 @@ test('bootstrapCloud handles network failure cleanly without throwing', async ()
   const result = await controller.bootstrapCloud({ force: true });
   assert.equal(result, false);
   assert.ok(statusMsg.includes('Cloud check failed'));
-
-  globalThis.fetch = originalFetch;
-  delete globalThis.chrome;
 });
 
 /* ========== UN-PUSHED EDIT PROTECTION (syncPending) ========== */
 
-function mockChromeStorage(initial = {}) {
+function mockChromeStorage(t, initial = {}) {
   const backing = { ...initial };
   const setCalls = [];
-  globalThis.chrome = {
+  mockGlobal(t, 'chrome', {
     storage: {
       local: {
         get(keys, cb) {
@@ -275,20 +272,20 @@ function mockChromeStorage(initial = {}) {
         }
       }
     }
-  };
+  });
   return { backing, setCalls };
 }
 
-function mockSyncFetch(remoteState, options = {}) {
+function mockSyncFetch(t, remoteState, options = {}) {
   const calls = [];
   const jsonResponse = (obj) => ({ ok: true, status: 200, json: async () => obj });
-  globalThis.fetch = async (_url, opts = {}) => {
+  mockGlobal(t, 'fetch', async (_url, opts = {}) => {
     const method = opts.method || 'GET';
     calls.push({ method, body: opts.body ? JSON.parse(opts.body) : null });
     if (method === 'GET') return jsonResponse(remoteState);
     if (options.interceptPut) return options.interceptPut(calls);
     return jsonResponse({ ...remoteState, revision: remoteState.revision + 1 });
-  };
+  });
   return calls;
 }
 
@@ -329,9 +326,9 @@ function buildController(dom, hooks = {}) {
   });
 }
 
-test('bootstrapCloud flushes un-pushed local edits to the cloud before pulling', async () => {
-  const { setCalls } = mockChromeStorage({ syncPending: true });
-  const calls = mockSyncFetch(REMOTE_STATE);
+test('bootstrapCloud flushes un-pushed local edits to the cloud before pulling', async (t) => {
+  const { setCalls } = mockChromeStorage(t, { syncPending: true });
+  const calls = mockSyncFetch(t, REMOTE_STATE);
 
   const appliedSnapshots = [];
   const controller = buildController(
@@ -359,14 +356,11 @@ test('bootstrapCloud flushes un-pushed local edits to the cloud before pulling',
 
   // After the flush the remote snapshot is not older than ours — no clobber.
   assert.equal(appliedSnapshots.length, 1);
-
-  delete globalThis.fetch;
-  delete globalThis.chrome;
 });
 
-test('bootstrapCloud keeps the newer local revision when the cloud is behind', async () => {
-  mockChromeStorage();
-  mockSyncFetch({ ...REMOTE_STATE, revision: 2 });
+test('bootstrapCloud keeps the newer local revision when the cloud is behind', async (t) => {
+  mockChromeStorage(t);
+  mockSyncFetch(t, { ...REMOTE_STATE, revision: 2 });
 
   const revisionsSet = [];
   const controller = buildController(
@@ -380,15 +374,12 @@ test('bootstrapCloud keeps the newer local revision when the cloud is behind', a
 
   assert.equal(await controller.bootstrapCloud({ force: true }), true);
   assert.deepEqual(revisionsSet, [], 'must never adopt an older remote revision');
-
-  delete globalThis.fetch;
-  delete globalThis.chrome;
 });
 
-test('edits landing mid-push keep the pending flag so nothing is lost', async () => {
-  const { setCalls } = mockChromeStorage({ syncPending: true });
+test('edits landing mid-push keep the pending flag so nothing is lost', async (t) => {
+  const { setCalls } = mockChromeStorage(t, { syncPending: true });
   let resolvePut;
-  const calls = mockSyncFetch(REMOTE_STATE, {
+  const calls = mockSyncFetch(t, REMOTE_STATE, {
     interceptPut: () =>
       new Promise((resolve) => {
         resolvePut = resolve;
@@ -421,7 +412,4 @@ test('edits landing mid-push keep the pending flag so nothing is lost', async ()
     0,
     'pending flag must stay set until the newer edit is confirmed pushed'
   );
-
-  delete globalThis.fetch;
-  delete globalThis.chrome;
 });

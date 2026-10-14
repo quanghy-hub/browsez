@@ -31,7 +31,9 @@ async function init() {
     syncWorkerUrl.value = savedSync[SYNC_KEYS.workerUrl] || DEFAULT_WORKER_URL;
     syncApiCode.value = apiCode;
     restoreSyncStatuses(savedSync);
-    restoreActiveProfile(savedSync[SYNC_KEYS.profile] || "macos");
+    restoreActiveProfile(
+      savedSync[SYNC_KEYS.profile] || (await send("getActiveProfileId")),
+    );
     render();
   } catch (error) {
     setStatus(error.message, "error");

@@ -3,7 +3,7 @@
     const youtubeSubtitles = (ext.youtubeSubtitles = ext.youtubeSubtitles || {});
 
     youtubeSubtitles.createCaptionManager = (deps) => {
-        const { state, settings, persistSettings, speaker } = deps;
+        const { state, settings, persistSettings } = deps;
 
         const getCurrentVideo = () => ext.shared.domUtils.queryDeep('video') || document.querySelector('video');
         const getNativeCaptionButton = () =>
@@ -160,9 +160,6 @@
             translatedNode.classList.toggle('sub-error', !translated && !!errorMessage);
             translatedNode.style.display = translatedNode.textContent ? '' : 'none';
             state.lastRenderedSource = displaySource;
-            // Đọc bản dịch (Tier 1 TTS): chỉ đọc nhánh thành công; speaker tự
-            // bỏ qua khi toggle tắt / trình duyệt không hỗ trợ.
-            speaker?.enqueue?.(translated);
         };
 
         // Serialize + coalescing: chỉ tối đa MỘT lần render chạy tại một thời điểm.

@@ -7,7 +7,6 @@
 
     forum.createController = ({ getConfig }) => {
         const html = document.documentElement;
-        const cachedForumConfig = ext.forumEarlyStyle.getCachedConfig();
         let currentConfig = getForumConfig(getConfig(), location.host);
         let activeWrappers = [];
         let styleNode = null;
@@ -217,6 +216,8 @@
         const start = () => {
             if (initialized) return;
             initialized = true;
+            // Tells the early-hide script it must not hide the page any more.
+            forum.started = true;
 
             if (!isXenForoDocument()) {
                 ext.forumEarlyStyle.remove();
@@ -224,11 +225,13 @@
             }
 
             syncCache();
-            if (cachedForumConfig?.enabled) {
+            if (currentConfig.enabled) {
                 injectStyles();
                 scheduleRevealFallback();
                 loadHandler = showContent;
                 window.addEventListener('load', loadHandler, { once: true });
+            } else {
+                ext.forumEarlyStyle.remove();
             }
 
             startTimer = window.setTimeout(() => {

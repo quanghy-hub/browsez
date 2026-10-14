@@ -10,10 +10,7 @@
 
     const getFloatingVideo = () =>
         document.querySelector('#fvp-wrapper video, #fvp-wrapper audio') || document.querySelector('video, audio');
-    const emitQualityResult = (levels) => {
-        window.dispatchEvent(new CustomEvent('fvp-quality-result', { detail: levels }));
-    };
-
+    // Posted to this same window only (structured clone, works across Firefox Xrays).
     const postBridgeMessage = (payload) => {
         try {
             window.postMessage({ source: FVP_IFRAME_BRIDGE, ...payload }, '*');
@@ -214,16 +211,20 @@
     const handleGetQuality = () => {
         const controller = resolveQualityController();
         const levels = controller ? uniqueLevels(controller.getLevels() || []) : [];
-        emitQualityResult(levels);
         postBridgeMessage({ type: 'fvp-page-quality-result', detail: levels });
     };
 
     const handleSetQuality = (item) => {
-        if (!item) return;
+        if (!item || typeof item !== 'object') return;
         const controller = resolveQualityController();
         if (!controller) return;
+        // Only accept a level the player itself currently offers — never an arbitrary
+        // value (e.g. a foreign URL that would be assigned to video.src).
+        const key = `${item.type}:${String(item.value)}`;
+        const known = (controller.getLevels() || []).find((level) => `${level.type}:${String(level.value)}` === key);
+        if (!known) return;
         try {
-            controller.setQuality(item);
+            controller.setQuality(known);
         } catch {
             // Player APIs vary by site; refresh levels after a best-effort set.
         }
@@ -231,7 +232,7 @@
     };
 
     const handleAttachHls = (source) => {
-        if (!source || typeof source !== 'string') return;
+        if (!source || typeof source !== 'string' || !/^https?:\/\//i.test(source)) return;
         const video = getFloatingVideo();
         if (!video) return;
         if (window.Hls && window.Hls.isSupported()) {
@@ -267,20 +268,8 @@
         }
     };
 
-    // Listen for quality level requests from content script
-    window.addEventListener('fvp-get-quality', handleGetQuality);
-
-    // Listen for quality set requests
-    window.addEventListener('fvp-set-quality', (e) => {
-        handleSetQuality(e.detail);
-    });
-
-    window.addEventListener('fvp-attach-hls', (e) => {
-        handleAttachHls(e.detail?.source);
-    });
-
-    window.addEventListener('fvp-destroy-hls', handleDestroyHls);
-
+    // Content script <-> page world talk only over same-window postMessage with the bridge
+    // marker; CustomEvent.detail objects are unreadable across Firefox Xrays.
     window.addEventListener('message', (e) => {
         if (!e || !e.data || typeof e.data !== 'object') return;
         if (e.source !== window || e.data.source !== FVP_IFRAME_BRIDGE) return;
@@ -288,8 +277,8 @@
             handleGetQuality();
         } else if (e.data.type === 'fvp-page-set-quality' && e.data.item && typeof e.data.item === 'object') {
             handleSetQuality(e.data.item);
-        } else if (e.data.type === 'fvp-page-attach-hls' && e.data.source) {
-            handleAttachHls(e.data.source);
+        } else if (e.data.type === 'fvp-page-attach-hls' && typeof e.data.url === 'string') {
+            handleAttachHls(e.data.url);
         } else if (e.data.type === 'fvp-page-destroy-hls') {
             handleDestroyHls();
         }

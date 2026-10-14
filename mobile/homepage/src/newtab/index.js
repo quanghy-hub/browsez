@@ -7,8 +7,8 @@ import { createModalController } from './modal-controller.js';
 import { resolveRecentPage } from './recent-page.js';
 import { createSettingsController } from './settings-controller.js';
 import { createSyncController } from './sync-controller.js';
-import { normalizeSettings } from './storage.js';
 import { StateStore } from './state.js';
+import { createUndoBar } from './undo-bar.js';
 
 (() => {
   'use strict';
@@ -60,7 +60,7 @@ import { StateStore } from './state.js';
     getSelectedGroup: () => store.selectedGroup,
     getSettings: () => store.settings,
     isEditMode: () => store.isEditMode,
-    persistFaviconCache: () => store.persistFaviconCache(),
+    persistFaviconCache: (key) => store.persistFaviconCache(key),
     queueIdleTask
   });
 
@@ -68,15 +68,56 @@ import { StateStore } from './state.js';
     homeRenderer.applySettings();
   }
 
+  /* ========== ANDROID SYSTEM BACK GESTURE / BUTTON ========== */
+  // Each open overlay (modal, settings, edit mode) owns one history entry, so
+  // the system Back gesture closes the newest overlay instead of leaving the
+  // page. A programmatic close pops its entry with history.back(); the popstate
+  // that pop causes is skipped so it cannot close anything else.
+  const backEntries = { modal: false, settings: false, editMode: false };
+  let skippedPopstates = 0;
+
+  function pushBackEntry(kind) {
+    if (backEntries[kind]) return;
+    try {
+      history.pushState({ browsezView: kind }, '');
+      backEntries[kind] = true;
+    } catch (_) {
+      // Not fatal: the overlay still works, Back just will not close it.
+    }
+  }
+
+  function popBackEntry(kind) {
+    if (!backEntries[kind]) return;
+    backEntries[kind] = false;
+    skippedPopstates += 1;
+    history.back();
+  }
+
+  window.addEventListener('popstate', () => {
+    if (skippedPopstates > 0) {
+      skippedPopstates -= 1;
+      return;
+    }
+    // A system Back press consumed the newest entry: close the newest overlay.
+    if (backEntries.modal) {
+      backEntries.modal = false;
+      modalController.closeModal();
+    } else if (backEntries.settings) {
+      backEntries.settings = false;
+      settingsController.close();
+    } else if (backEntries.editMode) {
+      backEntries.editMode = false;
+      exitEditMode();
+    }
+  });
+
   const settingsController = createSettingsController({
     applySettings,
-    clearFaviconCache: () => {
-      store.faviconCache = {};
-      store.persistFaviconCache();
-    },
+    clearFaviconCache: () => store.clearFaviconCache(),
     dom,
     getSettings: () => store.settings,
     loadSyncCredentials: () => syncController.loadSavedCredentials(),
+    onClose: () => popBackEntry('settings'),
     render,
     saveData: () => store.saveData()
   });
@@ -92,40 +133,20 @@ import { StateStore } from './state.js';
     quickActionStatus.className = 'quick-action-status' + (type ? ` ${type}` : '');
   }
 
-  /* ========== ANDROID SYSTEM BACK GESTURE / BUTTON ========== */
-  function pushAndroidBackState(kind) {
-    try {
-      history.pushState({ browsezView: kind }, '');
-    } catch (_) {}
-  }
-
-  window.addEventListener('popstate', () => {
-    if (dom.modalOverlay && !dom.modalOverlay.classList.contains('hidden')) {
-      modalController.closeModal();
-      return;
-    }
-    if (dom.settingsOverlay && !dom.settingsOverlay.classList.contains('hidden')) {
-      dom.settingsOverlay.classList.add('hidden');
-      return;
-    }
-    if (store.isEditMode) {
-      exitEditMode();
-    }
-  });
-
   function setEditMode(nextValue) {
     store.setEditMode(nextValue);
   }
 
   function enterEditMode() {
     if (store.isEditMode) return;
-    pushAndroidBackState('editMode');
+    pushBackEntry('editMode');
     setEditMode(true);
     render();
   }
 
   function exitEditMode() {
     if (!store.isEditMode) return;
+    popBackEntry('editMode');
     setEditMode(false);
     render();
   }
@@ -133,12 +154,14 @@ import { StateStore } from './state.js';
   const modalController = createModalController({
     dom,
     deleteGroup: (groupName) => store.deleteGroup(groupName),
-    deleteLink: (linkId) => store.deleteLink(linkId),
+    deleteLink: (linkId) => deleteLinkWithUndo(linkId),
     getGroups: () => store.groups,
     getLinks: () => store.links,
     getLinksForGroup: (groupName) => store.getLinksForGroup(groupName),
     getSelectedGroup: () => store.selectedGroup,
     normalizeGroupOrders: (...groupNames) => store.normalizeGroupOrders(...groupNames),
+    onClose: () => popBackEntry('modal'),
+    recordCreatedGroups: (...groupNames) => store.recordCreatedGroups(...groupNames),
     recordDeletedGroups: (...groupNames) => store.recordDeletedGroups(...groupNames),
     renameGroupInProfiles: (oldName, newName) => store.renameGroupInProfiles(oldName, newName),
     render,
@@ -147,21 +170,80 @@ import { StateStore } from './state.js';
     togglePinGroup: (groupName) => store.togglePinGroup(groupName)
   });
 
-  dom.settingsBtn?.addEventListener('click', () => pushAndroidBackState('settings'));
+  dom.settingsBtn?.addEventListener('click', () => pushBackEntry('settings'));
 
   function openLinkEditor(linkId) {
     if (!linkId) return;
     const link = store.links.find((item) => item._id === linkId);
-    if (link) {
-      pushAndroidBackState('modal');
-      modalController.openModal('edit-link', link);
-    }
+    if (!link) return;
+    pushBackEntry('modal');
+    modalController.openModal('edit-link', link);
   }
 
   function openGroupEditor(groupName) {
     if (!groupName) return;
-    pushAndroidBackState('modal');
+    pushBackEntry('modal');
     modalController.openModal('edit-group', groupName);
+  }
+
+  function openAddLinkModal(url, title, group) {
+    pushBackEntry('modal');
+    modalController.fillAddLinkModal(url, title, group);
+  }
+
+  const undoBar = createUndoBar();
+
+  function deleteLinkWithUndo(linkId) {
+    const removed = store.deleteLink(linkId);
+    if (!removed) return;
+    undoBar.show(`Deleted “${removed.title || removed.url}”`, () => store.restoreLink(removed));
+  }
+
+  function focusAfterRender(selector) {
+    requestAnimationFrame(() => document.querySelector(selector)?.focus());
+  }
+
+  // Keyboard alternative to drag & drop and to the X badge (edit mode only):
+  // Alt+Arrow keys move the focused link / group, Delete removes a link.
+  function handleEditModeKeys(e) {
+    if (!store.isEditMode || modalController.isOpen() || settingsController.isOpen()) return false;
+    const active = document.activeElement;
+    const delta =
+      e.key === 'ArrowLeft' || e.key === 'ArrowUp'
+        ? -1
+        : e.key === 'ArrowRight' || e.key === 'ArrowDown'
+          ? 1
+          : 0;
+
+    const linkEl = active?.closest?.('.link-item');
+    if (linkEl) {
+      const linkId = linkEl.dataset.id;
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        deleteLinkWithUndo(linkId);
+        return true;
+      }
+      if (e.altKey && delta && store.moveLink(linkId, delta)) {
+        focusAfterRender(`.link-item[data-id="${CSS.escape(linkId)}"]`);
+        return true;
+      }
+      return false;
+    }
+
+    const groupEl = active?.closest?.('#group-tabs .tab[data-group-name], .pinned-group-header');
+    if (!groupEl) return false;
+    const groupName = groupEl.dataset.groupName;
+    if (e.key === 'Enter' && groupEl.classList.contains('pinned-group-header')) {
+      openGroupEditor(groupName);
+      return true;
+    }
+    if (e.altKey && delta && store.moveGroup(groupName, delta)) {
+      const selector = groupEl.classList.contains('pinned-group-header')
+        ? `.pinned-group-header[data-group-name="${CSS.escape(groupName)}"]`
+        : `#group-tabs .tab[data-group-name="${CSS.escape(groupName)}"]`;
+      focusAfterRender(selector);
+      return true;
+    }
+    return false;
   }
 
   function bindGridInteractions() {
@@ -171,7 +253,7 @@ import { StateStore } from './state.js';
         e.preventDefault();
         e.stopPropagation();
         const link = deleteBadge.closest('.link-item');
-        if (link) store.deleteLink(link.dataset.id);
+        if (link) deleteLinkWithUndo(link.dataset.id);
         return;
       }
 
@@ -187,6 +269,7 @@ import { StateStore } from './state.js';
         if (tab.dataset.action === 'add-group') {
           e.preventDefault();
           enterEditMode();
+          pushBackEntry('modal');
           modalController.openModal('add-group');
           return;
         }
@@ -240,16 +323,12 @@ import { StateStore } from './state.js';
         'No recent page to add. Please open a website first, then return.',
         'err'
       );
-      modalController.fillAddLinkModal('', '', store.selectedGroup);
+      openAddLinkModal('', '', store.selectedGroup);
       return;
     }
 
     setQuickActionStatus(`Retrieved: ${recent.title || recent.url}`, 'ok');
-    modalController.fillAddLinkModal(
-      recent.url,
-      recent.title || autoTitle(recent.url),
-      store.selectedGroup
-    );
+    openAddLinkModal(recent.url, recent.title || autoTitle(recent.url), store.selectedGroup);
   });
 
   const syncController = createSyncController({
@@ -262,11 +341,13 @@ import { StateStore } from './state.js';
       settings: store.settings,
       profileId: store.profileId,
       deletedMap: store.deletedMap,
-      deletedGroupsMap: store.deletedGroupsMap
+      deletedGroupsMap: store.deletedGroupsMap,
+      groupsCreatedMap: store.groupsCreatedMap
     }),
     persistCurrentProfile: () => store.persistCurrentProfile(),
     refreshSettingsControls,
     render,
+    replaceState: (snapshot, cloud) => store.replaceWithSnapshot(snapshot, cloud),
     saveData: (options) => store.saveData(options),
     setRevision: (revision) => {
       store.syncRevision = revision;
@@ -276,6 +357,30 @@ import { StateStore } from './state.js';
 
   /* ========== KEYBOARD ========== */
   document.addEventListener('keydown', (e) => {
+    const activeEl = document.activeElement;
+    const isInput =
+      activeEl &&
+      (activeEl.tagName === 'INPUT' ||
+        activeEl.tagName === 'TEXTAREA' ||
+        activeEl.tagName === 'SELECT' ||
+        activeEl.isContentEditable);
+
+    if (!isInput && handleEditModeKeys(e)) {
+      e.preventDefault();
+      return;
+    }
+
+    if (
+      !isInput &&
+      (e.metaKey || e.ctrlKey) &&
+      (e.key === 'z' || e.key === 'Z') &&
+      undoBar.hasPending()
+    ) {
+      e.preventDefault();
+      undoBar.undo();
+      return;
+    }
+
     if (e.key === 'Escape') {
       modalController.closeModal();
       settingsController.close();
@@ -284,12 +389,6 @@ import { StateStore } from './state.js';
     }
 
     if (e.key === 'e' || e.key === 'E') {
-      const activeEl = document.activeElement;
-      const isInput =
-        activeEl &&
-        (activeEl.tagName === 'INPUT' ||
-          activeEl.tagName === 'TEXTAREA' ||
-          activeEl.isContentEditable);
       const isModalOpen =
         !dom.modalOverlay.classList.contains('hidden') ||
         !dom.settingsOverlay.classList.contains('hidden');
@@ -306,39 +405,22 @@ import { StateStore } from './state.js';
   });
 
   /* ========== AUTO-REFRESH ON EXTERNAL CHANGES ========== */
+  // Another tab's write: apply it (own writes are recognised by writer id, so
+  // no change from another tab is ever dropped while this tab is saving).
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local' && store.suppressStorageSync) return;
-    if (
-      area === 'local' &&
-      (changes.links ||
-        changes.groups ||
-        changes.settings ||
-        changes.profiles ||
-        changes.syncProfile)
-    ) {
-      let shouldApplyActiveProfile = false;
-      if (changes.links) store.links = changes.links.newValue || [];
-      if (changes.groups) {
-        store.groups = Object.assign({}, store.groups, changes.groups.newValue || {});
-        shouldApplyActiveProfile = true;
-      }
-      if (changes.settings) {
-        store.settings = normalizeSettings(changes.settings.newValue);
-      }
-      if (changes.profiles) {
-        store.profiles = changes.profiles.newValue || store.profiles;
-        shouldApplyActiveProfile = true;
-      }
-      if (changes.syncProfile) {
-        store.profileId = changes.syncProfile.newValue || store.profileId;
-        shouldApplyActiveProfile = true;
-      }
-      if (shouldApplyActiveProfile) {
-        store.applyActiveProfileToGroups();
-      }
-      render();
-    }
+    if (area !== 'local') return;
+    if (store.applyExternalChanges(changes)) render();
   });
+
+  window.addEventListener('pagehide', () => store.flushFaviconWrites());
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') store.flushFaviconWrites();
+  });
+
+  function showStartupError(err) {
+    console.error('Homepage failed to load saved data', err);
+    setQuickActionStatus('Could not load your saved links. Reload the tab to try again.', 'err');
+  }
 
   /* ========== INIT ========== */
   syncController.bind();
@@ -364,20 +446,25 @@ import { StateStore } from './state.js';
   });
   setEditMode(false);
   Promise.all([
-    store.loadData(),
-    store.loadFaviconCache(),
+    // Favicon entries are looked up per link, so links load first.
+    store.loadData().then(() => store.loadFaviconCache()),
     syncController.loadSavedRevision(),
     syncController.loadSavedReady(),
     syncController.loadSavedPending(),
     syncController.loadSavedCredentials(),
     syncController.loadSavedStatuses()
-  ]).then(([, , savedRevision]) => {
-    store.syncRevision = savedRevision;
-    render();
-    requestAnimationFrame(() => {
-      document.body.classList.remove('app-loading');
+  ])
+    .then(([, savedRevision]) => {
+      store.syncRevision = savedRevision;
+      render();
+      syncController.bootstrapCloud({ force: true }).catch(() => {});
+      syncController.startAutoRestore();
+      queueIdleTask(() => store.collectFaviconGarbage(), 5000);
+    })
+    .catch(showStartupError)
+    .finally(() => {
+      requestAnimationFrame(() => {
+        document.body.classList.remove('app-loading');
+      });
     });
-    syncController.bootstrapCloud({ force: true }).catch(() => {});
-    syncController.startAutoRestore();
-  });
 })();

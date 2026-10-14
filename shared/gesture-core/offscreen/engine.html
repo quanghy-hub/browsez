@@ -3,9 +3,7 @@
     <head>
         <meta charset="utf-8" />
         <title>Gesture — Offscreen engine</title>
-        <!-- KHÔNG thêm import map / script ORT UMD: bundle transformers đã tự
-             chứa ORT nội bộ, không có bare-import ra ngoài. Inline script
-             (kể cả importmap) sẽ bị CSP chặn. -->
+        <!-- Không dùng inline script (kể cả importmap): CSP extension_pages chặn. -->
     </head>
     <body>
         <!-- Shared IDB helpers (dùng chung SW + offscreen) -->
@@ -13,10 +11,5 @@
         <script src="../shared/offline-store.js"></script>
         <!-- Engine dịch offline Bergamot WASM; không hiển thị UI -->
         <script src="engine.js"></script>
-        <!-- Edge Neural TTS: WebSocket tạo trong document context để DNR sửa
-             được User-Agent (crbug.com/1285664). Tái dùng chung offscreen
-             document vì Chromium chỉ cho một offscreen document mỗi extension. -->
-        <script src="../background/edge-tts.js"></script>
-        <script src="tts.offscreen.js"></script>
     </body>
 </html>

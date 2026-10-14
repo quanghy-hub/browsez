@@ -3,6 +3,20 @@
  * Exposes globalThis.BrowsezMedia
  */
 (() => {
+  const HLS_RE = /\.m3u8(?:[?#/&;]|$)|mpegurl/;
+  const DASH_RE = /\.mpd(?:[?#&;]|$)/;
+  const VIDEO_RE =
+    /\.(?:mp4|m4v|mov|webm)(?:[?#/&;]|$)|videoplayback|mime=video|mime_type=video|video_mp4|playwm|play_addr/;
+
+  function getMediaKind(url = '', type = '') {
+    const lower = String(url || '').toLowerCase();
+    if (!lower || lower.startsWith('blob:') || lower.startsWith('data:')) return '';
+    if (HLS_RE.test(lower)) return 'hls';
+    if (DASH_RE.test(lower)) return 'dash';
+    if (VIDEO_RE.test(lower) || type === 'media') return 'video';
+    return '';
+  }
+
   function scoreMediaCandidate(candidate) {
     const url = (candidate?.url || '').toLowerCase();
     let score = 0;
@@ -14,7 +28,7 @@
     if (url.includes('playlist')) score += 10;
     if (url.includes('manifest')) score += 10;
     if (url.includes('m3u8')) score += 8;
-    if (url.includes('mpd')) score += 8;
+    if (DASH_RE.test(url)) score += 8;
     if (url.includes('audio')) score -= 18;
     if (url.includes('subtitle') || url.includes('caption')) score -= 25;
     if (url.startsWith('blob:') || url.startsWith('data:')) score -= 100;
@@ -134,6 +148,7 @@
   }
 
   globalThis.BrowsezMedia = {
+    getMediaKind,
     scoreMediaCandidate,
     pickBestMediaCandidate,
     isValidVideoElement,

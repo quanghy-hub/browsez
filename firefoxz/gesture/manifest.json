@@ -6,7 +6,12 @@
   "browser_specific_settings": {
     "gecko": {
       "id": "gesture-extension@quanghy.hub",
-      "strict_min_version": "109.0"
+      "strict_min_version": "128.0",
+      "data_collection_permissions": {
+        "required": [
+          "websiteContent"
+        ]
+      }
     }
   },
   "icons": {
@@ -20,8 +25,7 @@
     "unlimitedStorage",
     "downloads",
     "scripting",
-    "clipboardWrite",
-    "declarativeNetRequest"
+    "clipboardWrite"
   ],
   "content_security_policy": {
     "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
@@ -53,7 +57,6 @@
       "background/api-service-registry.js",
       "shared/offline-store.js",
       "background/offline-translation.js",
-      "background/edge-tts.js",
       "background/message-handlers.js",
       "background/service-worker.js"
     ]
@@ -93,17 +96,6 @@
       ],
       "run_at": "document_start",
       "world": "MAIN"
-    }
-  ],
-  "web_accessible_resources": [
-    {
-      "resources": [
-        "icons/*",
-        "icons/providers/*"
-      ],
-      "matches": [
-        "<all_urls>"
-      ]
     }
   ]
 }

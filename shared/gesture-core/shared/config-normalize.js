@@ -99,6 +99,7 @@
 
         config.unblockCopy = config.unblockCopy && typeof config.unblockCopy === 'object' ? config.unblockCopy : {};
         config.unblockCopy.enabled = config.unblockCopy.enabled !== false;
+        config.unblockCopy.forceAll = config.unblockCopy.forceAll === true;
 
         config.googleSearch = config.googleSearch && typeof config.googleSearch === 'object' ? config.googleSearch : {};
         config.googleSearch.enabled = config.googleSearch.enabled !== false;

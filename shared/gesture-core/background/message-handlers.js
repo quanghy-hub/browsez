@@ -110,25 +110,59 @@
         return { ok: true, downloadId };
     };
 
-    const handleFetchImageDataUrl = async (payload) => {
+    const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
+
+    const parseUrl = (value) => {
+        try {
+            return new URL(value);
+        } catch {
+            return null;
+        }
+    };
+
+    // Cookie chỉ gửi kèm khi ảnh cùng ORIGIN với frame gửi yêu cầu (sender.url là
+    // URL của frame, không phải tab: iframe quảng cáo trên trang X không được mượn
+    // cookie của X). Không so khớp theo tên miền gốc: a.github.io và b.github.io
+    // là hai site khác nhau nhưng cùng "2 nhãn cuối". Tránh confused deputy.
+    const isSameOriginAsSender = (target, sender) => {
+        const senderUrl = parseUrl(sender?.url || '');
+        if (!senderUrl || !/^https?:$/.test(senderUrl.protocol)) {
+            return false;
+        }
+        return target.origin === senderUrl.origin;
+    };
+
+    const handleFetchImageDataUrl = async (payload, sender) => {
         const url = String(payload?.url ?? '').trim();
         if (!url) {
             return { ok: false, error: 'Missing image url' };
         }
+        const target = parseUrl(url);
+        if (!target || !['http:', 'https:', 'data:'].includes(target.protocol)) {
+            return { ok: false, error: 'Unsupported image url' };
+        }
 
+        const credentials = target.protocol !== 'data:' && isSameOriginAsSender(target, sender) ? 'include' : 'omit';
         let response;
         try {
-            response = await fetch(url, { credentials: 'include', cache: 'force-cache' });
+            response = await fetch(url, { credentials, cache: 'force-cache' });
         } catch {
             response = await fetch(url, { credentials: 'omit', cache: 'force-cache' });
         }
         if (!response.ok) {
             return { ok: false, error: `Image request failed: ${response.status}` };
         }
+        const declaredLength = Number(response.headers?.get?.('content-length') || 0);
+        if (declaredLength > MAX_IMAGE_BYTES) {
+            return { ok: false, error: 'Image too large' };
+        }
 
         const blob = await response.blob();
         if (!blob.type.startsWith('image/')) {
             return { ok: false, error: 'Response is not an image' };
+        }
+        if (blob.size > MAX_IMAGE_BYTES) {
+            return { ok: false, error: 'Image too large' };
         }
 
         const dataUrl = `data:${blob.type};base64,${arrayBufferToBase64(await blob.arrayBuffer())}`;
@@ -182,35 +216,6 @@
         return offlineApi().removeModel();
     };
 
-    const ttsApi = () => ext.background.edgeTts;
-
-    const handleTtsStatus = async () => {
-        return { ok: true, status: 'ready' };
-    };
-
-    const handleTtsDownload = async () => {
-        return { ok: true, started: true };
-    };
-
-    const handleTtsRemove = async () => {
-        return { ok: true };
-    };
-
-    const handleTtsSpeak = async (payload) => {
-        if (!ttsApi()) {
-            return { ok: false, error: 'TTS module unavailable' };
-        }
-        try {
-            return { ok: true, result: await ttsApi().synthesizeWithFallback(payload?.text, payload?.options) };
-        } catch (e) {
-            return { ok: false, error: e.toString() };
-        }
-    };
-
-    const handleTtsStop = async () => {
-        return { ok: true };
-    };
-
     ext.background = ext.background || {};
     ext.background.messageHandlers = {
         handleOpenTab,
@@ -222,11 +227,6 @@
         handlePerformOcr,
         handleOfflineStatus,
         handleOfflineDownload,
-        handleOfflineRemove,
-        handleTtsStatus,
-        handleTtsDownload,
-        handleTtsRemove,
-        handleTtsSpeak,
-        handleTtsStop
+        handleOfflineRemove
     };
 })();

@@ -8,8 +8,6 @@ module.exports = [
             'dist/**',
             'node_modules/**',
             'offscreen/bergamot-translator-worker.js',
-            'offscreen/vendor/transformers.min.js',
-            'offscreen/vendor/transformers.global.js'
         ]
     },
     js.configs.recommended,
@@ -32,8 +30,8 @@ module.exports = [
         }
     },
     {
-        // ort-shim.js and build scripts are ES Modules
-        files: ['offscreen/**/ort-shim.js', 'scripts/build.js', '**/*.mjs'],
+        // build scripts are ES Modules
+        files: ['scripts/build.js', '**/*.mjs'],
         languageOptions: { sourceType: 'module' }
     }
 ];

@@ -30,6 +30,7 @@ export function isPlaceholderGlobe(dataUrl) {
  * @returns {Promise<{ dataUrl: string, sourceUrl: string }>}
  */
 export async function fetchFaviconDataUrl(urls) {
+  let sawResponse = false;
   for (const url of (urls || []).filter(Boolean)) {
     try {
       const res = await fetch(url, {
@@ -38,6 +39,7 @@ export async function fetchFaviconDataUrl(urls) {
           Accept: 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8'
         }
       });
+      sawResponse = true;
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const dataUrl = await blobToDataUrl(await res.blob());
       if (dataUrl?.startsWith('data:image/') && !isPlaceholderGlobe(dataUrl)) {
@@ -47,5 +49,9 @@ export async function fetchFaviconDataUrl(urls) {
       // Try the next candidate.
     }
   }
-  throw new Error('No favicon candidates resolved');
+  const error = new Error('No favicon candidates resolved');
+  // No candidate answered at all (offline, DNS, blocked): callers must not
+  // remember "this site has no icon" for long.
+  error.networkError = !sawResponse;
+  throw error;
 }

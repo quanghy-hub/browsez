@@ -13,6 +13,8 @@
     "symlink:unlink": "node shared/scripts/symlink.mjs --unlink",
     "sync": "node shared/scripts/sync.mjs",
     "sync:verify": "node shared/scripts/sync.mjs --verify",
+    "check:manifests": "node shared/scripts/check-manifests.mjs",
+    "check:duplicates": "node shared/scripts/check-duplicates.mjs",
     "lint": "node shared/scripts/sync.mjs --verify && npm --prefix firefoxz run lint && ./chromez/Reel/scripts/lint.sh",
     "typecheck": "npm --prefix firefoxz/gesture run typecheck"
   }

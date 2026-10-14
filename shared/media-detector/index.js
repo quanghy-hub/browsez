@@ -3,6 +3,29 @@
  * Media stream detection, candidate scoring, and video element validation.
  */
 
+const HLS_RE = /\.m3u8(?:[?#/&;]|$)|mpegurl/;
+const DASH_RE = /\.mpd(?:[?#&;]|$)/;
+const VIDEO_RE =
+  /\.(?:mp4|m4v|mov|webm)(?:[?#/&;]|$)|videoplayback|mime=video|mime_type=video|video_mp4|playwm|play_addr/;
+
+/**
+ * Classifies a URL as an HLS/DASH manifest or a direct video stream.
+ * DASH requires a real `.mpd` path segment (a bare "dash" substring matched
+ * URLs such as /dashboard and outranked real streams).
+ *
+ * @param {string} [url='']
+ * @param {string} [type=''] webRequest resource type, if known
+ * @returns {'hls'|'dash'|'video'|''}
+ */
+export function getMediaKind(url = '', type = '') {
+  const lower = String(url || '').toLowerCase();
+  if (!lower || lower.startsWith('blob:') || lower.startsWith('data:')) return '';
+  if (HLS_RE.test(lower)) return 'hls';
+  if (DASH_RE.test(lower)) return 'dash';
+  if (VIDEO_RE.test(lower) || type === 'media') return 'video';
+  return '';
+}
+
 /**
  * Computes a quality/priority score for a media candidate stream.
  *
@@ -22,7 +45,7 @@ export function scoreMediaCandidate(candidate) {
   if (url.includes('playlist')) score += 10;
   if (url.includes('manifest')) score += 10;
   if (url.includes('m3u8')) score += 8;
-  if (url.includes('mpd')) score += 8;
+  if (DASH_RE.test(url)) score += 8;
   if (url.includes('audio')) score -= 18;
   if (url.includes('subtitle') || url.includes('caption')) score -= 25;
   if (url.startsWith('blob:') || url.startsWith('data:')) score -= 100;

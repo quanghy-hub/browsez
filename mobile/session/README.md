@@ -88,13 +88,16 @@ no test framework or browser automation is required.
   leave the device unless you configure your own sync Worker — in which case
   they are transmitted end-to-end encrypted.
 - **Multi-device sync uses a shared passphrase.** The AES-GCM key is derived
-  from it with PBKDF2 (310k iterations). The salt travels inside the
+  from it with PBKDF2 (600k iterations for new data; data written with 310k
+  by older builds still opens). The salt travels inside the
   encrypted envelope, so every device where you enter the same passphrase in
   the extension settings can decrypt the cloud profile — no key files to
   copy. Use *Rotate* in settings to force new key material (other devices
   must then re-enter the passphrase before pulling).
 - The sync API code is kept in `chrome.storage.session` (memory only) and is
-  compared with `crypto.subtle.timingSafeEqual` on the Worker.
+  compared with `crypto.subtle.timingSafeEqual` on the Worker. It is cleared
+  when the browser restarts, so auto-sync pauses until you enter the API code
+  again; the sync status line in settings says so.
 - Site permissions are requested on demand per site via optional host
   permissions, and helper content scripts are injected programmatically only
   into sites you granted access to — the manifest grants no broad origins

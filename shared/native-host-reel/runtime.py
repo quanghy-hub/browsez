@@ -1,12 +1,44 @@
 import json
 import os
 import shutil
+import stat
 import struct
 import sys
+import tempfile
+import time
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-COOKIE_FILE = os.path.join(os.path.dirname(BASE_DIR), "cookies.txt")
-LOG_FILE = "/tmp/reel-ytdlp-host.log"
+
+# Private, per-user state lives outside the extension tree so it can never be
+# packaged into an .xpi/.zip (cookies.txt used to sit in the extension root).
+CACHE_DIR = os.path.expanduser("~/.cache/reel")
+LOG_DIR = os.path.expanduser("~/Library/Logs/Reel")
+LOG_FILE = os.path.join(LOG_DIR, "native-host.log")
+LOG_MAX_BYTES = 512 * 1024
+JOBS_DIR = os.path.join(CACHE_DIR, "jobs")
+
+
+def detect_caller(argv=None):
+    """Chromium passes the caller origin as argv[1]; Firefox passes the app
+    manifest path and the extension id as argv[1] and argv[2]."""
+    argv = sys.argv if argv is None else argv
+    origin = argv[1] if len(argv) > 1 else ""
+    if origin.startswith("chrome-extension://"):
+        return "chromium"
+    if len(argv) > 2 and argv[2]:
+        return "firefox"
+    return "unknown"
+
+
+CALLER = detect_caller()
+COOKIE_FILE = os.path.join(CACHE_DIR, f"cookies-{CALLER}.txt")
+
+SAVE_DIRS = {
+    "Downloads": os.path.expanduser("~/Downloads"),
+    "Desktop": os.path.expanduser("~/Desktop"),
+    "Reel": os.path.expanduser("~/Movies/Reel"),
+}
+DEFAULT_SAVE_DIR_LABEL = "Downloads"
 
 YTDLP_BIN = "/opt/homebrew/bin/yt-dlp"
 GALLERYDL_BIN = "/opt/homebrew/bin/gallery-dl"
@@ -54,9 +86,76 @@ def resolve_executable(path):
     return shutil.which(os.path.basename(path), path=NATIVE_HOST_PATH) or ""
 
 
+def ensure_private_dir(path):
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    info = os.lstat(path)
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+        raise OSError(f"Refusing to use non-directory path: {path}")
+    if stat.S_IMODE(info.st_mode) != 0o700:
+        os.chmod(path, 0o700)
+    return path
+
+
+def write_private_file(path, text):
+    """Atomically writes text to path with 0600 permissions from creation."""
+    directory = os.path.dirname(path)
+    ensure_private_dir(directory)
+    fd, temp_path = tempfile.mkstemp(dir=directory, prefix=".tmp-", suffix=".txt")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as file:
+            file.write(text)
+        os.replace(temp_path, path)
+    except BaseException:
+        try:
+            os.unlink(temp_path)
+        except OSError:
+            pass
+        raise
+
+
+def remove_sqlite_copy(path):
+    """Removes a temporary SQLite copy together with its -wal/-shm sidecars."""
+    if not path:
+        return
+    for candidate in (path, f"{path}-wal", f"{path}-shm", f"{path}-journal"):
+        try:
+            os.unlink(candidate)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            pass
+
+
+def cleanup_stale_temp_files(directory=CACHE_DIR, max_age_seconds=600):
+    """Deletes orphaned temp DB copies/sidecars left behind by crashed runs."""
+    try:
+        now = time.time()
+        for name in os.listdir(directory):
+            if not name.startswith("tmp"):
+                continue
+            if not any(marker in name for marker in (".sqlite", ".db")):
+                continue
+            path = os.path.join(directory, name)
+            try:
+                if now - os.lstat(path).st_mtime > max_age_seconds:
+                    os.unlink(path)
+            except OSError:
+                pass
+    except OSError:
+        pass
+
+
 def log_event(message):
     try:
-        with open(LOG_FILE, "a") as file:
+        ensure_private_dir(LOG_DIR)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0)
+        try:
+            if os.lstat(LOG_FILE).st_size > LOG_MAX_BYTES:
+                flags |= os.O_TRUNC
+        except FileNotFoundError:
+            pass
+        fd = os.open(LOG_FILE, flags, 0o600)
+        with os.fdopen(fd, "a", encoding="utf-8") as file:
             file.write(message.rstrip() + "\n")
     except Exception:
         pass

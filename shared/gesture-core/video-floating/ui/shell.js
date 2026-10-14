@@ -4,7 +4,7 @@
     videoFloating.ui = videoFloating.ui || {};
 
     videoFloating.ui.createShell = (ctx) => {
-        const { el, $ } = videoFloating.core.utils;
+        const { elHtml, $ } = videoFloating.core.utils;
         const floating = ext?.shared?.floatingCore;
         const config = videoFloating.core.config;
 
@@ -35,7 +35,7 @@
             ctx.menuRef = floating.createPanelRoot({ className: 'fvp-menu', hidden: true });
             ctx.menuRef.element.id = 'fvp-menu';
 
-            ctx.box = el(
+            ctx.box = elHtml(
                 'div',
                 '',
                 `

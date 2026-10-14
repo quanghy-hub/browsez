@@ -5,6 +5,7 @@ import {
   getFaviconUrl,
   isHttpUrl
 } from '../shared/utils/link-utils.js';
+import { createDialogFocus } from './dialog-focus.js';
 import { createFaviconSourcePicker } from './favicon-source-picker.js';
 
 export function createModalController({
@@ -16,6 +17,8 @@ export function createModalController({
   getLinksForGroup,
   getSelectedGroup,
   normalizeGroupOrders,
+  onClose,
+  recordCreatedGroups,
   recordDeletedGroups,
   renameGroupInProfiles,
   render,
@@ -45,6 +48,7 @@ export function createModalController({
   let editingLinkId = null;
   let editingGroupName = null;
   let modalMode = null;
+  const dialogFocus = createDialogFocus(modalOverlay);
 
   const faviconPicker = createFaviconSourcePicker({
     inputs: faviconSourceInputs,
@@ -57,6 +61,7 @@ export function createModalController({
   function openModal(mode, link = null, defaultGroup = null) {
     const groups = getGroups();
     modalMode = mode;
+    dialogFocus.activate();
     modalOverlay.classList.remove('hidden');
     modalPin.classList.add('hidden');
     modalDelete.classList.add('hidden');
@@ -112,11 +117,19 @@ export function createModalController({
     }
   }
 
+  function isOpen() {
+    return !modalOverlay.classList.contains('hidden');
+  }
+
   function closeModal() {
+    const wasOpen = isOpen();
     modalOverlay.classList.add('hidden');
     editingLinkId = null;
     editingGroupName = null;
     modalMode = null;
+    if (!wasOpen) return;
+    dialogFocus.release();
+    onClose?.();
   }
 
   function fillAddLinkModal(url = '', title = '', group = getSelectedGroup()) {
@@ -133,6 +146,10 @@ export function createModalController({
     const name = inputGroupName.value.trim();
     if (!name) return;
     if (groups.list.includes(name) && name !== editingGroupName) return;
+    if (modalMode === 'edit-group' && name === editingGroupName) {
+      closeModal();
+      return;
+    }
 
     if (modalMode === 'edit-group' && editingGroupName) {
       const now = Date.now();
@@ -150,13 +167,16 @@ export function createModalController({
           link.updatedAt = now;
         }
       });
-      // Tombstone the old group name so remote devices drop it on merge.
+      // Tombstone the old group name so remote devices drop it on merge, and
+      // stamp the new name so an older tombstone for it cannot hide it.
       recordDeletedGroups?.(editingGroupName);
+      recordCreatedGroups?.(name);
       if (getSelectedGroup() === editingGroupName) setSelectedGroup(name);
       groups.selected = getSelectedGroup();
       renameGroupInProfiles(editingGroupName, name);
     } else {
       groups.list.push(name);
+      recordCreatedGroups?.(name);
       setSelectedGroup(name);
       groups.selected = name;
     }
@@ -267,6 +287,7 @@ export function createModalController({
   return {
     closeModal,
     fillAddLinkModal,
+    isOpen,
     openModal
   };
 }

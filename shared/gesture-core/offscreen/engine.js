@@ -25,6 +25,37 @@
     const MODEL_CONFIG = store.MODEL_CONFIG;
     const { idbGet } = store;
 
+    // Offscreen giữ WASM Bergamot trong bộ nhớ suốt phiên. Rảnh
+    // IDLE_CLOSE_MS thì báo service worker đóng document (SW có thể đã ngủ nên
+    // bộ đếm nằm ở đây; message sẽ đánh thức SW).
+    const IDLE_CLOSE_MS = 5 * 60 * 1000;
+    let activeTasks = 0;
+    let idleTimer = null;
+    const scheduleIdleClose = () => {
+        clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => {
+            idleTimer = null;
+            if (activeTasks === 0) {
+                chrome.runtime.sendMessage({ type: 'gesture-ext/offscreen-idle' }).catch(() => {});
+            }
+        }, IDLE_CLOSE_MS);
+    };
+    globalThis.GestureOffscreenIdle = {
+        begin() {
+            activeTasks += 1;
+            clearTimeout(idleTimer);
+            idleTimer = null;
+        },
+        end() {
+            activeTasks = Math.max(0, activeTasks - 1);
+            if (activeTasks === 0) scheduleIdleClose();
+        }
+    };
+    scheduleIdleClose();
+
+    // Chỉ nhận lệnh từ service worker của chính extension (không từ content script).
+    const isTrustedSender = (sender) => !sender?.tab && (!sender?.id || sender.id === chrome.runtime.id);
+
     function prepareAlignedMemory(buffer, alignment) {
         return store.prepareAligned(buffer, Module, alignment);
     }
@@ -120,7 +151,11 @@
         if (!message || String(message.type || '').indexOf('offline-engine/') !== 0) {
             return undefined;
         }
+        if (!isTrustedSender(sender)) {
+            return undefined;
+        }
         const action = String(message.type).slice('offline-engine/'.length);
+        globalThis.GestureOffscreenIdle.begin();
         taskChain = taskChain.then(async () => {
             try {
                 if (action === 'load') {
@@ -138,6 +173,8 @@
                 sendResponse({ ok: false, error: 'Hành động không hỗ trợ' });
             } catch (error) {
                 sendResponse({ ok: false, error: String(error?.message || error) });
+            } finally {
+                globalThis.GestureOffscreenIdle.end();
             }
         });
         return true; // phản hồi bất đồng bộ

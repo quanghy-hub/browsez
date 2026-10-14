@@ -1,12 +1,34 @@
 window.Reel = window.Reel || {};
 
+Reel.downloadModalHost = null;
+
+Reel.closeDownloadModal = function () {
+  Reel.downloadModalHost?.remove();
+  Reel.downloadModalHost = null;
+};
+
+/**
+ * The modal is rendered inside a closed shadow root: page scripts can neither
+ * query nor rewrite its <select>s (e.g. injecting an arbitrary save folder)
+ * nor press its buttons. Buttons additionally ignore synthetic clicks.
+ */
+Reel.createDownloadModalRoot = function () {
+  const host = document.createElement("div");
+  const root = host.attachShadow({ mode: "closed" });
+  const style = document.createElement("style");
+  style.textContent = Reel.MODAL_CSS || "";
+  root.appendChild(style);
+  return { host, root };
+};
+
 Reel.renderDownloadModal = function (
   url,
   info,
   _mediaUrl = "",
   _mediaCandidateCount = 0,
 ) {
-  document.getElementById("tenzaa-download-modal-overlay")?.remove();
+  Reel.closeDownloadModal();
+  const { host, root } = Reel.createDownloadModalRoot();
 
   const overlay = Reel.createElement("div", {
     id: "tenzaa-download-modal-overlay",
@@ -50,10 +72,12 @@ Reel.renderDownloadModal = function (
   toolSelect.onchange();
 
   overlay.addEventListener("click", (event) => {
-    if (event.target === overlay) overlay.remove();
+    if (event.isTrusted && event.target === overlay) Reel.closeDownloadModal();
   });
   overlay.appendChild(modal);
-  document.body.appendChild(overlay);
+  root.appendChild(overlay);
+  (document.body || document.documentElement).appendChild(host);
+  Reel.downloadModalHost = host;
 };
 
 Reel.createModalHeader = function (info) {
@@ -121,7 +145,7 @@ Reel.createSaveField = function () {
   const saveSelect = Reel.createSelect([
     ["Downloads", "Thư mục Downloads"],
     ["Desktop", "Màn hình Desktop"],
-    ["Reel", "Thư mục Reel (Dự án)"],
+    ["Reel", "Thư mục Movies/Reel"],
   ]);
   field.appendChild(saveSelect);
   return { saveField: field, saveSelect };
@@ -171,21 +195,21 @@ Reel.createModalButtons = function (inputs) {
     Reel.createElement("button", {
       className: "tenzaa-btn-cancel",
       textContent: "Hủy",
-      onclick: () => inputs.overlay.remove(),
+      onclick: Reel.trustedClick(() => Reel.closeDownloadModal()),
     }),
   );
   buttons.appendChild(
     Reel.createElement("button", {
       className: "tenzaa-btn-stop",
       textContent: "Dừng",
-      onclick: Reel.stopDownloadsFromModal,
+      onclick: Reel.trustedClick(Reel.stopDownloadsFromModal),
     }),
   );
   buttons.appendChild(
     Reel.createElement("button", {
       className: "tenzaa-btn-download",
       textContent: "Bắt đầu tải",
-      onclick: () => Reel.submitModalDownload(inputs),
+      onclick: Reel.trustedClick(() => Reel.submitModalDownload(inputs)),
     }),
   );
   return buttons;
@@ -219,7 +243,7 @@ Reel.submitModalDownload = function (inputs) {
       thread_count: Reel.clampNumber(inputs.threadCountInput.value, 8, 1, 64),
       subtitle_languages: inputs.subtitleLanguageInput.value || "vi,en",
     });
-    inputs.overlay.remove();
+    Reel.closeDownloadModal();
   });
 };
 
@@ -233,6 +257,13 @@ Reel.stopDownloadsFromModal = function () {
       stopped.length ? "success" : "info",
     );
   });
+};
+
+Reel.trustedClick = function (handler) {
+  return (event) => {
+    if (!event?.isTrusted) return;
+    handler(event);
+  };
 };
 
 Reel.createField = function (labelText) {

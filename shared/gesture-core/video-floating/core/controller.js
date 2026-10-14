@@ -11,7 +11,21 @@
         const autoSync = videoFloating.media.createAutoSync(ctx);
         const menu = videoFloating.ui.createMenu(ctx);
 
-        const postToFloatedIframe = (cmd) => ctx.floatedIframe?.contentWindow?.postMessage({ type: 'fvp-iframe-command', ...cmd }, '*');
+        const { ensureFrameBridgeToken, getFrameBridgeToken, getOriginOf } = videoFloating.core.utils;
+        ensureFrameBridgeToken();
+        // Commands carry the extension-only bridge token; iframe agents drop anything without it.
+        // The token only ever goes to the floated player's own origin.
+        const postToFloatedIframe = (cmd) => {
+            const token = getFrameBridgeToken();
+            if (!token) {
+                ensureFrameBridgeToken();
+                return;
+            }
+            const frame = ctx.floatedIframe;
+            const origin = getOriginOf(frame?.src);
+            if (!origin) return;
+            frame.contentWindow?.postMessage({ type: 'fvp-iframe-command', ...cmd, token }, origin);
+        };
 
         videoFloating.interactions.floatedIframeSeek = {
             getDuration: () => ctx.iframePlaybackState.duration || 0,
@@ -38,7 +52,7 @@
             updateSpeedUI: () => uiControls.updateSpeedUI(),
             updatePlaybackOverlayUI: () => uiControls.updatePlaybackOverlayUI(),
             postToFloatedIframe,
-            ensureInitialized: () => shell.ensureInitialized(menu.menuVideoIcon)
+            ensureInitialized: () => initDom()
         });
 
         // Wire up circular dependencies
@@ -90,14 +104,15 @@
         const dragResizeHandler = videoFloating.interactions.createDragResizeHandler(ctx, layoutManager, shell);
         const iconHandler = videoFloating.interactions.createIconHandler(ctx, menu, shell);
 
-        shell.ensureInitialized(menu.menuVideoIcon);
-
         ctx.cleanup.push(
             videoFloating.core.config.bindStorageListener(() => {
                 if (!videoFloating.core.config.isFeatureEnabled()) floatingSession.restore();
                 floatingSession.updateVideoDetectionUI();
             })
         );
+
+        // Event-driven detection (DOM/media changes) with a slow fallback poll, paused while hidden.
+        const detection = videoFloating.core.utils.createDetectionScheduler(() => floatingSession.updateVideoDetectionUI());
 
         const onWindowMessage = (event) => {
             if (!event.data) return;
@@ -107,9 +122,11 @@
                 const matched = Array.from(iframes).find((iframe) => iframe.contentWindow === event.source);
                 if (matched) {
                     const count = Number(event.data.count) || 0;
+                    const previous = ctx.iframeVideoMap.get(matched);
                     if (videoFloating.media.detector.isLikelyVideoIframe?.(matched)) ctx.iframeVideoMap.set(matched, count);
                     else ctx.iframeVideoMap.delete(matched);
-                    floatingSession.updateVideoDetectionUI();
+                    // Child frames report periodically; only re-run detection when something changed.
+                    if (previous !== ctx.iframeVideoMap.get(matched)) detection.schedule();
                 }
             }
             if (event.data.type === 'fvp-iframe-state' && ctx.floatedIframe?.contentWindow === event.source) {
@@ -129,7 +146,7 @@
         ctx.cleanup.push(() => window.removeEventListener('message', onWindowMessage));
 
         const onTouchSwitchVideo = (event) => {
-            const dir = Number(event.detail?.dir) || 0;
+            const dir = Number(event.detail) || 0;
             if (!dir) return;
             if (ctx.floatedIframe) {
                 postToFloatedIframe({ command: dir > 0 ? 'next-video' : 'prev-video' });
@@ -141,49 +158,53 @@
         ctx.cleanup.push(() => window.removeEventListener(videoFloating.core.config.TOUCH_SWITCH_VIDEO_EVENT, onTouchSwitchVideo));
 
         autoSync.bindEvents(floatingSession);
-        gesturesHandler.setupWrapperGestures();
-        iconHandler.setupIconGestures();
-        shell.setupOutsideClickGuard();
-        uiControls.bindButtons();
-
-        ctx.cleanup.push(seekController.bind());
         ctx.cleanup.push(uiControls.bindQualityEvents());
 
-        // Wire up resize/drag handles in DOM
-        const dragHandle = videoFloating.core.utils.$('fvp-left-drag');
-        const resizeBr = document.querySelector('.fvp-resize-br');
-        const resizeBl = document.querySelector('.fvp-resize-bl');
+        // The floating UI (#fvp-container, icon, menu) is only created once the page actually
+        // has media, so ordinary pages carry no extension DOM that sites could fingerprint.
+        let domReady = false;
+        function initDom() {
+            if (domReady || !document.body) return;
+            domReady = true;
+            shell.ensureInitialized(menu.menuVideoIcon);
+            gesturesHandler.setupWrapperGestures();
+            iconHandler.setupIconGestures();
+            shell.setupOutsideClickGuard();
+            uiControls.bindButtons();
+            ctx.cleanup.push(seekController.bind());
 
-        if (dragHandle) {
-            dragHandle.addEventListener('pointerdown', (e) => dragResizeHandler.beginBoxInteraction(e, 'drag'), true);
-            dragHandle.addEventListener('pointermove', dragResizeHandler.handleBoxPointerMove, true);
-            dragHandle.addEventListener('pointerup', dragResizeHandler.handleBoxPointerEnd, true);
-            dragHandle.addEventListener('pointercancel', dragResizeHandler.handleBoxPointerEnd, true);
-        }
+            // Wire up resize/drag handles in DOM
+            const dragHandle = videoFloating.core.utils.$('fvp-left-drag');
+            const resizeBr = document.querySelector('.fvp-resize-br');
+            const resizeBl = document.querySelector('.fvp-resize-bl');
 
-        if (resizeBr) {
-            resizeBr.addEventListener('pointerdown', (e) => dragResizeHandler.beginBoxInteraction(e, 'resize', 'br'), true);
-            resizeBr.addEventListener('pointermove', dragResizeHandler.handleBoxPointerMove, true);
-            resizeBr.addEventListener('pointerup', dragResizeHandler.handleBoxPointerEnd, true);
-            resizeBr.addEventListener('pointercancel', dragResizeHandler.handleBoxPointerEnd, true);
-        }
+            if (dragHandle) {
+                dragHandle.addEventListener('pointerdown', (e) => dragResizeHandler.beginBoxInteraction(e, 'drag'), true);
+                dragHandle.addEventListener('pointermove', dragResizeHandler.handleBoxPointerMove, true);
+                dragHandle.addEventListener('pointerup', dragResizeHandler.handleBoxPointerEnd, true);
+                dragHandle.addEventListener('pointercancel', dragResizeHandler.handleBoxPointerEnd, true);
+            }
 
-        if (resizeBl) {
-            resizeBl.addEventListener('pointerdown', (e) => dragResizeHandler.beginBoxInteraction(e, 'resize', 'bl'), true);
-            resizeBl.addEventListener('pointermove', dragResizeHandler.handleBoxPointerMove, true);
-            resizeBl.addEventListener('pointerup', dragResizeHandler.handleBoxPointerEnd, true);
-            resizeBl.addEventListener('pointercancel', dragResizeHandler.handleBoxPointerEnd, true);
+            if (resizeBr) {
+                resizeBr.addEventListener('pointerdown', (e) => dragResizeHandler.beginBoxInteraction(e, 'resize', 'br'), true);
+                resizeBr.addEventListener('pointermove', dragResizeHandler.handleBoxPointerMove, true);
+                resizeBr.addEventListener('pointerup', dragResizeHandler.handleBoxPointerEnd, true);
+                resizeBr.addEventListener('pointercancel', dragResizeHandler.handleBoxPointerEnd, true);
+            }
+
+            if (resizeBl) {
+                resizeBl.addEventListener('pointerdown', (e) => dragResizeHandler.beginBoxInteraction(e, 'resize', 'bl'), true);
+                resizeBl.addEventListener('pointermove', dragResizeHandler.handleBoxPointerMove, true);
+                resizeBl.addEventListener('pointerup', dragResizeHandler.handleBoxPointerEnd, true);
+                resizeBl.addEventListener('pointercancel', dragResizeHandler.handleBoxPointerEnd, true);
+            }
         }
 
         videoFloating.core.config.loadCfgAsync();
         autoSync.syncFloatingWithPlayingDirectVideo();
         floatingSession.updateVideoDetectionUI();
 
-        const detectionTimer = window.setInterval(
-            () => floatingSession.updateVideoDetectionUI(),
-            videoFloating.core.config.VIDEO_CHECK_INTERVAL || 2000
-        );
-        ctx.cleanup.push(() => window.clearInterval(detectionTimer));
+        ctx.cleanup.push(() => detection.destroy());
 
         return {
             onConfigChange() {

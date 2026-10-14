@@ -5,7 +5,6 @@
 
     videoFloating.createVideoLifecycle = (ctx, deps, videoCollection) => {
         const {
-            el,
             $,
             isFeatureEnabled,
             loadLayout,
@@ -110,7 +109,10 @@
                     const isM3u8 = candidate.includes('.m3u8') || candidate.includes('m3u8') || video.dataset?.type === 'm3u8';
                     if (isM3u8) {
                         try {
-                            window.dispatchEvent(new CustomEvent('fvp-attach-hls', { detail: { source: candidate } }));
+                            videoFloating.core.utils.postToPageWorld({
+                                type: 'fvp-page-attach-hls',
+                                url: new URL(candidate, location.href).href
+                            });
                         } catch {
                             /* ignore */
                         }
@@ -141,11 +143,7 @@
             ctx.state.isSeeking = false;
             ctx.state.seekDragActive = false;
 
-            try {
-                window.dispatchEvent(new CustomEvent('fvp-destroy-hls'));
-            } catch {
-                /* ignore */
-            }
+            videoFloating.core.utils.postToPageWorld({ type: 'fvp-page-destroy-hls' });
 
             if (ctx.floatedIframe) {
                 restoreFloatedIframe?.({ clearRefs: true });
@@ -192,7 +190,7 @@
             ctx.curVid = video;
 
             captureVideoPresentation(video);
-            ctx.ph = el('div', 'fvp-ph', '<div style="font-size:20px;opacity:.5">📺</div>');
+            ctx.ph = videoFloating.core.utils.createPlaceholder();
             ctx.ph.style.cssText = `width:${video.offsetWidth || 300}px;height:${video.offsetHeight || 200}px`;
             ctx.origPar?.replaceChild(ctx.ph, video);
 

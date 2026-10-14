@@ -1,10 +1,9 @@
 // @ts-nocheck
 /**
- * Helpers dùng chung cho các module offline (dịch Bergamot + TTS VITS).
+ * Helpers dùng chung cho các module offline (dịch Bergamot).
  *
- * - Tách IDB + giải nén + checksum ra một nơi để tránh copy 4 lần
- *   (background/offline-translation.js, background/offline-tts.js,
- *    offscreen/engine.js, offscreen/tts-engine.js).
+ * - Tách IDB + giải nén + checksum ra một nơi để tránh copy lặp lại
+ *   (background/offline-translation.js, offscreen/engine.js).
  * - SW và offscreen đều có thể dùng: SW nạp qua background/imports.js,
  *   offscreen nạp qua <script src="../shared/offline-store.js"> trong engine.html.
  */
@@ -134,7 +133,7 @@ gemm-precision: int8shiftAll
             return globalThis.BrowsezOffscreen.ensureOffscreenDocument({
                 url: 'offscreen/engine.html',
                 reasons: ['WORKERS', 'AUDIO_PLAYBACK'],
-                justification: 'Chạy mô hình dịch offline Bergamot WASM và đọc phụ đề offline (TTS)'
+                justification: 'Chạy mô hình dịch offline Bergamot WASM'
             });
         }
         if (await hasOffscreen()) {
@@ -146,7 +145,7 @@ gemm-precision: int8shiftAll
                 .createDocument({
                     url: 'offscreen/engine.html',
                     reasons: ['WORKERS', 'AUDIO_PLAYBACK'],
-                    justification: 'Chạy mô hình dịch offline Bergamot WASM và đọc phụ đề offline (TTS)'
+                    justification: 'Chạy mô hình dịch offline Bergamot WASM'
                 })
                 .catch((error) => {
                     if (!String(error?.message || '').includes('already exists')) {
@@ -157,15 +156,6 @@ gemm-precision: int8shiftAll
                     creatingOffscreen = null;
                 });
         await creatingOffscreen;
-    }
-
-    // Edge TTS cần document context vì rule declarativeNetRequest sửa User-Agent
-    // không áp dụng cho WebSocket phát từ service worker (crbug.com/1285664). Chỉ
-    // khả dụng khi runtime có offscreen API và getContexts để phát hiện offscreen
-    // document đang chạy — thiếu thì lùi về service worker/Google TTS.
-    function offscreenTtsSupported() {
-        return typeof chrome.offscreen?.createDocument === 'function'
-            && typeof chrome.runtime?.getContexts === 'function';
     }
 
     function sendToEngine(type, payload, timeoutMs = 20000) {
@@ -201,7 +191,6 @@ gemm-precision: int8shiftAll
         prepareAligned,
         hasOffscreen,
         ensureOffscreen,
-        offscreenTtsSupported,
         sendToEngine
     };
 })();

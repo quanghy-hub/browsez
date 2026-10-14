@@ -8,6 +8,7 @@ from firefox_cookies import refresh_firefox_cookies
 from helium_cookies import refresh_cookies_file as refresh_helium_cookies
 from mpv_player import play_url
 from runtime import (
+    CALLER,
     COOKIE_FILE,
     COOKIE_REFRESH_INTERVAL_SECONDS,
     DOWNLOADERS,
@@ -60,17 +61,21 @@ def normalize_downloader(value):
     return value if value in DOWNLOADERS else "ytdlp"
 
 
-def refresh_cookies(cookie_file, force=False, max_age_seconds=COOKIE_REFRESH_INTERVAL_SECONDS):
-    try:
-        if refresh_firefox_cookies(cookie_file, force=force, max_age_seconds=max_age_seconds):
-            return True
-    except Exception:
-        pass
-    try:
-        return refresh_helium_cookies(cookie_file, force=force, max_age_seconds=max_age_seconds)
-    except Exception:
-        return False
+def cookie_sources(caller=CALLER):
+    """Prefer the cookie jar of the browser that sent the request."""
+    if caller == "chromium":
+        return (refresh_helium_cookies, refresh_firefox_cookies)
+    return (refresh_firefox_cookies, refresh_helium_cookies)
 
+
+def refresh_cookies(cookie_file, force=False, max_age_seconds=COOKIE_REFRESH_INTERVAL_SECONDS, caller=CALLER):
+    for refresh in cookie_sources(caller):
+        try:
+            if refresh(cookie_file, force=force, max_age_seconds=max_age_seconds):
+                return True
+        except Exception:
+            continue
+    return False
 
 
 def normalize_source(value, action, downloader):
@@ -84,8 +89,28 @@ def normalize_source(value, action, downloader):
         except ValueError as error:
             return {"status": "error", "message": str(error)}
     if action == "download" and downloader == "subliminal":
-        return os.path.expanduser(source)
+        return normalize_local_path(source)
+    if action == "download" and downloader == "spotdl":
+        return normalize_spotdl_source(source)
     return source
+
+
+def normalize_local_path(source):
+    path = os.path.realpath(os.path.expanduser(source))
+    if not os.path.isabs(path) or not os.path.exists(path):
+        return {"status": "error", "message": "subliminal needs an existing local file or folder path"}
+    return path
+
+
+def normalize_spotdl_source(source):
+    if source.startswith("-") or any(ord(char) < 32 or 127 <= ord(char) < 160 for char in source):
+        return {"status": "error", "message": "Invalid spotdl source"}
+    if "://" in source:
+        try:
+            return validate_url(source)
+        except ValueError as error:
+            return {"status": "error", "message": str(error)}
+    return source[:500]
 
 
 def respond(payload):

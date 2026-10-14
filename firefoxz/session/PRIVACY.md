@@ -37,7 +37,8 @@ you configure yourself. Before anything leaves your device:
 3. Your Worker compares the API code using a timing-safe comparison.
 
 **Passphrase protection:** you choose a sync passphrase; the AES key is
-derived from it with PBKDF2 (310,000 iterations, SHA-256). A random salt is
+derived from it with PBKDF2 (600,000 iterations for new data, 310,000 for data
+written by older builds; SHA-256). A random salt is
 stored inside the encrypted envelope, so every device where you enter the same
 passphrase can decrypt the data. The Worker operator cannot read your data;
 neither can anyone who gains access to the bucket without the passphrase.

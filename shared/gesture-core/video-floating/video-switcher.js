@@ -60,7 +60,7 @@
             currentVideo.pause?.();
 
             captureVideoPresentation(nextVideo);
-            const nextPlaceholder = el('div', 'fvp-ph', '<div style="font-size:20px;opacity:.5">📺</div>');
+            const nextPlaceholder = videoFloating.core.utils.createPlaceholder();
             nextPlaceholder.style.cssText = `width:${nextVideo.offsetWidth || 300}px;height:${nextVideo.offsetHeight || 200}px`;
             nextParent.replaceChild(nextPlaceholder, nextVideo);
             ctx.state.switchTransition = {

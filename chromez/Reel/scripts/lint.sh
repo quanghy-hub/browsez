@@ -9,10 +9,10 @@ echo "=== 1. Checking Python Code (AST & Logic Linter) ==="
 python3 scripts/python_linter.py
 
 echo "=== 2. Checking JavaScript Code (ESLint Logic & Syntax) ==="
-npx eslint reel/background/*.js reel/content/*.js reel/popup/*.js
+npx eslint Reel/background/*.js Reel/content/*.js Reel/popup/*.js
 
 echo "=== 3. Checking JSON Files Validity ==="
-python3 -m json.tool reel/manifest.json >/dev/null
+python3 -m json.tool Reel/manifest.json >/dev/null
 python3 -m json.tool host/com.best.ytdlp.json >/dev/null
 
 echo "=== 4. Checking Shell Scripts Syntax ==="

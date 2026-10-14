@@ -1,8 +1,12 @@
 import io
 import json
 import os
+import sqlite3
+import stat
 import struct
+import subprocess
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -10,6 +14,7 @@ ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOST_DIR = os.path.join(ROOT_DIR, "host")
 sys.path.insert(0, HOST_DIR)
 
+import download_dispatcher
 import download_options
 import firefox_cookies
 import helium_cookies
@@ -17,6 +22,8 @@ import mpv_player
 import runtime
 import terminal_commands
 import url_tools
+import video_info
+import yt_dlp_host
 
 
 class NativeMessageTests(unittest.TestCase):
@@ -182,6 +189,14 @@ class FirefoxCookiesTests(unittest.TestCase):
 
 
 class TerminalCommandsTests(unittest.TestCase):
+    def setUp(self):
+        # Never write job scripts into the real ~/.cache/reel during tests.
+        self._jobs = tempfile.TemporaryDirectory()
+        patcher = mock.patch.object(terminal_commands.runtime, "JOBS_DIR", self._jobs.name)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(self._jobs.cleanup)
+
     def test_applescript_string_escaping(self):
         raw = 'echo "hello \\ world"\nnext_line'
         escaped = terminal_commands.applescript_string(raw)
@@ -202,18 +217,176 @@ class TerminalCommandsTests(unittest.TestCase):
             self.assertEqual(res["status"], "error")
             self.assertIn("Permission denied", res["message"])
 
-    def test_stop_download_processes(self):
-        def fake_pkill(cmd, capture_output=True, text=True, env=None):
-            pattern = cmd[-1]
-            if pattern in ("yt-dlp", "gallery-dl"):
-                return mock.Mock(returncode=0)
-            return mock.Mock(returncode=1)
+    def test_open_terminal_command_runs_private_script_not_typed_text(self):
+        with tempfile.TemporaryDirectory() as jobs_dir, \
+                mock.patch.object(terminal_commands.runtime, "JOBS_DIR", jobs_dir), \
+                mock.patch.object(terminal_commands.subprocess, "run", return_value=mock.Mock(returncode=0)) as run:
+            untrusted = "name\x03\x15; touch /tmp/pwned"
+            res = terminal_commands.open_terminal_command(f"echo {untrusted}", "yt-dlp")
+            self.assertEqual(res, {"status": "success"})
+            applescript = run.call_args[0][0][2]
+            self.assertNotIn("touch", applescript)
+            self.assertNotIn("\x03", applescript)
+            scripts = [name for name in os.listdir(jobs_dir) if name.endswith(".sh")]
+            self.assertEqual(len(scripts), 1)
+            self.assertTrue(scripts[0].startswith("job-yt-dlp-"))
+            script_path = os.path.join(jobs_dir, scripts[0])
+            self.assertIn(script_path, applescript)
+            self.assertEqual(stat.S_IMODE(os.stat(script_path).st_mode), 0o600)
+            with open(script_path, encoding="utf-8") as file:
+                body = file.read()
+            self.assertIn("echo $$ >", body)
+            self.assertIn(untrusted, body)
 
-        with mock.patch.object(terminal_commands.subprocess, "run", side_effect=fake_pkill):
-            stopped = terminal_commands.stop_download_processes()
-            self.assertIn("gallery-dl", stopped)
-            self.assertIn("yt-dlp", stopped)
-            self.assertNotIn("aria2c", stopped)
+    def test_open_terminal_command_removes_script_on_failure(self):
+        fake_res = mock.Mock(returncode=1, stderr="denied", stdout="")
+        with tempfile.TemporaryDirectory() as jobs_dir, \
+                mock.patch.object(terminal_commands.runtime, "JOBS_DIR", jobs_dir), \
+                mock.patch.object(terminal_commands.subprocess, "run", return_value=fake_res):
+            terminal_commands.open_terminal_command("echo hi", "aria2c")
+            self.assertEqual([n for n in os.listdir(jobs_dir) if n.endswith(".sh")], [])
+
+    def test_stop_download_processes_only_kills_tracked_jobs(self):
+        with tempfile.TemporaryDirectory() as jobs_dir, \
+                mock.patch.object(terminal_commands.runtime, "JOBS_DIR", jobs_dir):
+            for name, pid in (("job-yt-dlp-aaa.pid", 4242), ("job-aria2c-bbb.pid", 4343), ("junk.pid", 1)):
+                with open(os.path.join(jobs_dir, name), "w", encoding="utf-8") as file:
+                    file.write(str(pid))
+
+            def fake_is_job(pid, _jobs_dir):
+                return pid == 4242
+
+            with mock.patch.object(terminal_commands, "is_reel_job", side_effect=fake_is_job), \
+                    mock.patch.object(terminal_commands.os, "getpgid", return_value=4242), \
+                    mock.patch.object(terminal_commands.os, "killpg") as killpg, \
+                    mock.patch.object(terminal_commands.subprocess, "run") as run:
+                stopped = terminal_commands.stop_download_processes()
+
+            self.assertEqual(stopped, ["yt-dlp"])
+            killpg.assert_called_once_with(4242, terminal_commands.signal.SIGTERM)
+            run.assert_not_called()  # no pkill -f by name any more
+            self.assertFalse(os.path.exists(os.path.join(jobs_dir, "job-aria2c-bbb.pid")))
+
+
+class PrivateStateTests(unittest.TestCase):
+    def test_cookie_file_is_outside_extension_tree(self):
+        cookie_dir = os.path.realpath(os.path.dirname(runtime.COOKIE_FILE))
+        self.assertEqual(cookie_dir, os.path.realpath(os.path.expanduser("~/.cache/reel")))
+        self.assertNotIn(os.path.realpath(ROOT_DIR), os.path.realpath(runtime.COOKIE_FILE))
+
+    def test_detect_caller(self):
+        self.assertEqual(runtime.detect_caller(["host", "chrome-extension://abc/"]), "chromium")
+        self.assertEqual(runtime.detect_caller(["host", "/path/com.best.ytdlp.json", "reel@quanghy.hub"]), "firefox")
+        self.assertEqual(runtime.detect_caller(["host"]), "unknown")
+
+    def test_cookie_source_follows_caller(self):
+        chromium = yt_dlp_host.cookie_sources("chromium")
+        firefox = yt_dlp_host.cookie_sources("firefox")
+        self.assertIs(chromium[0], yt_dlp_host.refresh_helium_cookies)
+        self.assertIs(firefox[0], yt_dlp_host.refresh_firefox_cookies)
+
+    def test_write_private_file_is_0600_from_creation(self):
+        with tempfile.TemporaryDirectory() as base:
+            target = os.path.join(base, "state", "cookies.txt")
+            runtime.write_private_file(target, "secret")
+            self.assertEqual(stat.S_IMODE(os.stat(target).st_mode), 0o600)
+            self.assertEqual(stat.S_IMODE(os.stat(os.path.dirname(target)).st_mode), 0o700)
+
+    def test_log_event_does_not_follow_symlinks(self):
+        with tempfile.TemporaryDirectory() as base:
+            victim = os.path.join(base, "victim.txt")
+            with open(victim, "w", encoding="utf-8") as file:
+                file.write("original")
+            log_dir = os.path.join(base, "logs")
+            os.makedirs(log_dir, mode=0o700)
+            log_file = os.path.join(log_dir, "native-host.log")
+            os.symlink(victim, log_file)
+            with mock.patch.object(runtime, "LOG_DIR", log_dir), mock.patch.object(runtime, "LOG_FILE", log_file):
+                runtime.log_event("should not land in victim")
+            with open(victim, encoding="utf-8") as file:
+                self.assertEqual(file.read(), "original")
+
+    def test_firefox_cookie_export_is_private_and_cleans_sqlite_copies(self):
+        with tempfile.TemporaryDirectory() as base:
+            source_db = os.path.join(base, "cookies.sqlite")
+            conn = sqlite3.connect(source_db)
+            conn.execute(
+                "CREATE TABLE moz_cookies (host TEXT, path TEXT, isSecure INT, name TEXT, value TEXT, expiry INT)"
+            )
+            conn.execute("INSERT INTO moz_cookies VALUES ('.example.com', '/', 1, 'sid', 'v', 1700000000)")
+            conn.commit()
+            conn.close()
+            cache_dir = os.path.join(base, "cache")
+            out_file = os.path.join(cache_dir, "cookies-firefox.txt")
+            with mock.patch.object(firefox_cookies, "CACHE_DIR", cache_dir), \
+                    mock.patch.object(firefox_cookies, "find_firefox_cookie_dbs", return_value=[source_db]):
+                self.assertTrue(firefox_cookies.refresh_firefox_cookies(out_file, force=True))
+            self.assertEqual(stat.S_IMODE(os.stat(out_file).st_mode), 0o600)
+            self.assertEqual(sorted(os.listdir(cache_dir)), ["cookies-firefox.txt"])
+
+
+class DownloadRequestTests(unittest.TestCase):
+    def test_save_dir_only_accepts_fixed_labels(self):
+        with tempfile.TemporaryDirectory() as base:
+            dirs = {
+                "Downloads": os.path.join(base, "dl"),
+                "Desktop": os.path.join(base, "desk"),
+                "Reel": os.path.join(base, "reel"),
+            }
+            with mock.patch.dict(download_options.SAVE_DIRS, dirs, clear=True):
+                self.assertEqual(download_options.resolve_save_dir("Reel"), dirs["Reel"])
+                launch_agents = os.path.expanduser("~/Library/LaunchAgents")
+                for hostile in (launch_agents, "/tmp", "~/Library/LaunchAgents", "../..", ""):
+                    with self.subTest(hostile=hostile):
+                        self.assertEqual(download_options.resolve_save_dir(hostile), dirs["Downloads"])
+
+    def test_sanitize_filename_strips_c0_and_c1_controls(self):
+        cleaned = download_options.sanitize_filename("a\x03b\x15c\x16d\x1be\x7ff\x85g\x9bh")
+        self.assertEqual(cleaned, "a b c d e f g h")
+
+    def test_format_value_allow_list(self):
+        selector = "bv*[height<=1080]+ba/b[height<=1080]"
+        self.assertEqual(download_options.normalize_format_value(selector), selector)
+        self.assertEqual(download_options.normalize_format_value("audio_mp3"), "audio_mp3")
+        for hostile in ("--exec=touch /tmp/x", "best --exec x", "bv*[height<=1080]+ba/b[height<=720]", None):
+            with self.subTest(hostile=hostile):
+                self.assertEqual(download_options.normalize_format_value(hostile), "best")
+
+    def test_ytdlp_and_gallerydl_end_options_before_url(self):
+        request = download_dispatcher.build_download_request(
+            {"format_value": "--exec=x", "save_dir": "/etc"}, "https://example.com/v", "ytdlp")
+        self.assertEqual(request["format_val"], "best")
+        self.assertNotEqual(request["save_dir"], "/etc")
+        args = download_dispatcher.build_ytdlp_args(request, "%(title)s.%(ext)s")
+        self.assertEqual(args[-2:], ["--", "https://example.com/v"])
+
+    def test_non_url_sources_are_validated(self):
+        self.assertIn("status", yt_dlp_host.normalize_source("--exec=x", "download", "spotdl"))
+        self.assertEqual(yt_dlp_host.normalize_source("artist song", "download", "spotdl"), "artist song")
+        self.assertIn("status", yt_dlp_host.normalize_source("-rf /", "download", "subliminal"))
+        self.assertIn("status", yt_dlp_host.normalize_source("/no/such/path", "download", "subliminal"))
+        with tempfile.TemporaryDirectory() as base:
+            self.assertEqual(yt_dlp_host.normalize_source(base, "download", "subliminal"), os.path.realpath(base))
+
+
+class VideoInfoTests(unittest.TestCase):
+    def test_metadata_request_has_timeout_and_single_entry(self):
+        fake = mock.Mock(stdout='{"title": "first"}\n{"title": "second"}\n')
+        with mock.patch.object(video_info, "resolve_executable", return_value="/opt/homebrew/bin/yt-dlp"), \
+                mock.patch.object(video_info.subprocess, "run", return_value=fake) as run:
+            info = video_info.run_ytdlp_info("https://example.com/playlist")
+        self.assertEqual(info["title"], "first")
+        cmd = run.call_args[0][0]
+        self.assertIn("--playlist-items", cmd)
+        self.assertEqual(cmd[-2:], ["--", "https://example.com/playlist"])
+        self.assertEqual(run.call_args[1]["timeout"], video_info.YTDLP_INFO_TIMEOUT_SECONDS)
+
+    def test_timeout_returns_error(self):
+        with mock.patch.object(video_info, "run_ytdlp_info",
+                               side_effect=subprocess.TimeoutExpired(cmd="yt-dlp", timeout=1)):
+            res = video_info.get_video_info("https://example.com/v")
+        self.assertEqual(res["status"], "error")
+        self.assertIn("timed out", res["message"])
 
 
 if __name__ == "__main__":

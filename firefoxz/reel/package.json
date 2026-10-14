@@ -6,11 +6,11 @@
   "scripts": {
     "build": "node scripts/install-dev.mjs",
     "dev:firefox": "npx web-ext run --source-dir .",
-    "build:firefox": "npx web-ext build --filename \"{name}-{version}.xpi\" --overwrite-dest --ignore-files \"host\" \"host/**\" \"scripts\" \"scripts/**\" \"tests\" \"tests/**\" \"*.md\" \"package*.json\" \"eslint.config.*\" \"install.sh\" \"extract_*.py\" \".gitignore\"",
+    "build:firefox": "node scripts/build-xpi.mjs",
     "install:dev": "node scripts/install-dev.mjs",
     "install:host": "./install.sh",
     "lint": "./scripts/lint.sh",
-    "test": "python3 -m unittest discover -s tests -p 'test_*.py'",
+    "test": "node --test tests/*.test.mjs && python3 -m unittest discover -s tests -p 'test_*.py'",
     "validate": "./scripts/validate.sh",
     "format": "./scripts/format.sh"
   },

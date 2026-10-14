@@ -89,9 +89,8 @@
         };
 
         const updateVideoDetectionUI = () => {
-            if (!ctx.iconRef) return;
             if (!isFeatureEnabled()) {
-                ctx.iconRef.hide();
+                ctx.iconRef?.hide();
                 ctx.menuRef?.hide();
                 return;
             }
@@ -119,6 +118,12 @@
                 void 0;
             }
             const count = directVideos.length + tracked + fallbackIframeCount;
+            // Lazily build the floating UI the first time media shows up on the page.
+            if (!ctx.iconRef) {
+                if (count <= 0) return;
+                deps.ensureInitialized?.();
+                if (!ctx.iconRef) return;
+            }
             if (count > 0) {
                 ctx.iconRef.show();
                 ctx.iconRef.setBadge(count);

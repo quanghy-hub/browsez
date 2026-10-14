@@ -107,8 +107,8 @@
                     trigger.syncTrigger();
                     return;
                 }
-                captureRegion.removeRegionOverlay();
-                screenRecorder.stopScreenRecording();
+                // Unrelated config changes (popup edits, cloud-sync pulls) must not end an
+                // in-progress recording or region capture; only disabling the feature does.
                 syncObserverLifecycle();
             },
             destroy() {

@@ -93,7 +93,11 @@ function normalizeState(state) {
 }
 
 function normalizeSite(site) {
+  // Firefox has no session switching, but it shares cloud profiles with the
+  // Chromium builds. Keep every field it does not manage (sessions,
+  // activeSlot, anything added later) so a push from Firefox never wipes them.
   return {
+    ...site,
     id: site.id || crypto.randomUUID(),
     origin: site.origin,
     host: site.host,

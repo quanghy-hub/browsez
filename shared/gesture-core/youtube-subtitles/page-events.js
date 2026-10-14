@@ -35,11 +35,14 @@
                 ) {
                     return;
                 }
+                // ⌥T / Alt+T: phím 't' trơn là phím tắt chế độ rạp của YouTube.
+                // Dùng event.code vì ⌥T trên macOS cho event.key là '†'.
                 if (
-                    event.key.toLowerCase() === 't' &&
+                    event.code === 'KeyT' &&
+                    event.altKey &&
                     !event.ctrlKey &&
-                    !event.altKey &&
                     !event.metaKey &&
+                    !event.shiftKey &&
                     document.querySelector('video')
                 ) {
                     event.preventDefault();

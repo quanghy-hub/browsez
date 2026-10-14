@@ -47,7 +47,9 @@
             enabled: true
         },
         unblockCopy: {
-            enabled: true
+            enabled: true,
+            // false = only pages with detected copy protection; true = every site (old behaviour).
+            forceAll: false
         },
         googleSearch: {
             enabled: true
@@ -114,10 +116,6 @@
             showOriginal: true,
             containerPosition: { x: '5%', y: '70px' },
             containerAlignment: 'left',
-            ttsEnabled: false,
-            ttsRate: 1,
-            ttsVoiceName: 'vi-VN-HoaiMyNeural',
-            ttsEngine: 'edge',
             enabled: true
         },
         apiServices: DEFAULT_API_SERVICES,

@@ -10,15 +10,28 @@ export const CORS_HEADERS = {
 };
 
 const RATE_LIMIT_WINDOW_MS = 60000;
-const RATE_LIMIT_MAX_REQUESTS = 60;
+export const RATE_LIMIT_MAX_REQUESTS = 60;
+// Failed logins allowed per client IP and window, across every app id.
+export const AUTH_FAILURE_LIMIT = 10;
+export const MAX_REQUEST_BODY_BYTES = 8 * 1024 * 1024;
 const RATE_LIMIT_MAX_TRACKED_IPS = 10000;
 const rateBuckets = new Map();
 
-export function isRateLimited(key) {
+/**
+ * Sliding-window limiter. `peek` checks the budget without spending it:
+ * limited once `max` requests are in the window. Otherwise the request is
+ * recorded and limited when it is over `max`.
+ */
+export function isRateLimited(key, { max = RATE_LIMIT_MAX_REQUESTS, peek = false } = {}) {
   const now = Date.now();
   const recent = (rateBuckets.get(key) || []).filter(
     (timestamp) => now - timestamp < RATE_LIMIT_WINDOW_MS
   );
+  if (peek) {
+    if (recent.length) rateBuckets.set(key, recent);
+    else rateBuckets.delete(key);
+    return recent.length >= max;
+  }
   recent.push(now);
   rateBuckets.set(key, recent);
 
@@ -33,15 +46,16 @@ export function isRateLimited(key) {
     }
   }
 
-  return recent.length > RATE_LIMIT_MAX_REQUESTS;
+  return recent.length > max;
 }
 
-export async function checkRateLimit(key, env) {
+export async function checkRateLimit(key, env, { max = RATE_LIMIT_MAX_REQUESTS, peek = false } = {}) {
   if (env?.RATE_LIMITER && typeof env.RATE_LIMITER.idFromName === 'function') {
     try {
       const id = env.RATE_LIMITER.idFromName(key);
       const stub = env.RATE_LIMITER.get(id);
-      const res = await stub.fetch(`https://rate-limiter/check?key=${encodeURIComponent(key)}`);
+      const params = new URLSearchParams({ key, max: String(max), mode: peek ? 'peek' : 'hit' });
+      const res = await stub.fetch(`https://rate-limiter/check?${params}`);
       if (res.ok) {
         const data = await res.json();
         return Boolean(data?.limited);
@@ -50,7 +64,12 @@ export async function checkRateLimit(key, env) {
       // Fallback to memory tracking if Durable Object call fails
     }
   }
-  return isRateLimited(key);
+  return isRateLimited(key, { max, peek });
+}
+
+// Cloudflare sets CF-Connecting-IP itself; X-Forwarded-For is client-controlled.
+export function getClientIp(request) {
+  return request.headers.get('CF-Connecting-IP') || 'unknown';
 }
 
 export function jsonResponse(body, status = 200) {
@@ -66,6 +85,15 @@ export function jsonResponse(body, status = 200) {
 
 export function errorResponse(message, status) {
   return jsonResponse({ ok: false, error: message }, status);
+}
+
+// Errors raised on purpose carry an HTTP status and a message that is safe to
+// return to the client. Anything else is an internal failure.
+export function httpError(status, message) {
+  const err = new Error(message);
+  err.status = status;
+  err.expose = true;
+  return err;
 }
 
 export function getBearerToken(request) {

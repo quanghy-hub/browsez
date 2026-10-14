@@ -20,6 +20,17 @@ Reel.getHtml5VideoUrl = function (videoElement) {
   return window.location.href;
 };
 
+/**
+ * Direct (non-MSE) media URL of the hovered element itself, or "" when the
+ * element plays a blob:/MediaSource stream and network candidates must be used.
+ */
+Reel.getElementMediaUrl = function (videoElement) {
+  if (!videoElement) return "";
+  const url = Reel.getHtml5VideoUrl(videoElement);
+  if (!url || url === window.location.href || !/^https?:/i.test(url)) return "";
+  return url;
+};
+
 Reel.getRecentMediaCandidates = function () {
   try {
     return performance

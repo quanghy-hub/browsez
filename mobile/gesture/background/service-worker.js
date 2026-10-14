@@ -69,7 +69,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 sendResponse(await handlers.handleDownloadDataUrl(message.payload));
                 break;
             case 'gesture-ext/fetch-image-data-url':
-                sendResponse(await handlers.handleFetchImageDataUrl(message.payload));
+                sendResponse(await handlers.handleFetchImageDataUrl(message.payload, sender));
                 break;
             case 'gesture-ext/capture-visible-tab':
                 sendResponse(await handlers.handleCaptureVisibleTab(sender));
@@ -86,20 +86,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             case 'gesture-ext/offline-remove':
                 sendResponse(await handlers.handleOfflineRemove());
                 break;
-            case 'gesture-ext/tts-status':
-                sendResponse(await handlers.handleTtsStatus());
-                break;
-            case 'gesture-ext/tts-download':
-                sendResponse(await handlers.handleTtsDownload());
-                break;
-            case 'gesture-ext/tts-remove':
-                sendResponse(await handlers.handleTtsRemove());
-                break;
-            case 'gesture-ext/tts-speak':
-                sendResponse(await handlers.handleTtsSpeak(message.payload, sender));
-                break;
-            case 'gesture-ext/tts-stop':
-                sendResponse(await handlers.handleTtsStop());
+            case 'gesture-ext/offscreen-idle':
+                // Offscreen (dịch offline) rảnh lâu → đóng để giải phóng WASM.
+                if (!sender.tab && String(sender.url || '').includes('/offscreen/engine.html')) {
+                    await globalThis.BrowsezOffscreen?.closeOffscreenDocument?.();
+                }
+                sendResponse({ ok: true });
                 break;
             default:
                 sendResponse({ ok: false, error: `Unsupported message type: ${message.type}` });

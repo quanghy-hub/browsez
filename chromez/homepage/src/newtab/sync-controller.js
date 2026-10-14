@@ -1,6 +1,7 @@
 import {
   bindSyncCredentialInputs,
   getSyncSettings,
+  isValidWorkerUrl,
   loadSyncPending,
   loadSyncReady,
   loadSavedSyncCredentials,
@@ -21,6 +22,12 @@ import {
   verifyCloudflareSync
 } from './sync-api.js';
 
+// Background pulls while a tab stays visible; switching to the tab still pulls
+// right away (spaced by VISIBLE_PULL_MIN_MS).
+export const AUTO_RESTORE_INTERVAL_MS = 60 * 1000;
+const VISIBLE_PULL_MIN_MS = 5 * 1000;
+const CONFLICT_RETRY_MS = 3 * 1000;
+
 export function createSyncController({
   applyImportedState,
   dom,
@@ -29,6 +36,7 @@ export function createSyncController({
   persistCurrentProfile,
   refreshSettingsControls,
   render,
+  replaceState,
   saveData,
   setRevision,
   switchProfile
@@ -87,7 +95,7 @@ export function createSyncController({
 
   function describeSyncResult(updated) {
     if (updated?.syncMerged) return 'B synced with newer cloud data';
-    if (updated?.syncConflict) return 'B had newer update; restored';
+    if (updated?.syncConflict) return 'B was busy; merged cloud data, retrying push';
     return 'B synced';
   }
 
@@ -109,7 +117,12 @@ export function createSyncController({
       applyRemoteState(updated);
       syncReady = true;
       saveSyncReady(true);
-      if (pendingEpoch === pushedEpoch) {
+      if (updated?.syncConflict) {
+        // Both PUTs lost the revision race: the cloud does NOT have our edits
+        // yet. Keep them pending (merged into local state) and retry shortly.
+        hasPendingLocalChanges = true;
+        saveSyncPending(true);
+      } else if (pendingEpoch === pushedEpoch) {
         // No edits landed while pushing — the cloud now has everything.
         hasPendingLocalChanges = false;
         saveSyncPending(false);
@@ -119,6 +132,8 @@ export function createSyncController({
     } finally {
       isPushing = false;
     }
+
+    if (updated?.syncConflict) scheduleAutoSync(CONFLICT_RETRY_MS);
 
     if (showStatus) {
       setSyncStatus(
@@ -131,6 +146,8 @@ export function createSyncController({
 
   async function pushBackupA() {
     setSyncStatus('Syncing A...');
+    // Backup A copies the cloud state, so un-pushed local edits go up first.
+    await flushPendingPush();
     const config = getSyncSettings(dom);
     const backup = await pushCloudflareBackup(config.workerUrl, config.apiCode, 'a');
     setSyncStatus(`✓ A synced · ${revisionText(backup?.revision)} · ${formatSyncStamp()}`, 'ok');
@@ -155,32 +172,51 @@ export function createSyncController({
     return true;
   }
 
+  // Restore replaces local state with the backup (no merge), so deleting a
+  // link after the backup and restoring brings it back, and links/groups added
+  // since the backup go away — locally, in the cloud and on other devices.
   async function restoreFromBackup(slot) {
     const label = slot === 'a' ? 'A' : 'B';
     setSyncStatus(`Restoring backup ${label}...`);
 
     const config = getSyncSettings(dom);
-    const imported = await pullCloudflareBackup(config.workerUrl, config.apiCode, slot);
-    applyRemoteState(imported);
+    const snapshot = await pullCloudflareBackup(config.workerUrl, config.apiCode, slot);
+    const cloud = await pullCloudflareState(config.workerUrl, config.apiCode);
+
+    clearTimeout(autoSyncTimer);
+    autoSyncTimer = null;
+    pendingEpoch += 1;
+    replaceState(snapshot, cloud);
     saveData({ skipAutoSync: true });
     render();
     refreshSettingsControls();
 
+    const pushedEpoch = pendingEpoch;
     const updated = await pushCloudflareState(
       config.workerUrl,
       config.apiCode,
       getState(),
-      getRevision()
+      Number.isSafeInteger(cloud?.revision) ? cloud.revision : getRevision()
     );
     applyRemoteState(updated);
+    if (updated?.syncConflict) {
+      hasPendingLocalChanges = true;
+      saveSyncPending(true);
+      scheduleAutoSync(CONFLICT_RETRY_MS);
+    } else if (pendingEpoch === pushedEpoch) {
+      hasPendingLocalChanges = false;
+      saveSyncPending(false);
+    }
     saveData({ skipAutoSync: true });
+    render();
+    refreshSettingsControls();
     setSyncStatus(
       `✓ Restored backup ${label} · ${revisionText(updated?.revision)} · ${formatSyncStamp()}`,
       'ok'
     );
   }
 
-  function scheduleAutoSync() {
+  function scheduleAutoSync(delayOverrideMs) {
     pendingEpoch += 1; // New (or not-yet-confirmed) local edits exist.
     clearTimeout(autoSyncTimer);
     const config = getSyncSettings(dom);
@@ -197,7 +233,9 @@ export function createSyncController({
         });
       return;
     }
-    const delayMs = Math.max(1, config.delaySeconds || 5) * 1000;
+    const delayMs = Number.isFinite(delayOverrideMs)
+      ? delayOverrideMs
+      : Math.max(1, config.delaySeconds || 5) * 1000;
 
     autoSyncTimer = setTimeout(async () => {
       autoSyncTimer = null;
@@ -315,13 +353,11 @@ export function createSyncController({
     setSyncStatus('✗ Auto restore error: ' + err.message, 'err');
   }
 
-  function maybeAutoRestore() {
+  function maybeAutoRestore(minIntervalMs = VISIBLE_PULL_MIN_MS) {
     const config = getSyncSettings(dom);
     if (!config.workerUrl || !config.apiCode) return;
     if (document.visibilityState === 'hidden') return;
 
-    // delaySeconds doubles as the minimum spacing between background pulls.
-    const minIntervalMs = Math.max(1, config.delaySeconds || 5) * 1000;
     if (Date.now() - lastAutoRestoreAt < minIntervalMs) return;
     lastAutoRestoreAt = Date.now();
 
@@ -330,7 +366,7 @@ export function createSyncController({
 
   function onVisibilityChange() {
     if (document.visibilityState === 'visible') {
-      maybeAutoRestore();
+      maybeAutoRestore(VISIBLE_PULL_MIN_MS);
       return;
     }
     // Hidden: stop waiting for the debounce and flush pending edits now,
@@ -347,15 +383,13 @@ export function createSyncController({
     document.addEventListener('visibilitychange', onVisibilityChange);
 
     // A tab that stays visible never fires visibilitychange again, so keep a
-    // light interval as a safety net for long-lived tabs. maybeAutoRestore
-    // still spaces out actual pulls; hidden tabs do nothing here.
+    // light interval (one pull a minute) as a safety net for long-lived tabs;
+    // hidden tabs do nothing here. The tick only uses the short visibility
+    // throttle so a recent visibility pull cannot make it skip a minute.
     clearInterval(autoRestoreTimer);
-    autoRestoreTimer = setInterval(
-      () => {
-        if (document.visibilityState === 'visible') maybeAutoRestore();
-      },
-      Math.max(1, config.delaySeconds || 5) * 1000
-    );
+    autoRestoreTimer = setInterval(() => {
+      if (document.visibilityState === 'visible') maybeAutoRestore(VISIBLE_PULL_MIN_MS);
+    }, AUTO_RESTORE_INTERVAL_MS);
   }
 
   function bind() {
@@ -370,6 +404,11 @@ export function createSyncController({
       onProfileChange: switchProfile,
       onConfigChange: () => {
         syncReady = false;
+        const raw = dom.syncWorkerUrlInput.value.trim();
+        if (raw && !isValidWorkerUrl(raw)) {
+          setVerifyStatus('✗ Invalid Worker URL (use https://…)', 'err');
+          return;
+        }
         bootstrapCloud()
           .then(() => startAutoRestore())
           .catch((err) => {
@@ -452,6 +491,7 @@ export function createSyncController({
     },
     loadSavedRevision: loadSavedSyncRevision,
     loadSavedStatuses: () => loadSavedSyncStatuses(dom),
+    restoreFromBackup,
     scheduleAutoSync,
     bootstrapCloud,
     startAutoRestore

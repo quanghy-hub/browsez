@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Universal Test Runner for Browsez Ecosystem
- * Executes test suites across all 8 extensions (Chrome + Firefox), shared core, and unified worker.
+ * Executes test suites across all 11 extension packages (Chromium, Firefox, mobile), shared core, and the worker.
  *
  * Usage:
  *   node scripts/test-all.mjs
@@ -21,83 +21,83 @@ const testSuites = [
     name: '@browsez/shared',
     dir: SHARED_ROOT,
     cmd: 'npm test',
-    category: 'Core'
+    category: 'Core',
   },
   {
     name: '@browsez/worker',
     dir: path.join(SHARED_ROOT, 'worker'),
     cmd: 'npm test',
-    category: 'Core'
+    category: 'Core',
   },
   // Chrome Extensions
   {
     name: 'chromez/homepage',
     dir: path.join(ROOT_DIR, 'chromez', 'homepage'),
     cmd: 'npm test',
-    category: 'Chromium'
+    category: 'Chromium',
   },
   {
     name: 'chromez/gesture',
     dir: path.join(ROOT_DIR, 'chromez', 'gesture'),
     cmd: 'npm test',
-    category: 'Chromium'
+    category: 'Chromium',
   },
   {
     name: 'chromez/session',
     dir: path.join(ROOT_DIR, 'chromez', 'session'),
     cmd: 'npm test',
-    category: 'Chromium'
+    category: 'Chromium',
   },
   {
     name: 'chromez/Reel',
     dir: path.join(ROOT_DIR, 'chromez', 'Reel'),
     cmd: 'npm test',
-    category: 'Chromium'
+    category: 'Chromium',
   },
   // Firefox Extensions
   {
     name: 'firefoxz/homepage',
     dir: path.join(ROOT_DIR, 'firefoxz', 'homepage'),
     cmd: 'npm test',
-    category: 'Firefox'
+    category: 'Firefox',
   },
   {
     name: 'firefoxz/gesture',
     dir: path.join(ROOT_DIR, 'firefoxz', 'gesture'),
     cmd: 'npm test',
-    category: 'Firefox'
+    category: 'Firefox',
   },
   {
     name: 'firefoxz/session',
     dir: path.join(ROOT_DIR, 'firefoxz', 'session'),
     cmd: 'npm test',
-    category: 'Firefox'
+    category: 'Firefox',
   },
   {
     name: 'firefoxz/reel',
     dir: path.join(ROOT_DIR, 'firefoxz', 'reel'),
-    cmd: 'python3 -m unittest discover -s tests -p "test_*.py"',
-    category: 'Firefox'
+    cmd: 'npm test',
+    category: 'Firefox',
   },
   // Mobile Extensions (Chromium: Quetta, Kiwi, Lemur)
   {
     name: 'mobile/homepage',
     dir: path.join(ROOT_DIR, 'mobile', 'homepage'),
     cmd: 'npm test',
-    category: 'Mobile'
+    category: 'Mobile',
   },
   {
     name: 'mobile/gesture',
     dir: path.join(ROOT_DIR, 'mobile', 'gesture'),
     cmd: 'npm test',
-    category: 'Mobile'
+    category: 'Mobile',
   },
   {
     name: 'mobile/session',
     dir: path.join(ROOT_DIR, 'mobile', 'session'),
     cmd: 'npm test',
-    category: 'Mobile'
-  }
+    category: 'Mobile',
+  },
 ];
 
 console.log('\n================================================================');

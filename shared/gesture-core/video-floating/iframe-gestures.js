@@ -79,7 +79,7 @@
         };
 
         const onTouchSwitchVideo = (event) => {
-            const dir = Number(event.detail?.dir) || 0;
+            const dir = Number(event.detail) || 0;
             if (!dir) return;
             videoManager.switchIframeVideo(dir > 0 ? 1 : -1);
             postIframeState();

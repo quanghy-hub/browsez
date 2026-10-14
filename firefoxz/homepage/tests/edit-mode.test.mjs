@@ -3,9 +3,11 @@ import test from 'node:test';
 
 import { bindEditModeActivation } from '../src/newtab/edit-mode.js';
 import { StateStore } from '../src/newtab/state.js';
+import { restoreGlobalsAfter } from './test-globals.mjs';
 
 // Setup minimal DOM mock if running in Node
-function createDomMock() {
+function createDomMock(t) {
+  restoreGlobalsAfter(t, ['document']);
   const listeners = new Map();
   const classList = new Set();
 
@@ -36,8 +38,8 @@ function createDomMock() {
   return { listeners, classList };
 }
 
-test('StateStore setEditMode toggles state and body class', () => {
-  const { classList } = createDomMock();
+test('StateStore setEditMode toggles state and body class', (t) => {
+  const { classList } = createDomMock(t);
   const store = new StateStore();
 
   assert.equal(store.isEditMode, false);
@@ -52,8 +54,8 @@ test('StateStore setEditMode toggles state and body class', () => {
   assert.equal(classList.has('edit-mode'), false);
 });
 
-test('StateStore setSelectedGroup updates active group state', () => {
-  createDomMock();
+test('StateStore setSelectedGroup updates active group state', (t) => {
+  createDomMock(t);
   const store = new StateStore();
   store.setSelectedGroup('GroupA');
 
@@ -61,8 +63,8 @@ test('StateStore setSelectedGroup updates active group state', () => {
   assert.equal(store.groups.selected, 'GroupA');
 });
 
-test('bindEditModeActivation registers expected event listeners', () => {
-  const { listeners } = createDomMock();
+test('bindEditModeActivation registers expected event listeners', (t) => {
+  const { listeners } = createDomMock(t);
   let editState = false;
 
   bindEditModeActivation({

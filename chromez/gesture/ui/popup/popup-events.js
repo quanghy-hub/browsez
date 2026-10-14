@@ -71,10 +71,8 @@
                 registerAutoSave(control, 'change', { syncCards: true });
             });
 
-            // YouTube subtitles TTS: toggle + tốc độ đọc
-            registerAutoSave(els.featureYoutubeSubtitlesTts, 'change');
-            registerAutoSave(els.youtubeSubtitlesTtsRate, 'change');
-            registerAutoSave(els.youtubeSubtitlesTtsVoice, 'change');
+            // Offline translation toggle
+            registerAutoSave(els.featureOfflineTranslateEnabled, 'change');
 
             // Platform selector: nạp lại giá trị gestures của platform mới chọn
             // (desktop/mobile có config độc lập), không cần lưu config.
@@ -94,6 +92,7 @@
                 safeGetElementById('inline-translate-swipe-dir'),
                 safeGetElementById('youtube-subtitles-show-original'),
                 safeGetElementById('quick-search-image-search-enabled'),
+                safeGetElementById('unblock-copy-force-all'),
                 els.forumWide,
                 els.gLpEnabled,
                 els.gLpMode,

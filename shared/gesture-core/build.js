@@ -4,6 +4,10 @@ import vm from 'node:vm';
 
 const ROOT_DIR = process.cwd();
 const DIST_DIR = path.join(ROOT_DIR, 'dist');
+// Pin the banner time to SOURCE_DATE_EPOCH (set by pack-mobile.mjs) so rebuilds are byte-identical.
+const BUILD_TIME = new Date(
+    process.env.SOURCE_DATE_EPOCH ? Number(process.env.SOURCE_DATE_EPOCH) * 1000 : Date.now()
+).toISOString();
 
 const ISOLATED_FILES = [
     'shared/namespace.js',
@@ -116,8 +120,6 @@ const ISOLATED_FILES = [
     'content/youtube-subtitles/timedtext-source.js',
     'content/youtube-subtitles/translator.js',
     'content/youtube-subtitles/prefetch.js',
-    'background/edge-tts.js',
-    'content/youtube-subtitles/tts.js',
     'content/youtube-subtitles/caption-manager.js',
     'content/youtube-subtitles/video-sync.js',
     'content/youtube-subtitles/page-events.js',
@@ -128,10 +130,7 @@ const ISOLATED_FILES = [
 
 const MAIN_FILES = ['content/video-floating/page-api.js'];
 
-const CSS_FILES = [
-    'content/video-floating/styles.css',
-    'content/google-search/styles.css'
-];
+const CSS_FILES = ['content/video-floating/styles.css', 'content/google-search/styles.css'];
 
 /**
  * Đọc danh sách import của service worker từ background/imports.js
@@ -182,7 +181,7 @@ function buildBundle(fileList, outputFileName) {
     const startTime = Date.now();
     const contents = [];
 
-    contents.push(`/**\n * Gesture Extension Bundle: ${outputFileName}\n * Generated: ${new Date().toISOString()}\n */\n`);
+    contents.push(`/**\n * Gesture Extension Bundle: ${outputFileName}\n * Generated: ${BUILD_TIME}\n */\n`);
 
     for (const relativePath of fileList) {
         const absolutePath = path.join(ROOT_DIR, relativePath);
@@ -212,7 +211,7 @@ function buildCssBundle(fileList, outputFileName) {
     const startTime = Date.now();
     const contents = [];
 
-    contents.push(`/**\n * Gesture Extension CSS Bundle: ${outputFileName}\n * Generated: ${new Date().toISOString()}\n */\n`);
+    contents.push(`/**\n * Gesture Extension CSS Bundle: ${outputFileName}\n * Generated: ${BUILD_TIME}\n */\n`);
 
     for (const relativePath of fileList) {
         const absolutePath = path.join(ROOT_DIR, relativePath);

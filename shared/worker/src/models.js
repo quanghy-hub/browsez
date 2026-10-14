@@ -140,6 +140,7 @@ export function normalizeStoredState(value, appId) {
     profiles,
     deletedMap: normalizeDeletedMap(state.deletedMap),
     deletedGroupsMap: normalizeDeletedNamesMap(state.deletedGroupsMap),
+    groupsCreatedMap: normalizeDeletedNamesMap(state.groupsCreatedMap),
     revision: Number.isSafeInteger(state.revision) ? state.revision : 0,
     updatedAt: typeof state.updatedAt === 'string' ? state.updatedAt : null,
     backupAHour: normalizeBackupAHour(state.backupAHour),

@@ -154,14 +154,16 @@ async function applySession(siteId, slot, targetMode = "normal") {
   let restored;
   try {
     await removeCookies(currentCookies, storeId);
-    restored = await setCookies(session.cookies, storeId);
+    restored = await setCookies(session.cookies, storeId, site.host);
   } catch (error) {
     // Cookie writes are not atomic; put the previous session back so the
     // tab is not left stranded between two sessions.
     if (currentCookies.length) {
-      await setCookies(currentCookies.map(snapshotCookie), storeId).catch(
-        () => {},
-      );
+      await setCookies(
+        currentCookies.map(snapshotCookie),
+        storeId,
+        site.host,
+      ).catch(() => {});
     }
     throw error;
   }

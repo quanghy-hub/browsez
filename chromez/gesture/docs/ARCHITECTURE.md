@@ -18,10 +18,7 @@ This file serves as the portable in-repo anchor for AI agents and maintainers ac
    - Prefer Timedtext full transcript (`timedtext-source.js`) over HTML5 streaming `track.cues`.
    - Never mutate `track.mode` in `video.textTracks` (breaks native ASR pacing).
    - Always retain fallback to `video.textTracks` if Timedtext fails.
-2. **Audio & TTS Pre-Buffering**:
-   - Synthesize audio ahead of playback (30s-60s) into memory buffer (FIFO queue).
-   - Immediately flush and invalidate pending audio buffers on `seeked` or `playbackRate` change.
-3. **Zero Runtime Dependencies**:
+2. **Zero Runtime Dependencies**:
    - All content bundles must remain standalone without runtime external npm modules.
 
 ---

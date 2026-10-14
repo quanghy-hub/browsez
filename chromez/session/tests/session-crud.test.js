@@ -176,6 +176,48 @@ test("applySession restores cookies and webStorage in normal, current, and incog
   assert.equal(harness.createdWindows[0].incognito, true);
 });
 
+test("applySession only restores cookies that belong to the site", async () => {
+  const cookie = (name, domain) => ({
+    name,
+    value: `${name}-value`,
+    domain,
+    path: "/",
+    secure: true,
+    httpOnly: false,
+  });
+  // A synced session can carry a cookie for any domain; it must not be
+  // planted on this site.
+  const harness = createSessionHarness({
+    localStore: {
+      sessionSwitcherState: {
+        sites: [
+          {
+            id: "site-1",
+            origin: "https://example.com",
+            host: "example.com",
+            activeSlot: 0,
+            sessions: [
+              {
+                name: "Synced",
+                cookies: [cookie("sess_id", "example.com"), cookie("planted", "bank.example")],
+                localStorage: {},
+                sessionStorage: {},
+              },
+            ],
+          },
+        ],
+      },
+    },
+  });
+
+  const applyRes = await harness.call("applySession('site-1', 0, 'current')");
+  assert.equal(applyRes.restored, 1);
+  assert.deepEqual(
+    harness.cookiesList.map((item) => item.name),
+    ["sess_id"],
+  );
+});
+
 test("switchProfile switches profiles and isolates site states", async () => {
   const harness = createSessionHarness();
 

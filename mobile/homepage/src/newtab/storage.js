@@ -112,12 +112,16 @@ export function loadAppData(state) {
         STORAGE_KEYS.profiles,
         STORAGE_KEYS.syncProfile,
         STORAGE_KEYS.deletedMap,
-        STORAGE_KEYS.deletedGroupsMap
+        STORAGE_KEYS.deletedGroupsMap,
+        STORAGE_KEYS.groupsCreatedMap
       ],
       (result) => {
         state.profileId = result[STORAGE_KEYS.syncProfile] || DEFAULT_PROFILE_ID;
         state.deletedMap = normalizeDeletedMap(result[STORAGE_KEYS.deletedMap]);
         state.deletedGroupsMap = normalizeDeletedMap(result[STORAGE_KEYS.deletedGroupsMap]);
+        // Same TTL as tombstones: a creation stamp only matters while a tombstone
+        // for that name exists, and both expire together.
+        state.groupsCreatedMap = normalizeDeletedMap(result[STORAGE_KEYS.groupsCreatedMap]);
 
         if (result[STORAGE_KEYS.links] && result[STORAGE_KEYS.links].length > 0) {
           state.links = normalizeLinks(result[STORAGE_KEYS.links]);
@@ -150,7 +154,9 @@ export function loadAppData(state) {
   });
 }
 
-export function saveAppData(state) {
+let writeSeq = 0;
+
+export function saveAppData(state, writerId = '') {
   const profiles = Object.assign({}, state.profiles || {});
   profiles[state.profileId || DEFAULT_PROFILE_ID] = getProfileFromState(state);
 
@@ -165,7 +171,9 @@ export function saveAppData(state) {
         [STORAGE_KEYS.profiles]: profiles,
         [STORAGE_KEYS.syncProfile]: state.profileId || DEFAULT_PROFILE_ID,
         [STORAGE_KEYS.deletedMap]: state.deletedMap || {},
-        [STORAGE_KEYS.deletedGroupsMap]: state.deletedGroupsMap || {}
+        [STORAGE_KEYS.deletedGroupsMap]: state.deletedGroupsMap || {},
+        [STORAGE_KEYS.groupsCreatedMap]: state.groupsCreatedMap || {},
+        [STORAGE_KEYS.lastWriter]: { id: writerId, seq: (writeSeq += 1) }
       },
       () => {
         state.profiles = profiles;

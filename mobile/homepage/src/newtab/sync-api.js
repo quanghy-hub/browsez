@@ -51,7 +51,8 @@ export function buildExportData(state, baseRevision = null) {
       settings: state.settings
     },
     deletedMap: state.deletedMap || {},
-    deletedGroupsMap: state.deletedGroupsMap || {}
+    deletedGroupsMap: state.deletedGroupsMap || {},
+    groupsCreatedMap: state.groupsCreatedMap || {}
   };
 }
 
@@ -69,6 +70,16 @@ export function mergeDeletedMaps(...maps) {
 }
 
 /**
+ * A group name is alive unless its newest tombstone is at least as new as its
+ * newest (re)creation. Lets a deleted/renamed-away name be used again.
+ */
+export function isGroupAlive(groupName, deletedGroupsMap = {}, groupsCreatedMap = {}) {
+  const deletedAt = deletedGroupsMap?.[groupName];
+  if (!deletedAt) return true;
+  return !(deletedAt >= (groupsCreatedMap?.[groupName] || 0));
+}
+
+/**
  * Merges the remote state with local changes before pushing.
  *
  * - New links/groups from either side are added (additive merge).
@@ -81,13 +92,15 @@ export function mergeLocalAddsIntoRemote(remote, localState) {
   const localLinks = Array.isArray(localState?.links) ? localState.links : [];
   const deletedMap = mergeDeletedMaps(remote?.deletedMap, localState?.deletedMap);
   const deletedGroupsMap = mergeDeletedMaps(remote?.deletedGroupsMap, localState?.deletedGroupsMap);
+  const groupsCreatedMap = mergeDeletedMaps(remote?.groupsCreatedMap, localState?.groupsCreatedMap);
 
   const isDeleted = (link) => {
     const ts = deletedMap[link?._id];
     return ts != null && (!link?.updatedAt || ts >= link.updatedAt);
   };
 
-  const isGroupDeleted = (groupName) => Boolean(deletedGroupsMap[groupName]);
+  const isGroupDeleted = (groupName) =>
+    !isGroupAlive(groupName, deletedGroupsMap, groupsCreatedMap);
 
   const remoteById = new Map(
     remoteLinks.filter((link) => link?._id && !isDeleted(link)).map((link) => [link._id, link])
@@ -146,7 +159,72 @@ export function mergeLocalAddsIntoRemote(remote, localState) {
       list: mergedGroups
     },
     deletedMap,
-    deletedGroupsMap
+    deletedGroupsMap,
+    groupsCreatedMap
+  };
+}
+
+/**
+ * Builds the state that makes a backup snapshot win everywhere ("Restore A/B"):
+ * the snapshot replaces local data instead of being merged into it.
+ *
+ * Restored links get a fresh `updatedAt` so they beat any newer tombstone, every
+ * link/group that is not in the snapshot (locally or in the cloud) gets a fresh
+ * tombstone, and restored group names get a fresh creation stamp.
+ */
+export function buildRestoredState(snapshot, { local = {}, cloud = {}, now = Date.now() } = {}) {
+  const source = snapshot && typeof snapshot === 'object' ? snapshot : {};
+  const links = (Array.isArray(source.links) ? source.links : [])
+    .filter((link) => link && typeof link === 'object' && link._id)
+    .map((link) => ({ ...link, updatedAt: now }));
+  const keptIds = new Set(links.map((link) => link._id));
+
+  const deletedMap = mergeDeletedMaps(source.deletedMap, local.deletedMap, cloud.deletedMap);
+  keptIds.forEach((id) => delete deletedMap[id]);
+  [local.links, cloud.links].forEach((list) => {
+    (Array.isArray(list) ? list : []).forEach((link) => {
+      if (link?._id && !keptIds.has(link._id)) deletedMap[link._id] = now;
+    });
+  });
+
+  const groupList = (Array.isArray(source.groups?.list) ? source.groups.list : []).filter(
+    (name) => typeof name === 'string' && name
+  );
+  links.forEach((link) => {
+    if (typeof link.parent === 'string' && link.parent && !groupList.includes(link.parent)) {
+      groupList.push(link.parent);
+    }
+  });
+  const keptGroups = new Set(groupList);
+
+  const deletedGroupsMap = mergeDeletedMaps(
+    source.deletedGroupsMap,
+    local.deletedGroupsMap,
+    cloud.deletedGroupsMap
+  );
+  const groupsCreatedMap = mergeDeletedMaps(
+    source.groupsCreatedMap,
+    local.groupsCreatedMap,
+    cloud.groupsCreatedMap
+  );
+  keptGroups.forEach((name) => {
+    groupsCreatedMap[name] = Math.max(now, (deletedGroupsMap[name] || 0) + 1);
+  });
+  [local.groups?.list, cloud.groups?.list].forEach((list) => {
+    (Array.isArray(list) ? list : []).forEach((name) => {
+      if (typeof name === 'string' && name && !keptGroups.has(name)) {
+        deletedGroupsMap[name] = Math.max(now, (groupsCreatedMap[name] || 0) + 1);
+      }
+    });
+  });
+
+  return {
+    links,
+    groups: { list: groupList },
+    profiles: source.profiles && typeof source.profiles === 'object' ? source.profiles : {},
+    deletedMap,
+    deletedGroupsMap,
+    groupsCreatedMap
   };
 }
 

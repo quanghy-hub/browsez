@@ -19,7 +19,7 @@ const CONFIG_PATH = path.resolve(__dirname, 'sync-config.json');
 
 const isUnlinkMode = process.argv.includes('--unlink');
 
-function runSymlink() {
+async function runSymlink() {
   if (!fs.existsSync(CONFIG_PATH)) {
     console.error(`✘ Không tìm thấy file cấu hình: ${CONFIG_PATH}`);
     process.exit(1);
@@ -42,7 +42,9 @@ function runSymlink() {
       }
     }
     console.log('Đang chạy sync để khôi phục file...');
-    import('./sync.mjs');
+    // sync.mjs only self-runs when invoked directly, so call its export.
+    const { runSync } = await import('./sync.mjs');
+    runSync();
     return;
   }
 
@@ -93,4 +95,7 @@ function runSymlink() {
   console.log(`\n🎉 Hoàn thành chuyển đổi! Đã tạo/cập nhật ${symlinkCount} symlink(s).`);
 }
 
-runSymlink();
+runSymlink().catch((error) => {
+  console.error(`✘ ${error.message}`);
+  process.exitCode = 1;
+});

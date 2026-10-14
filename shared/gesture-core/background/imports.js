@@ -35,7 +35,6 @@
         '/background/api-service-registry.js',
         '/shared/offline-store.js',
         '/background/offline-translation.js',
-        '/background/edge-tts.js',
         '/background/message-handlers.js'
     ]);
 })();

@@ -92,15 +92,25 @@ test("cloudflarePush uploads an end-to-end encrypted payload", async () => {
 
   const sent = harness.putCalls[0].profile;
   assert.equal(sent.sites, undefined);
-  assert.ok(sent.encrypted && sent.encrypted.startsWith("enc:v1:"));
+  assert.ok(sent.encrypted && sent.encrypted.startsWith("enc:v3:k."));
 
   const decrypted = await harness.call(
-    `decryptSyncPayload(${JSON.stringify(sent.encrypted)})`,
+    `decryptSyncPayload(${JSON.stringify(sent.encrypted)}, { profileId: "macos" })`,
   );
   assert.deepEqual(JSON.parse(decrypted), {
     sites: [],
     settings: { siteVolumes: {} },
+    syncSeq: 1,
   });
+
+  // The envelope is bound to its profile: the server cannot move it.
+  await assert.rejects(
+    () =>
+      harness.call(
+        `decryptSyncPayload(${JSON.stringify(sent.encrypted)}, { profileId: "mobile" })`,
+      ),
+    /Could not decrypt/,
+  );
 });
 
 test("cloudflarePush refuses to overwrite a newer cloud profile without force", async () => {
@@ -228,7 +238,6 @@ test("worker preserves site volume settings through PUT and GET", async () => {
     "Content-Type": "application/json",
   };
   const profile = {
-    sites: [],
     settings: { siteVolumes: { "quiet.example": 10 } },
   };
 

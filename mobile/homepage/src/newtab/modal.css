@@ -241,3 +241,15 @@
 #modal-save:hover {
   background: #388bfd;
 }
+
+.modal .settings-field-label {
+  display: block;
+  margin-bottom: 12px;
+  font-size: 12px;
+  color: #8b949e;
+  font-weight: 500;
+}
+
+.modal:focus {
+  outline: none;
+}

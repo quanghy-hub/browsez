@@ -1,18 +1,46 @@
 import { DEFAULT_PROFILE_ID } from '../shared/constants/home-defaults.js';
 import { STORAGE_KEYS } from '../shared/constants/storage-keys.js';
+import { getFaviconCacheKey } from '../shared/utils/link-utils.js';
 import {
   getProfileFromState,
   loadAppData,
   normalizeLinks,
   normalizeProfile,
+  normalizeSettings,
   saveAppData
 } from './storage.js';
-import { mergeDeletedMaps, mergeLocalAddsIntoRemote } from './sync-api.js';
+import {
+  buildRestoredState,
+  isGroupAlive,
+  mergeDeletedMaps,
+  mergeLocalAddsIntoRemote
+} from './sync-api.js';
 import { saveSyncPending } from './cloudflare-sync.js';
 
-const FAVICON_CACHE_MAX_CHARS = 2_500_000; // keep storage.local writes well under quota
+// Favicon entries are stored one key per icon and written in small batches so
+// a new icon never rewrites (or broadcasts to every open tab) the whole cache.
+const FAVICON_WRITE_DELAY_MS = 400;
+const FAVICON_GC_INTERVAL_MS = 1000 * 60 * 60 * 24;
 // The UI relies on at least one pinned + one unpinned group to stay navigable.
 const MIN_GROUP_COUNT = 2;
+
+function createWriterId() {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function faviconStorageKey(key) {
+  return STORAGE_KEYS.faviconEntryPrefix + key;
+}
+
+// Firefox may cache a remote Google URL (no host permission to read the bytes)
+// or Google's placeholder globe; drop those so they are fetched again.
+function isStaleFirefoxFavicon(entry) {
+  return (
+    typeof entry?.dataUrl === 'string' &&
+    (entry.dataUrl.includes('google.com/s2/favicons') ||
+      entry.dataUrl.includes('iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9h'))
+  );
+}
 
 export class StateStore {
   constructor() {
@@ -25,9 +53,13 @@ export class StateStore {
     this.faviconCache = {};
     this.deletedMap = {};
     this.deletedGroupsMap = {};
-    this.suppressStorageSync = false;
+    this.groupsCreatedMap = {};
+    // Identifies this tab's own app-data writes in chrome.storage.onChanged.
+    this.writerId = createWriterId();
     this.isEditMode = false;
     this.syncRevision = null;
+    this.dirtyFaviconKeys = new Set();
+    this.faviconWriteTimer = null;
 
     // Callbacks to notify UI coordinator
     this.onRender = () => {};
@@ -53,47 +85,73 @@ export class StateStore {
       this.selectedGroup = state.selectedGroup;
       this.deletedMap = state.deletedMap || {};
       this.deletedGroupsMap = state.deletedGroupsMap || {};
+      this.groupsCreatedMap = state.groupsCreatedMap || {};
     });
   }
 
+  getFaviconKeysForLinks() {
+    return [...new Set(this.links.map((link) => getFaviconCacheKey(link.url)).filter(Boolean))];
+  }
+
+  /**
+   * Loads only the favicon entries of the current links (one storage key per
+   * icon) and migrates the legacy single-blob cache once.
+   */
   loadFaviconCache() {
+    const keys = this.getFaviconKeysForLinks();
     return new Promise((resolve) => {
-      chrome.storage.local.get([STORAGE_KEYS.faviconCache], (result) => {
-        const cache = result[STORAGE_KEYS.faviconCache] || {};
-        let modified = false;
-        for (const [key, entry] of Object.entries(cache)) {
-          if (!entry) continue;
-          if (
-            typeof entry.dataUrl === 'string' &&
-            (entry.dataUrl.includes('google.com/s2/favicons') ||
-              entry.dataUrl.includes('iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9h'))
-          ) {
-            delete cache[key];
-            modified = true;
+      chrome.storage.local.get(
+        [STORAGE_KEYS.faviconCache, ...keys.map(faviconStorageKey)],
+        (result) => {
+          const cache = {};
+          const stale = [];
+          keys.forEach((key) => {
+            const entry = result?.[faviconStorageKey(key)];
+            if (!entry || typeof entry !== 'object') return;
+            if (isStaleFirefoxFavicon(entry)) stale.push(faviconStorageKey(key));
+            else cache[key] = entry;
+          });
+          if (stale.length) chrome.storage.local.remove(stale);
+          const legacy = result?.[STORAGE_KEYS.faviconCache];
+          if (legacy && typeof legacy === 'object') {
+            this.migrateLegacyFaviconCache(legacy, cache, new Set(keys));
           }
+          this.faviconCache = cache;
+          resolve();
         }
-        this.faviconCache = cache;
-        if (modified) {
-          this.persistFaviconCache();
-        }
-        resolve();
-      });
+      );
+    });
+  }
+
+  migrateLegacyFaviconCache(legacy, cache, liveKeys) {
+    const entries = {};
+    Object.entries(legacy).forEach(([key, entry]) => {
+      if (!liveKeys.has(key) || !entry || typeof entry !== 'object') return;
+      if (isStaleFirefoxFavicon(entry)) return;
+      entries[faviconStorageKey(key)] = entry;
+      if (!cache[key]) cache[key] = entry;
+    });
+    // Drop the blob first so the copy never needs twice the quota; entries that
+    // fail to land are simply fetched again.
+    chrome.storage.local.remove(STORAGE_KEYS.faviconCache, () => {
+      if (Object.keys(entries).length) chrome.storage.local.set(entries);
     });
   }
 
   saveData(options = {}) {
-    this.suppressStorageSync = true;
-    saveAppData({
-      links: this.links,
-      groups: this.groups,
-      settings: this.settings,
-      profiles: this.profiles,
-      profileId: this.profileId,
-      deletedMap: this.deletedMap,
-      deletedGroupsMap: this.deletedGroupsMap
-    }).finally(() => {
-      this.suppressStorageSync = false;
-    });
+    saveAppData(
+      {
+        links: this.links,
+        groups: this.groups,
+        settings: this.settings,
+        profiles: this.profiles,
+        profileId: this.profileId,
+        deletedMap: this.deletedMap,
+        deletedGroupsMap: this.deletedGroupsMap,
+        groupsCreatedMap: this.groupsCreatedMap
+      },
+      this.writerId
+    );
     if (!options.skipAutoSync) {
       // Remember that the cloud may be stale until a push confirms otherwise,
       // so a reload/kill before the debounce fires cannot silently lose edits.
@@ -102,28 +160,133 @@ export class StateStore {
     }
   }
 
-  persistFaviconCache() {
-    chrome.storage.local.set({ [STORAGE_KEYS.faviconCache]: this.faviconCache }, () => {
-      if (!chrome.runtime?.lastError) return;
-      // Quota exceeded (or another write error): evict the oldest entries and retry once.
-      this.pruneFaviconCache(FAVICON_CACHE_MAX_CHARS / 2);
-      chrome.storage.local.set({ [STORAGE_KEYS.faviconCache]: this.faviconCache }, () => {});
+  /** Queues a batched write of one favicon entry (or of every entry if no key). */
+  persistFaviconCache(key) {
+    if (key) this.dirtyFaviconKeys.add(key);
+    else Object.keys(this.faviconCache).forEach((cacheKey) => this.dirtyFaviconKeys.add(cacheKey));
+    if (this.faviconWriteTimer) return;
+    this.faviconWriteTimer = setTimeout(() => this.flushFaviconWrites(), FAVICON_WRITE_DELAY_MS);
+  }
+
+  flushFaviconWrites() {
+    clearTimeout(this.faviconWriteTimer);
+    this.faviconWriteTimer = null;
+    if (!this.dirtyFaviconKeys.size) return;
+
+    const updates = {};
+    const removals = [];
+    this.dirtyFaviconKeys.forEach((key) => {
+      const entry = this.faviconCache[key];
+      if (entry) updates[faviconStorageKey(key)] = entry;
+      else removals.push(faviconStorageKey(key));
+    });
+    this.dirtyFaviconKeys.clear();
+
+    if (removals.length) chrome.storage.local.remove(removals);
+    if (Object.keys(updates).length) {
+      chrome.storage.local.set(updates, () => {
+        // Quota exceeded: drop icons of links that no longer exist.
+        if (chrome.runtime?.lastError) this.collectFaviconGarbage({ force: true });
+      });
+    }
+  }
+
+  clearFaviconCache() {
+    this.faviconCache = {};
+    this.dirtyFaviconKeys.clear();
+    clearTimeout(this.faviconWriteTimer);
+    this.faviconWriteTimer = null;
+    chrome.storage.local.get(null, (all) => {
+      const keys = Object.keys(all || {}).filter((key) =>
+        key.startsWith(STORAGE_KEYS.faviconEntryPrefix)
+      );
+      chrome.storage.local.remove([...keys, STORAGE_KEYS.faviconCache]);
     });
   }
 
-  pruneFaviconCache(maxChars = FAVICON_CACHE_MAX_CHARS) {
-    const cache = this.faviconCache || {};
-    const size = () => JSON.stringify(cache).length;
-    if (size() <= maxChars) return;
+  /** Removes cached icons of deleted links; runs at most once a day unless forced. */
+  collectFaviconGarbage({ force = false } = {}) {
+    chrome.storage.local.get([STORAGE_KEYS.faviconGcAt], (meta) => {
+      const lastRun = Number(meta?.[STORAGE_KEYS.faviconGcAt]) || 0;
+      if (!force && Date.now() - lastRun < FAVICON_GC_INTERVAL_MS) return;
 
-    const entries = Object.entries(cache)
-      .filter(([, entry]) => entry && Number.isFinite(entry.updatedAt))
-      .sort((a, b) => a[1].updatedAt - b[1].updatedAt);
+      chrome.storage.local.get(null, (all) => {
+        const live = new Set(this.getFaviconKeysForLinks().map(faviconStorageKey));
+        const stale = Object.keys(all || {}).filter(
+          (key) => key.startsWith(STORAGE_KEYS.faviconEntryPrefix) && !live.has(key)
+        );
+        if (stale.length) chrome.storage.local.remove(stale);
+        chrome.storage.local.set({ [STORAGE_KEYS.faviconGcAt]: Date.now() });
+      });
+    });
+  }
 
-    for (const [key] of entries) {
-      delete cache[key];
-      if (size() <= maxChars) break;
+  /**
+   * Applies app-data written by another tab. Tombstone maps are merged (never
+   * replaced) so a stale tab cannot drop another tab's deletions on its next
+   * save. Returns true when the visible state changed.
+   */
+  applyExternalChanges(changes) {
+    if (!changes || typeof changes !== 'object') return false;
+    if (changes[STORAGE_KEYS.lastWriter]?.newValue?.id === this.writerId) return false;
+
+    const valueOf = (key) => changes[key]?.newValue;
+    let changed = false;
+    let shouldApplyActiveProfile = false;
+
+    Object.keys(changes).forEach((key) => {
+      if (!key.startsWith(STORAGE_KEYS.faviconEntryPrefix)) return;
+      const cacheKey = key.slice(STORAGE_KEYS.faviconEntryPrefix.length);
+      const entry = valueOf(key);
+      if (entry) this.faviconCache[cacheKey] = entry;
+      else delete this.faviconCache[cacheKey];
+    });
+
+    if (changes[STORAGE_KEYS.links]) {
+      this.links = normalizeLinks(valueOf(STORAGE_KEYS.links) || []);
+      changed = true;
     }
+    if (changes[STORAGE_KEYS.groups]) {
+      this.groups = Object.assign({}, this.groups, valueOf(STORAGE_KEYS.groups) || {});
+      shouldApplyActiveProfile = true;
+    }
+    if (changes[STORAGE_KEYS.settings]) {
+      this.settings = normalizeSettings(valueOf(STORAGE_KEYS.settings));
+      changed = true;
+    }
+    if (changes[STORAGE_KEYS.profiles]) {
+      this.profiles = valueOf(STORAGE_KEYS.profiles) || this.profiles;
+      shouldApplyActiveProfile = true;
+    }
+    if (changes[STORAGE_KEYS.syncProfile]) {
+      this.profileId = valueOf(STORAGE_KEYS.syncProfile) || this.profileId;
+      shouldApplyActiveProfile = true;
+    }
+    if (changes[STORAGE_KEYS.deletedMap]) {
+      this.deletedMap = mergeDeletedMaps(this.deletedMap, valueOf(STORAGE_KEYS.deletedMap));
+    }
+    if (changes[STORAGE_KEYS.deletedGroupsMap]) {
+      this.deletedGroupsMap = mergeDeletedMaps(
+        this.deletedGroupsMap,
+        valueOf(STORAGE_KEYS.deletedGroupsMap)
+      );
+    }
+    if (changes[STORAGE_KEYS.groupsCreatedMap]) {
+      this.groupsCreatedMap = mergeDeletedMaps(
+        this.groupsCreatedMap,
+        valueOf(STORAGE_KEYS.groupsCreatedMap)
+      );
+    }
+    const revision = valueOf(STORAGE_KEYS.syncRevision);
+    if (changes[STORAGE_KEYS.syncRevision] && Number.isSafeInteger(revision)) {
+      this.syncRevision = revision;
+    }
+
+    if (shouldApplyActiveProfile) {
+      this.applyActiveProfileToGroups();
+      changed = true;
+    }
+    return changed;
   }
 
   persistCurrentProfile() {
@@ -221,10 +384,24 @@ export class StateStore {
   recordDeletedGroups(...groupNames) {
     const now = Date.now();
     groupNames.filter(Boolean).forEach((groupName) => {
-      if (!this.deletedGroupsMap[groupName]) {
-        this.deletedGroupsMap[groupName] = now;
-      }
+      // Always newer than the name's last creation, even with clock skew.
+      this.deletedGroupsMap[groupName] = Math.max(now, (this.groupsCreatedMap[groupName] || 0) + 1);
     });
+  }
+
+  /**
+   * Stamps group names as (re)created so an older tombstone for the same name
+   * (e.g. rename Work → Job → Work) no longer hides the group.
+   */
+  recordCreatedGroups(...groupNames) {
+    const now = Date.now();
+    groupNames.filter(Boolean).forEach((groupName) => {
+      this.groupsCreatedMap[groupName] = Math.max(now, (this.deletedGroupsMap[groupName] || 0) + 1);
+    });
+  }
+
+  isGroupAlive(groupName) {
+    return isGroupAlive(groupName, this.deletedGroupsMap, this.groupsCreatedMap);
   }
 
   setEditMode(nextValue) {
@@ -259,6 +436,50 @@ export class StateStore {
 
     this.saveData();
     this.onRender();
+  }
+
+  /** Keyboard reordering: moves a link one slot within its group. */
+  moveLink(linkId, delta) {
+    const link = this.links.find((item) => item._id === linkId);
+    if (!link) return false;
+    const siblings = this.getLinksForGroup(link.parent);
+    const index = siblings.indexOf(link);
+    const next = index + delta;
+    if (index === -1 || next < 0 || next >= siblings.length) return false;
+
+    siblings.splice(index, 1);
+    siblings.splice(next, 0, link);
+    siblings.forEach((item, order) => {
+      item.order = order;
+    });
+    this.saveData();
+    this.onRender();
+    return true;
+  }
+
+  /** Keyboard reordering: moves a group tab (or pinned group) one slot. */
+  moveGroup(groupName, delta) {
+    const pinned = this.groups.pinned || [];
+    if (pinned.includes(groupName)) {
+      const index = pinned.indexOf(groupName);
+      const next = index + delta;
+      if (next < 0 || next >= pinned.length) return false;
+      [pinned[index], pinned[next]] = [pinned[next], pinned[index]];
+    } else {
+      const visible = this.groups.list.filter((name) => !pinned.includes(name));
+      const index = visible.indexOf(groupName);
+      const next = index + delta;
+      if (index === -1 || next < 0 || next >= visible.length) return false;
+      const from = this.groups.list.indexOf(groupName);
+      const to = this.groups.list.indexOf(visible[next]);
+      [this.groups.list[from], this.groups.list[to]] = [
+        this.groups.list[to],
+        this.groups.list[from]
+      ];
+    }
+    this.saveData();
+    this.onRender();
+    return true;
   }
 
   reorderGroup(draggedName, targetName) {
@@ -338,6 +559,7 @@ export class StateStore {
     const target = this.links.find((l) => l._id === linkId);
     if (!target) return;
 
+    const snapshot = { ...target };
     this.deletedMap[linkId] = Date.now();
     this.links = this.links.filter((l) => l._id !== linkId);
     const sameGroup = this.getLinksForGroup(target.parent);
@@ -346,6 +568,31 @@ export class StateStore {
     });
     this.saveData();
     this.onRender();
+    return snapshot;
+  }
+
+  /** Undo for deleteLink: re-adds the link newer than its tombstone. */
+  restoreLink(snapshot) {
+    if (!snapshot?._id || this.links.some((link) => link._id === snapshot._id)) return false;
+    delete this.deletedMap[snapshot._id];
+
+    const parent = this.groups.list.includes(snapshot.parent)
+      ? snapshot.parent
+      : this.selectedGroup || this.groups.list[0];
+    const link = { ...snapshot, parent, updatedAt: Date.now() };
+    const siblings = this.getLinksForGroup(parent);
+    const position = Math.min(
+      Number.isInteger(snapshot.order) ? snapshot.order : siblings.length,
+      siblings.length
+    );
+    siblings.splice(position, 0, link);
+    siblings.forEach((item, order) => {
+      item.order = order;
+    });
+    this.links.push(link);
+    this.saveData();
+    this.onRender();
+    return true;
   }
 
   applyImportedState(imported) {
@@ -353,8 +600,9 @@ export class StateStore {
 
     this.deletedMap = mergeDeletedMaps(this.deletedMap, imported.deletedMap);
     this.deletedGroupsMap = mergeDeletedMaps(this.deletedGroupsMap, imported.deletedGroupsMap);
+    this.groupsCreatedMap = mergeDeletedMaps(this.groupsCreatedMap, imported.groupsCreatedMap);
 
-    const isGroupDeleted = (groupName) => Boolean(this.deletedGroupsMap[groupName]);
+    const isGroupDeleted = (groupName) => !this.isGroupAlive(groupName);
 
     // Use additive merge for links/groups so a pull never clobbers local
     // edits that have not yet been pushed (e.g. offline group creation on
@@ -366,13 +614,15 @@ export class StateStore {
           links: Array.isArray(imported.links) ? imported.links : this.links,
           groups: imported.groups || this.groups,
           deletedMap: this.deletedMap,
-          deletedGroupsMap: this.deletedGroupsMap
+          deletedGroupsMap: this.deletedGroupsMap,
+          groupsCreatedMap: this.groupsCreatedMap
         },
         {
           links: this.links,
           groups: this.groups,
           deletedMap: this.deletedMap,
-          deletedGroupsMap: this.deletedGroupsMap
+          deletedGroupsMap: this.deletedGroupsMap,
+          groupsCreatedMap: this.groupsCreatedMap
         }
       );
 
@@ -393,6 +643,43 @@ export class StateStore {
     const activeProfile = normalizeProfile(
       this.profiles[this.profileId],
       imported.groups || this.groups,
+      this.settings
+    );
+    this.profiles[this.profileId] = activeProfile;
+    this.groups.pinned = [...activeProfile.pinned];
+    this.groups.selected = activeProfile.selected;
+    this.settings = activeProfile.settings;
+    this.selectedGroup = this.groups.selected;
+  }
+
+  /**
+   * Restore A/B: the backup snapshot replaces local state (no merge), and
+   * tombstones/stamps are set so the restored data also wins on the cloud and
+   * on every other device.
+   */
+  replaceWithSnapshot(snapshot, cloud = {}) {
+    if (!snapshot || typeof snapshot !== 'object') return;
+    const restored = buildRestoredState(snapshot, {
+      local: {
+        links: this.links,
+        groups: this.groups,
+        deletedMap: this.deletedMap,
+        deletedGroupsMap: this.deletedGroupsMap,
+        groupsCreatedMap: this.groupsCreatedMap
+      },
+      cloud
+    });
+
+    this.links = normalizeLinks(restored.links);
+    this.groups = { ...this.groups, list: restored.groups.list };
+    this.deletedMap = restored.deletedMap;
+    this.deletedGroupsMap = restored.deletedGroupsMap;
+    this.groupsCreatedMap = restored.groupsCreatedMap;
+    this.profiles = Object.assign({}, this.profiles, restored.profiles);
+
+    const activeProfile = normalizeProfile(
+      this.profiles[this.profileId],
+      { ...this.groups, ...(snapshot.groups || {}), list: this.groups.list },
       this.settings
     );
     this.profiles[this.profileId] = activeProfile;

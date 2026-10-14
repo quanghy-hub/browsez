@@ -42,8 +42,6 @@
             if (!detector.isDetectableVideo(preferredVideo)) return;
             if (!detector.isVideoActivelyPlaying(preferredVideo)) return;
 
-            // isVideoAutoSyncCandidate requires implementation!
-            // Wait, isVideoAutoSyncCandidate is in helpers.js. Let's move it to detector.js.
             if (!detector.isVideoAutoSyncCandidate?.(preferredVideo, { referenceRect: getFloatingSyncReferenceRect() })) return;
 
             const now = performance.now();
@@ -67,14 +65,13 @@
             window.setTimeout(() => syncFloatingWithPlayingDirectVideo(video), 80);
         };
 
+        // Event-driven only: play/playing (captured on window) is the sole trigger, so no periodic
+        // DOM walk runs while the page is idle.
         const bindEvents = () => {
             ['play', 'playing'].forEach((eventName) => {
                 window.addEventListener(eventName, onDirectVideoPlayback, true);
                 ctx.cleanup.push(() => window.removeEventListener(eventName, onDirectVideoPlayback, true));
             });
-
-            const autoSyncTimer = window.setInterval(() => syncFloatingWithPlayingDirectVideo(), 750);
-            ctx.cleanup.push(() => window.clearInterval(autoSyncTimer));
 
             return {
                 syncFloatingWithPlayingDirectVideo

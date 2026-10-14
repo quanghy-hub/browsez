@@ -660,181 +660,150 @@ async function runAllTests() {
         assert.equal(state.consumedWordCount, 10);
     });
 
-    runTest('youtubeSubtitles tts: hook đọc phụ đề qua Web Speech API', () => {
-        const managerSource = fs.readFileSync(path.resolve(__dirname, '..', 'content/youtube-subtitles/caption-manager.js'), 'utf8');
-        const controllerSource = fs.readFileSync(path.resolve(__dirname, '..', 'content/youtube-subtitles/controller.js'), 'utf8');
-        const schemaSource = fs.readFileSync(path.resolve(__dirname, '..', 'shared/config-schema.js'), 'utf8');
-
-        // Chỉ đọc nhánh dịch thành công; cancel khi tua/tắt
-        assert.match(managerSource, /speaker\?\.enqueue\?\.\(translated\)/);
-        assert.match(controllerSource, /createSpeaker\(\{ settings/);
-        assert.match(controllerSource, /speaker\.cancel\(\)/);
-        assert.match(schemaSource, /ttsEnabled:\s*false/);
-        // Engine nạp dạng classic script đã biến đổi (không dùng dynamic import)
-        const globalLib = fs.readFileSync(path.resolve(__dirname, '..', 'offscreen/vendor/transformers.global.js'), 'utf8');
-        assert.match(globalLib, /window\.transformers=Object\.assign/);
-    });
-
-    await runTest('edge-tts: ưu tiên offscreen (Chromium) và gọi trực tiếp trong background (Firefox)', async () => {
-        const edgeSource = fs.readFileSync(path.resolve(__dirname, '..', 'background/edge-tts.js'), 'utf8');
-
-        function makeTts(store, { withDocument = false } = {}) {
-            const ctx = {
-                console: { log() {}, warn() {}, debug() {}, error() {} },
-                crypto: globalThis.crypto,
-                btoa: globalThis.btoa,
-                atob: globalThis.atob,
-                TextEncoder,
-                Uint8Array,
-                WebSocket: function () {},
-                setTimeout,
-                clearTimeout
-            };
-            if (withDocument) {
-                ctx.document = {};
-            }
-            ctx.globalThis = ctx;
-            ctx.GestureExtension = { shared: { offlineStore: store } };
-            vm.runInNewContext(edgeSource, ctx);
-            return ctx.GestureExtension.background.edgeTts;
-        }
-
-        // Chromium: offscreen chạy được → trả audio từ offscreen, KHÔNG đụng WebSocket.
-        let swTouched = false;
-        const viaOffscreen = makeTts({
-            offscreenTtsSupported: () => true,
-            ensureOffscreen: async () => {},
-            sendToEngine: async () => ({ ok: true, result: { audioBase64: 'OFFSCREEN', format: 'mp3' } })
-        });
-        viaOffscreen.synthesize = async () => { swTouched = true; return { audioBase64: 'SW' }; };
-        const offscreenResult = await viaOffscreen.synthesizeWithFallback('xin chào các bạn', {});
-        assert.equal(offscreenResult.audioBase64, 'OFFSCREEN');
-        assert.equal(swTouched, false);
-
-        // Firefox MV3 event page: không có offscreen API nhưng có document →
-        // gọi Edge TRỰC TIẾP trong background (document context nên rule UA áp dụng).
-        const firefox = makeTts({ offscreenTtsSupported: () => false }, { withDocument: true });
-        let directCalled = false;
-        firefox.synthesize = async () => { directCalled = true; return { audioBase64: 'FIREFOX-DIRECT', format: 'mp3' }; };
-        const firefoxResult = await firefox.synthesizeWithFallback('xin chào', {});
-        assert.equal(firefoxResult.audioBase64, 'FIREFOX-DIRECT');
-        assert.equal(directCalled, true);
-
-        // Không offscreen, không document (môi trường lạ) → báo lỗi rõ ràng.
-        const unsupported = makeTts({ offscreenTtsSupported: () => false });
-        await assert.rejects(() => unsupported.synthesizeWithFallback('xin chào', {}), /không hỗ trợ Edge TTS/);
-    });
-
-    await runTest('tts speaker: prefetch tổng hợp trước và enqueue dùng lại cache (không gọi lại)', async () => {
-        const ttsSource = fs.readFileSync(path.resolve(__dirname, '..', 'content/youtube-subtitles/tts.js'), 'utf8');
-        const synthCalls = [];
-        const ctx = {
-            console: { log() {}, warn() {}, error() {}, debug() {} },
-            setTimeout,
-            clearTimeout,
-            atob: (s) => Buffer.from(s, 'base64').toString('binary'),
-            btoa: (s) => Buffer.from(s, 'binary').toString('base64'),
-            Uint8Array,
-            AudioContext: class {
-                constructor() { this.state = 'running'; this.destination = {}; }
-                decodeAudioData() { return Promise.resolve({ duration: 0.1 }); }
-                createBufferSource() {
-                    const node = { buffer: null, playbackRate: {}, connect() {}, start() {}, stop() {} };
-                    Object.defineProperty(node, 'onended', {
-                        set(fn) { node._fn = fn; setTimeout(() => fn && fn(), 5); },
-                        get() { return node._fn; }
-                    });
-                    return node;
-                }
-                resume() { return Promise.resolve(); }
-            },
-            document: { hidden: false, addEventListener() {}, querySelector() { return null; } }
-        };
+    await runTest('youtubeSubtitles translator: đổi ngôn ngữ đích không trả bản dịch cache của ngôn ngữ cũ', async () => {
+        const translatorSource = fs.readFileSync(path.resolve(__dirname, '..', 'content/youtube-subtitles/translator.js'), 'utf8');
+        const translateCoreSource = fs.readFileSync(path.resolve(__dirname, '..', 'shared/translate-core.js'), 'utf8');
+        const requests = [];
+        const ctx = { console: { log() {}, warn() {}, error() {} }, setTimeout, clearTimeout };
         ctx.globalThis = ctx;
         ctx.GestureExtension = {
             shared: {
                 messaging: {
-                    sendRuntimeMessage: (type, payload) => {
-                        synthCalls.push(payload.text);
-                        return new Promise((resolve) => setTimeout(() => resolve({ audioBase64: 'QQ==' }), 20));
+                    sendRuntimeMessage: async (type, payload) => {
+                        requests.push(payload.targetLanguage);
+                        return { translatedText: `${payload.targetLanguage}:${payload.text}` };
+                    }
+                }
+            }
+        };
+        vm.runInNewContext(translateCoreSource, ctx);
+        vm.runInNewContext(translatorSource, ctx);
+        const translator = ctx.GestureExtension.youtubeSubtitles.translator;
+        assert.equal((await translator.translateCaption('Hello', { targetLang: 'vi' })).text, 'vi:Hello');
+        assert.equal((await translator.translateCaption('Hello', { targetLang: 'vi' })).text, 'vi:Hello');
+        assert.equal(requests.length, 1);
+        assert.equal((await translator.translateCaption('Hello', { targetLang: 'ja' })).text, 'ja:Hello');
+        assert.equal(translator.hasCached('Hello'), true);
+        translator.setTargetLanguage('vi');
+        assert.equal(translator.hasCached('Hello'), false);
+    });
+
+    await runTest('offscreen engine: đang xử lý thì không hẹn đóng; rảnh đủ 5 phút thì báo service worker đóng document', async () => {
+        const source = fs.readFileSync(path.resolve(__dirname, '..', 'offscreen/engine.js'), 'utf8');
+        const timers = [];
+        const sent = [];
+        let listener = null;
+        const ctx = {
+            console: { log() {}, warn() {}, error() {} },
+            setTimeout: (fn, delay) => {
+                const timer = { fn, delay, cleared: false };
+                timers.push(timer);
+                return timer;
+            },
+            clearTimeout: (timer) => {
+                if (timer) timer.cleared = true;
+            },
+            chrome: {
+                runtime: {
+                    id: 'self-id',
+                    onMessage: {
+                        addListener: (fn) => {
+                            listener = fn;
+                        }
+                    },
+                    sendMessage: (message) => {
+                        sent.push(message);
+                        return Promise.resolve();
                     }
                 }
             },
-            youtubeSubtitles: {
-                TTS_DUCK_VOLUME: 0.15,
-                TTS_STALE_SECONDS: 8,
-                TTS_QUEUE_MAX: 2,
-                dom: { getCurrentVideo: () => ({ currentTime: 0, volume: 1 }) }
+            GestureExtension: {
+                shared: { offlineStore: { MODEL_CONFIG: {}, idbGet: async () => null, prepareAligned: () => null } }
             }
-        };
-        vm.runInNewContext(ttsSource, ctx);
-        const speaker = ctx.GestureExtension.youtubeSubtitles.createSpeaker({
-            settings: () => ({ ttsEnabled: true, ttsVoiceName: 'vi-VN-HoaiMyNeural' })
-        });
-
-        // Prefetch trùng text chỉ tổng hợp MỘT lần; enqueue sau đó dùng lại cache.
-        speaker.prefetch('Xin chào các bạn');
-        speaker.prefetch('Xin chào các bạn');
-        speaker.enqueue('Xin chào các bạn');
-        await new Promise((resolve) => setTimeout(resolve, 120));
-        assert.equal(synthCalls.length, 1);
-        assert.equal(synthCalls[0], 'Xin chào các bạn');
-    });
-
-    await runTest('tts speaker: sau khi tua (cancel) không phát audio tổng hợp của vị trí cũ', async () => {
-        const ttsSource = fs.readFileSync(path.resolve(__dirname, '..', 'content/youtube-subtitles/tts.js'), 'utf8');
-        const resolveSynth = [];
-        let playCount = 0;
-        const ctx = {
-            console: { log() {}, warn() {}, error() {}, debug() {} },
-            setTimeout,
-            clearTimeout,
-            atob: (s) => Buffer.from(s, 'base64').toString('binary'),
-            btoa: (s) => Buffer.from(s, 'binary').toString('base64'),
-            Uint8Array,
-            AudioContext: class {
-                constructor() { this.state = 'running'; this.destination = {}; }
-                decodeAudioData() { return Promise.resolve({ duration: 0.1 }); }
-                createBufferSource() {
-                    playCount += 1;
-                    const node = { buffer: null, playbackRate: {}, connect() {}, start() {}, stop() {} };
-                    Object.defineProperty(node, 'onended', {
-                        set(fn) { node._fn = fn; setTimeout(() => fn && fn(), 5); },
-                        get() { return node._fn; }
-                    });
-                    return node;
-                }
-                resume() { return Promise.resolve(); }
-            },
-            document: { hidden: false, addEventListener() {}, querySelector() { return null; } }
         };
         ctx.globalThis = ctx;
-        ctx.GestureExtension = {
-            shared: {
-                messaging: {
-                    sendRuntimeMessage: () => new Promise((resolve) => resolveSynth.push(resolve))
-                }
-            },
-            youtubeSubtitles: {
-                TTS_DUCK_VOLUME: 0.15,
-                TTS_STALE_SECONDS: 8,
-                TTS_QUEUE_MAX: 2,
-                dom: { getCurrentVideo: () => ({ currentTime: 0, volume: 1 }) }
+        vm.runInNewContext(source, ctx);
+        const activeIdle = () => timers.filter((t) => !t.cleared && t.delay === 5 * 60 * 1000);
+        // Content script không điều khiển được engine (không nhận, không trả lời).
+        assert.equal(
+            listener({ type: 'offline-engine/translate', pair: 'en-vi' }, { tab: { id: 1 } }, () => {}),
+            undefined
+        );
+        // Lệnh hợp lệ từ SW: đang xử lý → không đếm ngược đóng.
+        const replies = [];
+        const trustedMessage = { type: 'offline-engine/translate', pair: 'en-vi', payload: { text: 'x' } };
+        assert.equal(
+            listener(trustedMessage, { id: 'self-id' }, (r) => replies.push(r)),
+            true
+        );
+        assert.equal(activeIdle().length, 0);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        assert.equal(replies.length, 1);
+        assert.equal(replies[0].ok, false);
+        // Xong việc → hẹn đóng sau 5 phút; hết hạn thì báo service worker.
+        const idleTimer = activeIdle().pop();
+        assert.ok(idleTimer, 'phải hẹn đóng khi rảnh');
+        idleTimer.fn();
+        assert.equal(sent.length, 1);
+        assert.equal(sent[0].type, 'gesture-ext/offscreen-idle');
+    });
+
+    runTest('offline translation: engine.wasm và glue được pin sha256; removeModel dọn khoá ORT cũ và đóng offscreen; vendor đã bỏ', () => {
+        const source = fs.readFileSync(path.resolve(__dirname, '..', 'background/offline-translation.js'), 'utf8');
+        assert.match(source, /key: 'engine\.wasm'[\s\S]*?sha256: '492c78592c29362ba27c22e5bf1a6a1e70af46341af4089dcffdf99cee1527dc'/);
+        assert.match(source, /key: 'engine\.glue'[\s\S]*?sha256: 'c119d3af0995aae1747c904f8db8e49447144330e4c7bf0ace410a6a0e22edf0'/);
+        assert.doesNotMatch(source, /ort-wasm\.wasm/);
+        const removeBody = source.slice(source.indexOf('async function removeModel'), source.indexOf('async function tryTranslate'));
+        assert.match(removeBody, /LEGACY_KEYS/);
+        assert.match(removeBody, /closeOffscreenDocument/);
+        assert.equal(fs.existsSync(path.resolve(__dirname, '..', 'offscreen', 'vendor')), false);
+    });
+
+    runTest('inline-translate không đọc event.key.toLowerCase trực tiếp', () => {
+        const handlerSource = fs.readFileSync(path.resolve(__dirname, '..', 'content', 'inline-translate', 'event-handler.js'), 'utf8');
+        assert.doesNotMatch(handlerSource, /event\.key\.toLowerCase\(/);
+    });
+
+    await runTest('messageHandlers fetch-image: chặn scheme lạ, chỉ gửi cookie khi ảnh cùng origin với frame gửi yêu cầu', async () => {
+        const source = fs.readFileSync(path.resolve(__dirname, '..', 'background/message-handlers.js'), 'utf8');
+        const credentialsUsed = [];
+        const ctx = {
+            URL,
+            btoa: globalThis.btoa,
+            console: { log() {}, warn() {}, error() {} },
+            fetch: async (url, options) => {
+                credentialsUsed.push(options.credentials);
+                return {
+                    ok: true,
+                    status: 200,
+                    headers: { get: () => null },
+                    blob: async () => ({ type: 'image/png', size: 4, arrayBuffer: async () => new ArrayBuffer(4) })
+                };
             }
         };
-        vm.runInNewContext(ttsSource, ctx);
-        const speaker = ctx.GestureExtension.youtubeSubtitles.createSpeaker({
-            settings: () => ({ ttsEnabled: true, ttsVoiceName: 'vi-VN-HoaiMyNeural' })
-        });
+        ctx.globalThis = ctx;
+        ctx.GestureExtension = { background: {} };
+        vm.runInNewContext(source, ctx);
+        const handlers = ctx.GestureExtension.background.messageHandlers;
+        const fromPage = { tab: { id: 1, url: 'https://www.example.com/page' }, url: 'https://www.example.com/page' };
+        assert.equal((await handlers.handleFetchImageDataUrl({ url: 'file:///etc/passwd' }, fromPage)).ok, false);
+        assert.equal((await handlers.handleFetchImageDataUrl({ url: 'chrome-extension://abc/x.png' }, fromPage)).ok, false);
+        // Cùng origin với frame → gửi cookie. Khác subdomain, khác site (kể cả github.io) → không.
+        assert.equal((await handlers.handleFetchImageDataUrl({ url: 'https://www.example.com/a.png' }, fromPage)).ok, true);
+        assert.equal((await handlers.handleFetchImageDataUrl({ url: 'https://img.example.com/a.png' }, fromPage)).ok, true);
+        const otherSite = { tab: { id: 2 }, url: 'https://b.github.io/' };
+        assert.equal((await handlers.handleFetchImageDataUrl({ url: 'https://a.github.io/x.png' }, otherSite)).ok, true);
+        // iframe quảng cáo (origin khác) nằm trên trang www.example.com không mượn cookie của trang.
+        const adFrame = { tab: { id: 1, url: 'https://www.example.com/page' }, frameId: 3, url: 'https://ads.test/frame' };
+        assert.equal((await handlers.handleFetchImageDataUrl({ url: 'https://www.example.com/private.png' }, adFrame)).ok, true);
+        assert.deepEqual(credentialsUsed, ['include', 'omit', 'omit', 'omit']);
+    });
 
-        speaker.enqueue('đoạn cũ trước khi tua');
-        await new Promise((resolve) => setTimeout(resolve, 5));
-        // Tua trong lúc synthesis đang bay.
-        speaker.cancel();
-        // Synthesis cũ hoàn tất SAU khi tua → không được phát.
-        resolveSynth.forEach((resolve) => resolve({ audioBase64: 'QQ==' }));
-        await new Promise((resolve) => setTimeout(resolve, 40));
-        assert.equal(playCount, 0, 'audio đoạn cũ không được phát sau khi tua');
+    runTest('youtubeSubtitles: phím tắt ⌥T/Alt+T (không chiếm phím t của YouTube)', () => {
+        const pageEventsSource = fs.readFileSync(path.resolve(__dirname, '..', 'content/youtube-subtitles/page-events.js'), 'utf8');
+        assert.match(pageEventsSource, /event\.code === 'KeyT'/);
+        assert.match(pageEventsSource, /event\.altKey &&/);
+        assert.doesNotMatch(pageEventsSource, /event\.key\.toLowerCase\(\)/);
     });
 
     runTest('youtubeSubtitles: hỗ trợ caption fallback khi mobile YouTube không expose nút CC desktop', () => {
@@ -1132,23 +1101,10 @@ async function runAllTests() {
     // ============================================================================
     // 9. Security Validation & postMessage Whitelist Tests
     // ============================================================================
-    runTest('security: iframe-mode kiểm tra origin/source và command whitelist', () => {
-        const iframeSource = fs.readFileSync(path.resolve(__dirname, '..', 'content/video-floating/iframe-message-bridge.js'), 'utf8');
-        assert.match(iframeSource, /ALLOWED_IFRAME_COMMANDS/);
-        assert.match(iframeSource, /event\.source\s*!==\s*window\.parent/);
-        assert.match(iframeSource, /ALLOWED_IFRAME_COMMANDS\.has\(command\)/);
-    });
-
     runTest('security: top-frame xác thực source window trước khi gán iframe state', () => {
         const topFrameSource = fs.readFileSync(path.resolve(__dirname, '..', 'content/video-floating/core/controller.js'), 'utf8');
         assert.match(topFrameSource, /ctx\.floatedIframe\?\.contentWindow\s*===\s*event\.source/);
         assert.match(topFrameSource, /typeof\s*event\.data\.state\s*===\s*'object'/);
-    });
-
-    runTest('security: page-api kiểm tra event source và bridge identity', () => {
-        const pageApiSource = fs.readFileSync(path.resolve(__dirname, '..', 'content/video-floating/page-api.js'), 'utf8');
-        assert.match(pageApiSource, /e\.source\s*!==\s*window/);
-        assert.match(pageApiSource, /e\.data\.source\s*!==\s*FVP_IFRAME_BRIDGE/);
     });
 
     // ============================================================================
@@ -1281,7 +1237,7 @@ async function runAllTests() {
 
     runTest('manifest: permission surface tối thiểu (không khai báo quyền tabs)', () => {
         const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'manifest.json'), 'utf8'));
-        assert.deepEqual(manifest.permissions, ['storage', 'unlimitedStorage', 'downloads', 'scripting', 'clipboardWrite', 'declarativeNetRequest']);
+        assert.deepEqual(manifest.permissions, ['storage', 'unlimitedStorage', 'downloads', 'scripting', 'clipboardWrite']);
         // Dịch offline chạy WASM trong extension page → cần cho phép instantiate wasm
         assert.match(manifest.content_security_policy.extension_pages, /'wasm-unsafe-eval'/);
     });
@@ -1301,6 +1257,11 @@ async function runAllTests() {
         assert.match(output, /Service worker imports validated/);
         assert.match(output, /All bundles built successfully/);
     });
+
+    // ============================================================================
+    // Content hardening behaviour tests (fake DOM sandbox)
+    // ============================================================================
+    await require('./content-hardening.test.js')({ runTest, assert });
 
     // ============================================================================
     // Kết luận

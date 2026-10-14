@@ -3,13 +3,20 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd -P)"
 
-echo "=== REEL NATIVE MESSAGING HOST INSTALLER FOR FIREFOX ==="
+echo "=== REEL NATIVE MESSAGING HOST INSTALLER (FIREFOX + CHROMIUM) ==="
 
-HOST_JSON_SRC="$SCRIPT_DIR/host/com.best.ytdlp.json"
-HOST_SCRIPT="$SCRIPT_DIR/host/yt_dlp_host.py"
+# Works from chromez/Reel, firefoxz/reel (host/ symlink) or shared/native-host-reel.
+HOST_DIR="$SCRIPT_DIR/host"
+[[ -d "$HOST_DIR" ]] || HOST_DIR="$SCRIPT_DIR"
+# Resolve to the physical shared directory so every installer registers the
+# same path and they never clobber each other with different hosts.
+HOST_DIR="$(cd "$HOST_DIR" && pwd -P)"
+
+HOST_JSON_SRC="$HOST_DIR/com.best.ytdlp.json"
+HOST_SCRIPT="$HOST_DIR/yt_dlp_host.py"
 
 if [[ ! -f "$HOST_JSON_SRC" || ! -f "$HOST_SCRIPT" ]]; then
-  echo "ERROR: Native host files are missing under $SCRIPT_DIR/host" >&2
+  echo "ERROR: Native host files are missing under $HOST_DIR" >&2
   exit 1
 fi
 
@@ -63,6 +70,10 @@ PY
     echo "[+] Also registered for: $dir/com.best.ytdlp.json"
   fi
 done
+
+# Private state (cookies, job scripts) and logs live outside the extension tree.
+mkdir -p "$HOME/.cache/reel" "$HOME/Library/Logs/Reel"
+chmod 700 "$HOME/.cache/reel" "$HOME/Library/Logs/Reel"
 
 echo "=============================================="
 echo "SUCCESS: Native Messaging Host installed successfully!"

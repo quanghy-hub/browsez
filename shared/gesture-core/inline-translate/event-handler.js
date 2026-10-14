@@ -60,7 +60,7 @@
                 !event.altKey &&
                 !event.metaKey &&
                 !event.shiftKey &&
-                (event.code === 'KeyD' || event.key.toLowerCase() === 'd');
+                (event.code === 'KeyD' || String(event.key || '').toLowerCase() === 'd');
             const isF2 =
                 hotkey === 'f2' &&
                 !event.ctrlKey &&

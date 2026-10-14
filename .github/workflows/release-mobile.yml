@@ -35,22 +35,35 @@ concurrency:
   group: release-mobile
   cancel-in-progress: false
 
-permissions:
-  contents: write
+# Mặc định không cấp quyền gì; từng job tự khai báo quyền tối thiểu.
+permissions: {}
 
 jobs:
+  # Release chỉ chạy khi toàn bộ quality gate (sync, manifest, lint, typecheck,
+  # test, build smoke) pass — tránh phát hành bản chưa kiểm tra.
+  quality:
+    name: Quality Gate
+    uses: ./.github/workflows/quality.yml
+    permissions:
+      contents: read
+
   build-and-release:
     name: Build & Publish Mobile Extensions for Android
+    needs: quality
     # Pin Ubuntu 24.04 (LTS) thay vì ubuntu-latest để tránh tự đổi môi trường
     # khi ubuntu-latest migrate sang Ubuntu 26 (19/10/2026).
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
           cache: npm
@@ -58,27 +71,32 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Run test suite
-        run: npm test
-
       - name: Build mobile zip packages
         run: npm run build:mobile
 
       - name: Determine Release Tag
         id: release_info
+        env:
+          # Input của workflow_dispatch đi qua env, không nội suy thẳng vào script.
+          INPUT_TAG: ${{ github.event.inputs.tag_name }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TAG="${{ github.event.inputs.tag_name }}"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="${INPUT_TAG:-mobile-latest}"
           elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
             TAG="${GITHUB_REF#refs/tags/}"
           else
             # Push lên main: rolling release duy nhất, luôn cập nhật asset mới nhất
             TAG="mobile-latest"
           fi
-          echo "tag=$TAG" >> $GITHUB_OUTPUT
+          if ! git check-ref-format "refs/tags/$TAG"; then
+            echo "::error::Invalid tag name: $TAG"
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
       - name: Upload Artifacts
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: browsez-mobile-android
           path: |
@@ -89,9 +107,10 @@ jobs:
           retention-days: 90
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:
           tag_name: ${{ steps.release_info.outputs.tag }}
+          target_commitish: ${{ github.sha }}
           name: "Browsez Mobile for Android (${{ steps.release_info.outputs.tag }})"
           draft: ${{ github.event.inputs.draft || false }}
           prerelease: ${{ github.event.inputs.prerelease || false }}
@@ -104,6 +123,8 @@ jobs:
             ## 📱 Browsez Extensions dành cho Android (Quetta, Kiwi, Lemur Browser)
 
             Bộ tiện ích mở rộng được tối ưu hóa đặc thù cho điện thoại Android chạy nhân Chromium.
+
+            **Build từ commit:** [`${{ github.sha }}`](https://github.com/${{ github.repository }}/commit/${{ github.sha }})
 
             ---
 

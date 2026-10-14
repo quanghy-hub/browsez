@@ -1,7 +1,13 @@
 import os
 import re
 
-from runtime import BASE_DIR
+from runtime import DEFAULT_SAVE_DIR_LABEL, SAVE_DIRS
+
+# C0/C1 control characters (incl. TAB/CR/LF/DEL); never let them reach a
+# file name or a shell command line.
+CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+FORMAT_PRESETS = {"best", "audio_mp3", "ba/b"}
+HEIGHT_FORMAT_RE = re.compile(r"bv\*\[height<=(\d{3,4})\]\+ba/b\[height<=\1\]")
 
 
 def parse_int_option(value, default, minimum, maximum):
@@ -22,10 +28,15 @@ def parse_languages(value):
     return languages or ["vi", "en"]
 
 
+def strip_control_chars(value):
+    return CONTROL_CHARS_RE.sub(" ", str(value or ""))
+
+
 def sanitize_filename(name):
     if not name:
         return ""
-    name = re.sub(r'[\\/:*?"<>|\r\n\t]+', " ", name)
+    name = strip_control_chars(name)
+    name = re.sub(r'[\\/:*?"<>|]+', " ", name)
     name = re.sub(r"\s+", " ", name).strip(" .")
     return name[:160]
 
@@ -56,11 +67,16 @@ def unique_output_basename(save_dir, basename):
 
 
 def resolve_save_dir(label):
-    home = os.path.expanduser("~")
-    if label == "Downloads":
-        return os.path.join(home, "Downloads")
-    if label == "Desktop":
-        return os.path.join(home, "Desktop")
-    if label == "Reel":
-        return os.path.dirname(BASE_DIR)
-    return label if os.path.exists(label) else os.path.join(home, "Downloads")
+    """Maps a fixed UI label to a directory. Arbitrary paths are never accepted:
+    a page that can drive the download UI must not choose where files land."""
+    save_dir = SAVE_DIRS.get(label) or SAVE_DIRS[DEFAULT_SAVE_DIR_LABEL]
+    os.makedirs(save_dir, exist_ok=True)
+    return save_dir
+
+
+def normalize_format_value(value):
+    """Accepts only the format selectors the UI itself produces."""
+    value = str(value or "best")
+    if value in FORMAT_PRESETS or HEIGHT_FORMAT_RE.fullmatch(value):
+        return value
+    return "best"

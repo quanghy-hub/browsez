@@ -8,10 +8,21 @@ on:
     branches:
       - main
   workflow_dispatch:
+  # release-mobile.yml calls this gate and only publishes when it passes.
+  workflow_call:
 
+# github.workflow is the caller's name when invoked via workflow_call, so the
+# standalone run and the release's gate never cancel each other.
 concurrency:
-  group: quality-${{ github.ref }}
+  group: quality-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Sub-package `prepare: husky` scripts must not touch git config on runners.
+  HUSKY: '0'
 
 jobs:
   quality-check:
@@ -20,17 +31,25 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.11'
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            firefoxz/gesture/package-lock.json
+            firefoxz/homepage/package-lock.json
+            firefoxz/session/package-lock.json
 
       - name: Install dependencies
         run: |
@@ -38,9 +57,17 @@ jobs:
           npm --prefix firefoxz/gesture ci
           npm --prefix firefoxz/homepage ci
           npm --prefix firefoxz/session ci
+          # firefoxz/reel has no committed package-lock.json yet, so `ci` cannot run.
+          npm --prefix firefoxz/reel install --no-audit --no-fund
 
       - name: Verify shared module sync (Read-only)
         run: npm run sync:verify
+
+      - name: Verify manifests reference existing files
+        run: npm run check:manifests
+
+      - name: Verify no new duplicate files
+        run: npm run check:duplicates
 
       - name: Run Linters
         run: npm run lint

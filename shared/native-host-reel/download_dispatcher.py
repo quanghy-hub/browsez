@@ -1,6 +1,7 @@
 import os
 
 from download_options import (
+    normalize_format_value,
     parse_int_option,
     parse_languages,
     resolve_save_dir,
@@ -49,7 +50,7 @@ def build_download_request(message, url, downloader):
     return {
         "url": url,
         "downloader": downloader,
-        "format_val": message.get("format_value", "best"),
+        "format_val": normalize_format_value(message.get("format_value", "best")),
         "save_dir": resolve_save_dir(message.get("save_dir", "Downloads")),
         "source_platform": message.get("source_platform", ""),
         "page_title": strip_media_extension(sanitize_filename(message.get("page_title", ""))),
@@ -70,7 +71,7 @@ def run_aria2c(request):
         "-x", str(threads), "-s", str(threads), "-j", str(threads), request["url"],
     ]
     log_event(f"aria2c download request: threads={threads}")
-    return open_terminal_command(build_shell_command(aria2c_bin, args, request["save_dir"]))
+    return open_terminal_command(build_shell_command(aria2c_bin, args, request["save_dir"]), "aria2c")
 
 
 def run_spotdl(request):
@@ -82,7 +83,7 @@ def run_spotdl(request):
         "--cookie-file", COOKIE_FILE, "--output", os.path.join(request["save_dir"], "{artists} - {title}.{output-ext}"),
     ]
     log_event(f"spotdl download request: threads={request['thread_count']}")
-    return open_terminal_command(build_shell_command(spotdl_bin, args, request["save_dir"]))
+    return open_terminal_command(build_shell_command(spotdl_bin, args, request["save_dir"]), "spotdl")
 
 
 def run_subliminal(request):
@@ -96,7 +97,7 @@ def run_subliminal(request):
     langs = ",".join(request["subtitle_languages"])
     log_msg = f"subliminal subtitle request: languages={langs} workers={request['thread_count']}"
     log_event(log_msg)
-    return open_terminal_command(build_shell_command(subliminal_bin, args, request["save_dir"]))
+    return open_terminal_command(build_shell_command(subliminal_bin, args, request["save_dir"]), "subliminal")
 
 
 def run_gallerydl(request):
@@ -111,9 +112,9 @@ def run_gallerydl(request):
     args = ["--cookies", COOKIE_FILE, "--no-input", "-D", request["save_dir"]]
     if request["item_limit"] > 0:
         args.extend(["--range", f"1-{request['item_limit']}", "--post-range", f"1-{request['item_limit']}"])
-    args.append(request["url"])
+    args.extend(["--", request["url"]])
     log_event(f"gallery-dl download request: limit={request['item_limit']} threads=not-supported")
-    return open_terminal_command(build_shell_command(gallerydl_bin, args, request["save_dir"]))
+    return open_terminal_command(build_shell_command(gallerydl_bin, args, request["save_dir"]), "gallery-dl")
 
 
 def run_ytdlp(request):
@@ -129,7 +130,7 @@ def run_ytdlp(request):
         f"limit={request['item_limit']} threads={request['thread_count']}"
     )
     log_event(log_msg)
-    return open_terminal_command(build_shell_command(ytdlp_bin, args, request["save_dir"]))
+    return open_terminal_command(build_shell_command(ytdlp_bin, args, request["save_dir"]), "yt-dlp")
 
 
 def build_ytdlp_args(request, output_template):
@@ -145,7 +146,7 @@ def build_ytdlp_args(request, output_template):
     args.extend(["--no-overwrites", "-o", output_template])
     if request["item_limit"] > 0:
         args.extend(["--max-downloads", str(request["item_limit"]), "--playlist-items", f"1-{request['item_limit']}"])
-    args.append(request["url"])
+    args.extend(["--", request["url"]])
     return args
 
 

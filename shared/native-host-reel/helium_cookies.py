@@ -20,12 +20,24 @@ HELIUM_COOKIES_DB_PATH = os.path.expanduser(
     "~/Library/Application Support/net.imput.helium/Default/Cookies"
 )
 
-CACHE_DIR = os.path.expanduser("~/.cache/reel")
+from runtime import (
+    CACHE_DIR,
+    cleanup_stale_temp_files,
+    ensure_private_dir,
+    remove_sqlite_copy,
+    write_private_file,
+)
+
+COOKIE_FILE_HEADER = (
+    "# Netscape HTTP Cookie File\n"
+    "# http://curl.haxx.se/rfc/cookie_spec.html\n"
+    "# This is a generated file!  Do not edit.\n\n"
+)
 
 
 def _ensure_cache_dir():
-    os.makedirs(CACHE_DIR, exist_ok=True)
-    os.chmod(CACHE_DIR, 0o700)
+    ensure_private_dir(CACHE_DIR)
+    cleanup_stale_temp_files(CACHE_DIR)
 
 
 def _init_crypt_lib():
@@ -157,47 +169,40 @@ def refresh_cookies_file(cookie_file_path, force=False, max_age_seconds=1800):
         iv = HELIUM_IV
         libsystem = _init_crypt_lib()
 
-        with tempfile.NamedTemporaryFile(
-            suffix=".db", dir=CACHE_DIR, delete=False
-        ) as tmp:
-            temp_db_path = tmp.name
-            os.chmod(temp_db_path, 0o600)
+        fd, temp_db_path = tempfile.mkstemp(suffix=".db", dir=CACHE_DIR)
+        os.close(fd)
+        rows, db_version = _read_cookie_rows(temp_db_path)
 
-        shutil.copyfile(HELIUM_COOKIES_DB_PATH, temp_db_path)
-        conn = sqlite3.connect(temp_db_path)
-        db_version = get_db_version(conn)
-        cursor = conn.cursor()
-        rows = read_cookies_from_db(cursor)
-
-        with open(cookie_file_path, "w") as f:
-            f.write("# Netscape HTTP Cookie File\n")
-            f.write("# http://curl.haxx.se/rfc/cookie_spec.html\n")
-            f.write("# This is a generated file!  Do not edit.\n\n")
-
-            for host_key, path, is_secure, name, value, encrypted_value, expires_utc in rows:
-                if encrypted_value:
-                    try:
-                        value = decrypt_value(
-                            libsystem, key, iv, encrypted_value, db_version
-                        )
-                    except Exception:
-                        continue
-
-                f.write(
-                    format_netscape_cookie(
-                        host_key, path, is_secure, name, value, encrypted_value, expires_utc
-                    )
-                    + "\n"
-                )
-
-        conn.close()
-        os.chmod(cookie_file_path, 0o600)
+        lines = [COOKIE_FILE_HEADER]
+        for host_key, path, is_secure, name, value, encrypted_value, expires_utc in rows:
+            if encrypted_value:
+                try:
+                    value = decrypt_value(libsystem, key, iv, encrypted_value, db_version)
+                except Exception:
+                    continue
+            lines.append(
+                format_netscape_cookie(host_key, path, is_secure, name, value, encrypted_value, expires_utc) + "\n"
+            )
+        write_private_file(cookie_file_path, "".join(lines))
         return True
     except Exception:
         return False
     finally:
-        if temp_db_path and os.path.exists(temp_db_path):
-            os.unlink(temp_db_path)
+        remove_sqlite_copy(temp_db_path)
+
+
+def _read_cookie_rows(temp_db_path):
+    shutil.copyfile(HELIUM_COOKIES_DB_PATH, temp_db_path)
+    os.chmod(temp_db_path, 0o600)
+    wal_path = f"{HELIUM_COOKIES_DB_PATH}-wal"
+    if os.path.exists(wal_path):
+        shutil.copyfile(wal_path, f"{temp_db_path}-wal")
+        os.chmod(f"{temp_db_path}-wal", 0o600)
+    conn = sqlite3.connect(temp_db_path)
+    try:
+        return read_cookies_from_db(conn.cursor()), get_db_version(conn)
+    finally:
+        conn.close()
 
 
 def _cookies_are_fresh(cookie_file_path, max_age_seconds):
@@ -221,18 +226,11 @@ def dump_cookies(output=sys.stdout):
         print(f"Error: Cookies file not found at {HELIUM_COOKIES_DB_PATH}", file=sys.stderr)
         sys.exit(1)
 
-    with tempfile.NamedTemporaryFile(
-        suffix=".db", dir=CACHE_DIR, delete=False
-    ) as tmp:
-        temp_db_path = tmp.name
-        os.chmod(temp_db_path, 0o600)
+    fd, temp_db_path = tempfile.mkstemp(suffix=".db", dir=CACHE_DIR)
+    os.close(fd)
 
     try:
-        shutil.copyfile(HELIUM_COOKIES_DB_PATH, temp_db_path)
-        conn = sqlite3.connect(temp_db_path)
-        db_version = get_db_version(conn)
-        cursor = conn.cursor()
-        rows = read_cookies_from_db(cursor)
+        rows, db_version = _read_cookie_rows(temp_db_path)
 
         print("# Netscape HTTP Cookie File", file=output)
         print("# http://curl.haxx.se/rfc/cookie_spec.html", file=output)
@@ -254,8 +252,5 @@ def dump_cookies(output=sys.stdout):
                 ),
                 file=output,
             )
-
-        conn.close()
     finally:
-        if os.path.exists(temp_db_path):
-            os.unlink(temp_db_path)
+        remove_sqlite_copy(temp_db_path)

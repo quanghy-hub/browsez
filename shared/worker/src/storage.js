@@ -1,4 +1,11 @@
-import { asArray, asObject, getLocalDateParts, APP_ID_PATTERN, STATE_VERSION } from './utils.js';
+import {
+  asArray,
+  asObject,
+  getLocalDateParts,
+  httpError,
+  APP_ID_PATTERN,
+  STATE_VERSION,
+} from './utils.js';
 import {
   DELETED_MAP_TTL_MS,
   DEFAULT_BACKUP_A_HOUR,
@@ -31,6 +38,8 @@ function mergeDeletedMap(existing, incoming) {
   return out;
 }
 
+// Merges name → timestamp maps (group tombstones and group creation
+// times), keeping the newest timestamp per name and pruning old entries.
 function mergeDeletedNamesMap(existing, incoming) {
   const out = normalizeDeletedNamesMap(existing);
   Object.entries(asObject(incoming)).forEach(([name, ts]) => {
@@ -45,17 +54,28 @@ function mergeDeletedNamesMap(existing, incoming) {
   return out;
 }
 
+// A group name stays alive unless its newest tombstone is at least as new as
+// its newest (re-)creation, so deleting or renaming a group away does not
+// block creating that name again later.
+export function isGroupAlive(name, deletedGroupsMap, groupsCreatedMap) {
+  const deletedAt = deletedGroupsMap[name];
+  if (!deletedAt) return true;
+  return (groupsCreatedMap[name] || 0) > deletedAt;
+}
+
 export async function readState(bucket, appId) {
   const object = await bucket.get(getStateKey(appId));
   if (!object) return normalizeStoredState(null, appId);
 
+  let state;
   try {
-    const state = normalizeStoredState(await object.json(), appId);
-    state._etag = object.etag;
-    return state;
+    state = normalizeStoredState(await object.json(), appId);
   } catch {
-    return normalizeStoredState(null, appId);
+    // Unreadable state still has an etag, so the next write can replace it.
+    state = normalizeStoredState(null, appId);
   }
+  state._etag = object.etag;
+  return state;
 }
 
 export async function readBackup(bucket, appId, slot) {
@@ -69,8 +89,10 @@ export async function readBackup(bucket, appId, slot) {
   }
 }
 
+// Returns the R2 put() result: null when an `onlyIf` precondition failed and
+// nothing was stored.
 export async function writeObject(bucket, key, state, options = {}) {
-  await bucket.put(key, JSON.stringify(state, null, 2), {
+  return bucket.put(key, JSON.stringify(state, null, 2), {
     httpMetadata: {
       contentType: 'application/json; charset=utf-8',
     },
@@ -79,11 +101,10 @@ export async function writeObject(bucket, key, state, options = {}) {
 }
 
 export async function writeBackup(bucket, appId, slot, sourceState = null, now = new Date()) {
-  const current = sourceState || (await readState(bucket, appId));
+  // Drop the internal etag so it never ends up in a stored backup.
+  const { _etag, ...current } = sourceState || (await readState(bucket, appId));
   if (!current || current.revision <= 0) {
-    const err = new Error('State not found');
-    err.status = 404;
-    throw err;
+    throw httpError(404, 'State not found');
   }
   const timeZone = normalizeTimeZone(current.backupATimeZone);
   const { dateKey } = getLocalDateParts(now, timeZone);
@@ -123,6 +144,20 @@ export async function runScheduledBackups(bucket, now = new Date()) {
   }
 }
 
+// Session profiles carry cookies and web storage; only encrypted envelopes
+// are accepted so nobody holding the API code can inject plaintext sessions.
+function isPlaintextSessionProfile(profile) {
+  const value = asObject(profile);
+  if (typeof value.encrypted === 'string' && value.encrypted) return false;
+  return Object.prototype.hasOwnProperty.call(value, 'sites');
+}
+
+// R2 reports a failed onlyIf precondition by resolving to null. A thrown
+// precondition error means the same thing, so both are conflicts.
+function isPreconditionFailure(err) {
+  return err?.status === 412 || /precondition/i.test(String(err?.message || ''));
+}
+
 export async function writeState(bucket, appId, incoming) {
   const existing = await readState(bucket, appId);
   const payload = asObject(incoming);
@@ -130,13 +165,16 @@ export async function writeState(bucket, appId, incoming) {
   const profileId = String(payload.profileId || '').toLowerCase();
 
   if (profileId && !APP_ID_PATTERN.test(profileId)) {
-    throw new Error('Invalid profileId');
+    throw httpError(400, 'Invalid profileId');
+  }
+
+  const incomingProfiles = profileId ? [payload.profile] : Object.values(asObject(payload.profiles));
+  if (incomingProfiles.some(isPlaintextSessionProfile)) {
+    throw httpError(400, 'Session profiles must be end-to-end encrypted');
   }
 
   if (Number.isSafeInteger(payload.baseRevision) && payload.baseRevision !== existing.revision) {
-    const err = new Error('Revision conflict');
-    err.status = 409;
-    throw err;
+    throw httpError(409, 'Revision conflict');
   }
 
   const nextDeletedMap = mergeDeletedMap(existing.deletedMap, asObject(payload.deletedMap));
@@ -144,14 +182,20 @@ export async function writeState(bucket, appId, incoming) {
     existing.deletedGroupsMap,
     asObject(payload.deletedGroupsMap)
   );
+  // Clients that predate groupsCreatedMap simply do not send it.
+  const nextGroupsCreatedMap = mergeDeletedNamesMap(
+    existing.groupsCreatedMap,
+    asObject(payload.groupsCreatedMap)
+  );
+  const groupAlive = (name) => isGroupAlive(name, nextDeletedGroupsMap, nextGroupsCreatedMap);
 
   let nextGroups;
   if (Object.prototype.hasOwnProperty.call(payload, 'groups')) {
     const incomingList = asArray(groups.list);
     const existingList = asArray(existing.groups?.list);
-    const mergedSet = new Set(existingList.filter((name) => !nextDeletedGroupsMap[name]));
+    const mergedSet = new Set(existingList.filter(groupAlive));
     incomingList.forEach((name) => {
-      if (typeof name === 'string' && name && !nextDeletedGroupsMap[name] && !mergedSet.has(name)) {
+      if (typeof name === 'string' && name && groupAlive(name) && !mergedSet.has(name)) {
         mergedSet.add(name);
       }
     });
@@ -174,6 +218,7 @@ export async function writeState(bucket, appId, incoming) {
     profiles: { ...existing.profiles },
     deletedMap: nextDeletedMap,
     deletedGroupsMap: nextDeletedGroupsMap,
+    groupsCreatedMap: nextGroupsCreatedMap,
     revision: existing.revision + 1,
     updatedAt: new Date().toISOString(),
     backupAHour: DEFAULT_BACKUP_A_HOUR,
@@ -190,22 +235,37 @@ export async function writeState(bucket, appId, incoming) {
     });
   }
 
-  const options = existing._etag ? { onlyIf: { etagMatches: existing._etag } } : {};
+  // Compare-and-swap: overwrite only the object we read, or create it only
+  // if it still does not exist. R2 returns null (it does not throw) when the
+  // precondition fails, meaning another write won the race.
+  const options = {
+    onlyIf: existing._etag
+      ? { etagMatches: existing._etag }
+      : new Headers({ 'If-None-Match': '*' }),
+  };
   delete next._etag;
 
+  let stored;
   try {
-    await writeObject(bucket, getStateKey(appId), next, options);
+    stored = await writeObject(bucket, getStateKey(appId), next, options);
   } catch (err) {
-    if (err.message && err.message.includes('Precondition Failed')) {
-      const conflict = new Error('Revision conflict (ETag mismatch)');
-      conflict.status = 409;
-      throw conflict;
-    }
-    throw err;
+    if (!isPreconditionFailure(err)) throw err;
+    stored = null;
+  }
+  // Nothing was stored: another write won the race. Backup b must not get
+  // this state, so stop here.
+  if (stored === null) {
+    throw httpError(409, 'Revision conflict (ETag mismatch)');
   }
 
-  await writeBackup(bucket, appId, 'b', next);
-  await maybeRunScheduledBackupA(bucket, appId, next);
+  // The state is stored; a failed backup must not turn this into an error
+  // (the client would retry and hit a revision conflict).
+  try {
+    await writeBackup(bucket, appId, 'b', next);
+    await maybeRunScheduledBackupA(bucket, appId, next);
+  } catch (err) {
+    console.error('Backup after state write failed', err);
+  }
 
   return next;
 }

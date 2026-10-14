@@ -9,7 +9,7 @@ Forum layout enhancement and mouse/touch gesture navigation for Firefox/Floorp.
 - Manifest: `manifest.json` (MV3, ID: `gesture-extension@quanghy.hub`)
 
 ## Key Directories
-- `background/`: Service worker, message handlers, offline TTS/translation APIs.
+- `background/`: Service worker, message handlers, offline translation APIs.
 - `content/`: Gesture engines (`gestures/`), forum tweaks (`forum/`), video floating/screenshots.
 - `ui/`: Popup and configuration UI.
 - `shared/`: Common utility functions, constants, and settings.

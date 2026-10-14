@@ -111,6 +111,8 @@ async function handleMessage(message, sender) {
         message.apiCode,
         message.force === true,
       );
+    case "getActiveProfileId":
+      return getActiveProfileId();
     case "getSyncCryptoState":
       return getSyncCryptoState();
     case "setSyncPassphrase": {

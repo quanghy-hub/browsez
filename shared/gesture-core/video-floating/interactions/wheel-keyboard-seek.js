@@ -150,6 +150,8 @@
         const install = () => {
             window.addEventListener('pointermove', updatePointerPosition, { capture: true, passive: true });
             window.addEventListener('pointerdown', updatePointerPosition, { capture: true, passive: true });
+            // Non-passive on purpose: a horizontal wheel over a seekable video is cancelled so the page
+            // does not scroll or trigger history navigation while seeking.
             window.addEventListener('wheel', onWheel, { capture: true, passive: false });
             document.addEventListener('keydown', onKeyDown, true);
 

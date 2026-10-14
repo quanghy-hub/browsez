@@ -5,12 +5,31 @@
 
     // Cache lớn để chứa bản dịch prefetch của cả đoạn phía trước (phụ đề thủ
     // công của video dài có thể tới hàng trăm cue trong cửa sổ lookahead).
-    const cache = createMemoryCache({ maxSize: 2000 });
+    // Cache + pending gắn với MỘT ngôn ngữ đích: đổi ngôn ngữ thì tạo mới cả
+    // hai (request đang bay của ngôn ngữ cũ ghi vào cache cũ, không lẫn sang).
+    const createCache = () => createMemoryCache({ maxSize: 2000 });
+    let cache = createCache();
     // Gom request trùng đang bay: prefetch và render live có thể yêu cầu cùng
     // một chuỗi trong cùng nhịp — chỉ gửi MỘT request lên provider.
-    const pending = new Map();
+    let pending = new Map();
+    let cacheLanguage;
+
+    const setTargetLanguage = (language) => {
+        const next = language || '';
+        if (cacheLanguage === undefined) {
+            cacheLanguage = next;
+            return;
+        }
+        if (next === cacheLanguage) {
+            return;
+        }
+        cacheLanguage = next;
+        cache = createCache();
+        pending = new Map();
+    };
 
     youtubeSubtitles.translator = {
+        setTargetLanguage,
         clearCache() {
             cache.clear();
         },
@@ -23,15 +42,18 @@
             if (!key) {
                 return Promise.resolve({ text: '', error: '' });
             }
+            setTargetLanguage(settings?.targetLang);
             const cached = cache.get(key);
             if (cached?.result) {
                 return Promise.resolve({ text: cached.result, error: '' });
             }
             let promise = pending.get(key);
             if (!promise) {
+                const requestCache = cache;
+                const requestPending = pending;
                 promise = (async () => {
                     try {
-                        const result = await translateDetailed(key, { cache, targetLanguage: settings.targetLang });
+                        const result = await translateDetailed(key, { cache: requestCache, targetLanguage: settings?.targetLang });
                         const translated = String(result?.translatedText || '').trim();
                         if (translated) {
                             return { text: translated, error: '' };
@@ -40,10 +62,10 @@
                     } catch (error) {
                         return { text: '', error: String(error?.message || 'Loi dich tam thoi. Thu lai sau.') };
                     } finally {
-                        pending.delete(key);
+                        requestPending.delete(key);
                     }
                 })();
-                pending.set(key, promise);
+                requestPending.set(key, promise);
             }
             return promise;
         }

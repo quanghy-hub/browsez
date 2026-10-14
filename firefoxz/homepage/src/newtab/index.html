@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="vi">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -42,8 +42,21 @@
       <!-- Pinned Group Icons -->
       <div class="links-grid" id="pinned-grid"></div>
       <div id="quick-actions" class="quick-actions">
-        <button id="add-current-btn" class="quick-action-btn">+</button>
-        <div id="quick-action-status" class="quick-action-status"></div>
+        <button
+          id="add-current-btn"
+          class="quick-action-btn"
+          type="button"
+          aria-label="Add the page you were just viewing"
+          title="Add the page you were just viewing"
+        >
+          +
+        </button>
+        <div
+          id="quick-action-status"
+          class="quick-action-status"
+          role="status"
+          aria-live="polite"
+        ></div>
       </div>
 
       <!-- Selected Group Icons -->
@@ -55,8 +68,13 @@
 
     <!-- Floating Action Buttons -->
     <div class="floating-actions">
-      <button id="edit-mode-btn" title="Toggle Edit Mode">
-        <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
+      <button
+        id="edit-mode-btn"
+        type="button"
+        title="Toggle Edit Mode"
+        aria-label="Toggle edit mode"
+      >
+        <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
           <path
             d="M13.586 3.586a2 2 0 112.828 2.828l-.793.793-2.828-2.828.793-.793zM11.379 5.793L3 14.172V17h2.828l8.38-8.379-2.83-2.828z"
             fill="currentColor"
@@ -64,8 +82,8 @@
         </svg>
       </button>
 
-      <button id="settings-btn" title="Settings">
-        <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
+      <button id="settings-btn" type="button" title="Settings" aria-label="Settings">
+        <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
           <path
             d="M10 12.5a2.5 2.5 0 100-5 2.5 2.5 0 000 5z"
             stroke="currentColor"
@@ -82,7 +100,7 @@
 
     <!-- Modal: Add / Edit Link -->
     <div id="modal-overlay" class="modal-overlay hidden">
-      <div class="modal">
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
         <h3 id="modal-title">Add Link</h3>
         <div id="modal-body-link">
           <label
@@ -104,7 +122,7 @@
               <img id="favicon-preview-google" alt="" width="24" height="24" />
               <span>Google S2</span>
             </label>
-            <label class="favicon-source-option">
+            <label class="favicon-source-option hidden">
               <input type="radio" name="favicon-source" value="chrome" />
               <img id="favicon-preview-chrome" alt="" width="24" height="24" />
               <span>Chrome favicon</span>
@@ -133,13 +151,27 @@
 
     <!-- Settings Panel -->
     <div id="settings-overlay" class="modal-overlay hidden">
-      <div class="modal settings-modal">
-        <h3>Settings</h3>
+      <div
+        class="modal settings-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="settings-title"
+        tabindex="-1"
+      >
+        <h3 id="settings-title">Settings</h3>
 
         <div class="settings-slider-row">
           <span class="settings-slider-label">Icon Size</span>
           <span id="setting-icon-size-val">56px</span>
-          <input type="range" id="setting-icon-size" min="32" max="80" value="56" step="2" />
+          <input
+            type="range"
+            id="setting-icon-size"
+            aria-label="Icon size"
+            min="32"
+            max="80"
+            value="56"
+            step="2"
+          />
         </div>
 
         <div class="settings-section">
@@ -154,7 +186,13 @@
               >
                 ⚡ Bật Offline Cache
               </button>
-              <button id="cleanup-favicons" class="icon-action-btn" title="Clear Cached Favicons">
+              <button
+                id="cleanup-favicons"
+                class="icon-action-btn"
+                type="button"
+                title="Clear Cached Favicons"
+                aria-label="Clear cached favicons"
+              >
                 🗑
               </button>
             </div>
@@ -180,7 +218,7 @@
               autocomplete="off"
             />
           </label>
-          <label>API Code</label>
+          <label for="setting-sync-api-code">API Code</label>
           <div class="token-row">
             <input
               type="password"
@@ -188,10 +226,18 @@
               placeholder="API Code configured in SYNC_API_KEY"
               autocomplete="off"
             />
-            <button id="verify-sync" class="icon-action-btn" title="Test Connection">✓</button>
+            <button
+              id="verify-sync"
+              class="icon-action-btn"
+              type="button"
+              title="Test Connection"
+              aria-label="Test connection"
+            >
+              ✓
+            </button>
           </div>
-          <label>Profile</label>
-          <div class="segmented-control">
+          <span id="sync-profile-label" class="settings-field-label">Profile</span>
+          <div class="segmented-control" role="radiogroup" aria-labelledby="sync-profile-label">
             <label class="segment-option">
               <input type="radio" name="sync-profile" value="macbook" checked />
               <span>MacBook</span>
@@ -222,8 +268,8 @@
         </div>
 
         <div class="settings-sync-status">
-          <div id="sync-verify-status" class="sync-status"></div>
-          <div id="sync-status" class="sync-status"></div>
+          <div id="sync-verify-status" class="sync-status" role="status" aria-live="polite"></div>
+          <div id="sync-status" class="sync-status" role="status" aria-live="polite"></div>
         </div>
 
         <div class="modal-actions">

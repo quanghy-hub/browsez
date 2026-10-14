@@ -33,13 +33,31 @@
 
             <!-- Unblock Copy -->
             <section class="card" data-panel-id="unblock-copy">
-                <h2 class="card-title card-title-with-toggle">
+                <h2
+                    class="card-title card-title-with-toggle"
+                    data-panel-header
+                    aria-controls="panel-unblock-copy"
+                    aria-expanded="false"
+                    aria-label="Open Unblock Copy settings"
+                    role="button"
+                    tabindex="0"
+                >
                     <span>Unblock Copy</span
                     ><span class="card-title-actions"
                         ><button class="drag-handle" type="button" data-drag-handle aria-label="Drag to reorder Unblock Copy"></button
                         ><input id="feature-unblock-copy-enabled" type="checkbox" aria-label="Enable Unblock Copy"
                     /></span>
                 </h2>
+                <div id="panel-unblock-copy" class="panel-body is-collapsed">
+                    <div class="table">
+                        <div class="item">
+                            <span class="label-main">Force on all sites</span>
+                            <span class="label-sub">Off: only copy-protected pages. On may break drag &amp; custom menus</span>
+                            <span class="param"></span>
+                            <span class="toggle"><input id="unblock-copy-force-all" type="checkbox" /></span>
+                        </div>
+                    </div>
+                </div>
             </section>
 
             <!-- Gestures -->
@@ -627,38 +645,6 @@
                             <div class="offline-actions">
                                 <button id="offline-download-btn" class="secondary inline-button" type="button">Tải model (~40MB)</button>
                                 <button id="offline-remove-btn" class="secondary inline-button" type="button">Xoá</button>
-                            </div>
-                        </div>
-
-                        <!-- TTS đọc — dời từ YouTube Subtitles xuống API Services -->
-                        <div id="card-tts-read" class="offline-block">
-                            <div class="offline-row">
-                                <span class="label-main">TTS đọc</span>
-                                <span class="toggle"
-                                    ><input id="feature-youtube-subtitles-tts" type="checkbox" aria-label="Enable subtitle text to speech"
-                                /></span>
-                            </div>
-                            <div class="offline-row">
-                                <span class="label-main" style="font-size: 11px; color: #9ca3af">Giọng (Edge TTS)</span>
-                                <span class="param"
-                                    ><select id="youtube-subtitles-tts-voice" aria-label="TTS voice">
-                                        <option value="vi-VN-HoaiMyNeural">Hoài My (Nữ)</option>
-                                        <option value="vi-VN-NamMinhNeural">Nam Minh (Nam)</option>
-                                        <option value="en-US-JennyNeural">Jenny (EN)</option>
-                                        <option value="en-US-GuyNeural">Guy (EN)</option>
-                                    </select></span
-                                >
-                            </div>
-                            <div class="offline-row">
-                                <span class="label-main" style="font-size: 11px; color: #9ca3af">Tốc độ đọc</span>
-                                <span class="param"
-                                    ><select id="youtube-subtitles-tts-rate" aria-label="TTS rate">
-                                        <option value="0.8">0.8x</option>
-                                        <option value="1">1x</option>
-                                        <option value="1.5">1.5x</option>
-                                        <option value="2">2x</option>
-                                    </select></span
-                                >
                             </div>
                         </div>
                     </div>

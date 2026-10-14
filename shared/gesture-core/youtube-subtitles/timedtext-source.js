@@ -26,7 +26,9 @@
             if (typeof value === 'string') {
                 try {
                     responses.push(JSON.parse(value));
-                } catch {}
+                } catch {
+                    // JSON hỏng: bỏ qua payload này.
+                }
                 return;
             }
             if (typeof value === 'object') {
@@ -37,7 +39,9 @@
         add(globalThis.ytplayer?.config?.args?.player_response);
         try {
             add(globalThis.ytcfg?.get?.('PLAYER_RESPONSE'));
-        } catch {}
+        } catch {
+            // ytcfg chưa sẵn sàng: dùng các nguồn còn lại.
+        }
         return responses;
     };
 
@@ -87,10 +91,8 @@
                 if (!Number.isFinite(startMs)) return null;
                 const durationMs = Number(event?.dDurationMs);
                 const segText = Array.isArray(event?.segs)
-                    ? event.segs
-                          .map((seg) => (seg?.utf8 ?? seg?.text ?? ''))
-                          .join('')
-                    : event?.utf8 ?? event?.text ?? '';
+                    ? event.segs.map((seg) => seg?.utf8 ?? seg?.text ?? '').join('')
+                    : (event?.utf8 ?? event?.text ?? '');
                 const text = normalizeCueText(segText);
                 if (!text) return null;
                 const startTime = startMs / 1000;

@@ -5,6 +5,13 @@ import {
   clearTabCandidates,
 } from "./media.js";
 import { sendToNativeHost } from "./native.js";
+import { buildNativeRequest, isExtensionPageSender } from "./nativeRequest.js";
+
+const EXTENSION_BASE_URL = chrome.runtime.getURL("");
+
+// Only resource types that can carry media/manifests; skips images, scripts,
+// stylesheets, fonts, documents, etc. so the worker isn't woken for them.
+const MEDIA_REQUEST_TYPES = ["media", "xmlhttprequest", "object", "other"];
 
 chrome.webRequest.onBeforeRequest.addListener(
   (details) => {
@@ -12,12 +19,12 @@ chrome.webRequest.onBeforeRequest.addListener(
     if (!kind) return;
     rememberMediaCandidate(details.tabId, {
       url: details.url,
-      kind,
+      type: details.type,
       source: `webRequest:${details.type}`,
       time: details.timeStamp || Date.now(),
     });
   },
-  { urls: ["<all_urls>"] },
+  { urls: ["<all_urls>"], types: MEDIA_REQUEST_TYPES },
 );
 
 chrome.tabs.onRemoved.addListener((tabId) => {
@@ -31,13 +38,19 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
 });
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (sender?.id !== chrome.runtime.id) return false;
+  const fromExtensionPage = isExtensionPageSender(sender, EXTENSION_BASE_URL);
+
   if (message?.action === "record_media_candidates") {
     const tabId = sender.tab?.id;
-    for (const candidate of message.candidates || []) {
+    const candidates = Array.isArray(message.candidates)
+      ? message.candidates.slice(0, 100)
+      : [];
+    for (const candidate of candidates) {
       rememberMediaCandidate(tabId, {
         ...candidate,
-        source: candidate.source || "content",
-        pageUrl: message.page_url || sender.tab?.url || "",
+        source: candidate?.source || "content",
+        pageUrl: sender.tab?.url || "",
       });
     }
     sendResponse({ success: true, count: getTabCandidates(tabId).length });
@@ -49,13 +62,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       sendResponse({ success: true, candidates: getTabCandidates(tabId) });
     };
 
-    if (message.tabId != null) {
-      respond(message.tabId);
+    // A content script may only read its own tab's candidates.
+    if (sender.tab?.id != null) {
+      respond(sender.tab.id);
       return false;
     }
 
-    if (sender.tab?.id != null) {
-      respond(sender.tab.id);
+    if (fromExtensionPage && message.tabId != null) {
+      respond(message.tabId);
       return false;
     }
 
@@ -73,13 +87,22 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message?.action === "clear_media_candidates") {
-    const tabId = message.tabId ?? sender.tab?.id;
+    const tabId = sender.tab?.id ?? (fromExtensionPage ? message.tabId : null);
     if (tabId != null) clearTabCandidates(tabId);
     sendResponse({ success: true });
     return false;
   }
 
-  sendToNativeHost(message, (response) => {
+  const { request, error } = buildNativeRequest(message, sender, {
+    extensionId: chrome.runtime.id,
+    extensionBaseUrl: EXTENSION_BASE_URL,
+  });
+  if (!request) {
+    sendResponse({ success: false, error });
+    return false;
+  }
+
+  sendToNativeHost(request, (response) => {
     sendResponse(response);
   });
   return true;

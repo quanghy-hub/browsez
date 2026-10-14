@@ -7,7 +7,6 @@
     videoFloating.FIT_ICONS = Object.freeze(['⤢', '🔍', '↔']);
     videoFloating.ZOOM_LEVELS = Object.freeze([1, 1.5, 2, 3]);
     videoFloating.ZOOM_ICONS = Object.freeze(['+', '++', '+++', '-']);
-    videoFloating.VIDEO_CHECK_INTERVAL = 2000;
     videoFloating.WHEEL_GESTURE = Object.freeze({
         switchThreshold: 24,
         switchCooldownMs: 90,

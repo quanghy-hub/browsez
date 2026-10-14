@@ -16,12 +16,19 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { packZip } from './pack-zip.mjs';
+import { packZip, resolveBuildDate } from './pack-zip.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..', '..');
 const DEFAULT_OUT_DIR = path.join(ROOT_DIR, 'dist-mobile');
+
+// Prebuilds get the same commit-based epoch as the zips, so a build step can stamp
+// a deterministic time instead of `new Date()` (SHA256SUMS then stays stable).
+const PREBUILD_ENV = {
+  ...process.env,
+  SOURCE_DATE_EPOCH: process.env.SOURCE_DATE_EPOCH ?? String(Math.floor(resolveBuildDate(ROOT_DIR).getTime() / 1000)),
+};
 
 export const MOBILE_EXTENSIONS = [
   {
@@ -31,7 +38,7 @@ export const MOBILE_EXTENSIONS = [
     dir: path.join(ROOT_DIR, 'mobile', 'gesture'),
     prebuild: 'npm run build',
     includes: ['manifest.json', 'background', 'content', 'dist', 'icons', 'shared', 'ui', 'offscreen', 'types'],
-    excludes: new Set(['.DS_Store', 'Thumbs.db', 'node_modules'])
+    excludes: new Set(['.DS_Store', 'Thumbs.db', 'node_modules']),
   },
   {
     id: 'homepage',
@@ -39,7 +46,7 @@ export const MOBILE_EXTENSIONS = [
     zipFileName: 'mobile-homepage.zip',
     dir: path.join(ROOT_DIR, 'mobile', 'homepage'),
     includes: ['manifest.json', 'src', 'assets', 'README.md'],
-    excludes: new Set(['.DS_Store', 'Thumbs.db', 'node_modules'])
+    excludes: new Set(['.DS_Store', 'Thumbs.db', 'node_modules']),
   },
   {
     id: 'session',
@@ -47,8 +54,8 @@ export const MOBILE_EXTENSIONS = [
     zipFileName: 'mobile-session.zip',
     dir: path.join(ROOT_DIR, 'mobile', 'session'),
     includes: ['manifest.json', 'src', 'assets'],
-    excludes: new Set(['.DS_Store', 'Thumbs.db', 'node_modules'])
-  }
+    excludes: new Set(['.DS_Store', 'Thumbs.db', 'node_modules']),
+  },
 ];
 
 export async function buildMobilePackages(outDir = DEFAULT_OUT_DIR) {
@@ -67,7 +74,7 @@ export async function buildMobilePackages(outDir = DEFAULT_OUT_DIR) {
 
     if (ext.prebuild) {
       console.log(`  🔨 Running prebuild: ${ext.prebuild}`);
-      execSync(ext.prebuild, { cwd: ext.dir, stdio: 'inherit' });
+      execSync(ext.prebuild, { cwd: ext.dir, stdio: 'inherit', env: PREBUILD_ENV });
     }
 
     const zipPath = path.join(outDir, ext.zipFileName);
@@ -79,7 +86,7 @@ export async function buildMobilePackages(outDir = DEFAULT_OUT_DIR) {
       rootDir: ext.dir,
       zipPath,
       includes: ext.includes,
-      excludes: ext.excludes
+      excludes: ext.excludes,
     });
 
     const fileBuffer = await readFile(zipPath);
@@ -91,10 +98,12 @@ export async function buildMobilePackages(outDir = DEFAULT_OUT_DIR) {
       zipPath,
       byteSize: packResult.byteSize,
       entryCount: packResult.entryCount,
-      sha256
+      sha256,
     });
 
-    console.log(`  \x1b[32m✔ Built ${ext.zipFileName}\x1b[0m (${packResult.entryCount} entries, ${(packResult.byteSize / 1024).toFixed(1)} KB)`);
+    console.log(
+      `  \x1b[32m✔ Built ${ext.zipFileName}\x1b[0m (${packResult.entryCount} entries, ${(packResult.byteSize / 1024).toFixed(1)} KB)`,
+    );
     console.log(`    SHA256: ${sha256}\n`);
   }
 
@@ -107,7 +116,9 @@ export async function buildMobilePackages(outDir = DEFAULT_OUT_DIR) {
   console.log('🎉 TẤT CẢ 3 EXTENSION MOBILE ĐÃ ĐƯỢC ĐÓNG GÓI THÀNH CÔNG!');
   console.log('================================================================');
   for (const res of results) {
-    console.log(`- ${res.zipFileName.padEnd(22)}: ${(res.byteSize / 1024).toFixed(1).padStart(7)} KB (${res.entryCount} files)`);
+    console.log(
+      `- ${res.zipFileName.padEnd(22)}: ${(res.byteSize / 1024).toFixed(1).padStart(7)} KB (${res.entryCount} files)`,
+    );
   }
 
   return results;

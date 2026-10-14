@@ -1,5 +1,6 @@
 import { DEFAULT_PROFILE_ID } from '../shared/constants/home-defaults.js';
 import { STORAGE_KEYS } from '../shared/constants/storage-keys.js';
+import { normalizeWorkerUrl } from './sync-api.js';
 
 // Personal defaults live in an optional git-ignored file so they never leak
 // into a published build. Copy worker-config.local.example.js to enable them.
@@ -73,8 +74,27 @@ export function loadSavedSyncStatuses(dom) {
   });
 }
 
+/**
+ * Accepts https URLs with a real host name (plus http://localhost for wrangler
+ * dev) so a half-typed or bogus value never receives the API code.
+ */
+export function isValidWorkerUrl(value) {
+  const normalized = normalizeWorkerUrl(value);
+  if (!normalized) return false;
+  try {
+    const url = new URL(normalized);
+    const isLocal = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
+    if (url.protocol === 'http:') return isLocal;
+    if (url.protocol !== 'https:' || url.username || url.password) return false;
+    return isLocal || /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/i.test(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
 export function getSyncSettings(dom) {
-  const workerUrl = dom.syncWorkerUrlInput.value.trim().replace(/\/+$/, '');
+  const rawWorkerUrl = dom.syncWorkerUrlInput.value.trim().replace(/\/+$/, '');
+  const workerUrl = isValidWorkerUrl(rawWorkerUrl) ? rawWorkerUrl : '';
   const apiCode = dom.syncApiCodeInput.value.trim();
   const delaySeconds = normalizeDelaySeconds(dom.syncDelayInput?.value);
   return { workerUrl, apiCode, delaySeconds };
@@ -90,12 +110,14 @@ export function bindSyncCredentialInputs(dom, handlers = {}) {
     if (onConfigChange) onConfigChange();
   }
 
-  dom.syncWorkerUrlInput.addEventListener('input', () => {
+  // Commit on `change` (blur / Enter), never per keystroke: every config change
+  // triggers a cloud check that sends the API code to the typed URL.
+  dom.syncWorkerUrlInput.addEventListener('change', () => {
     chrome.storage.local.set({ [STORAGE_KEYS.syncWorkerUrl]: dom.syncWorkerUrlInput.value.trim() });
     markSyncConfigChanged();
   });
 
-  dom.syncApiCodeInput.addEventListener('input', () => {
+  dom.syncApiCodeInput.addEventListener('change', () => {
     chrome.storage.local.set({ [STORAGE_KEYS.syncApiCode]: dom.syncApiCodeInput.value.trim() });
     markSyncConfigChanged();
   });
@@ -126,7 +148,7 @@ async function loadLocalDefaultWorkerUrl() {
   } catch {
     // Optional config absent.
   }
-  return 'https://extension.quavav15-6.workers.dev';
+  return '';
 }
 
 export async function loadSavedSyncCredentials(dom) {

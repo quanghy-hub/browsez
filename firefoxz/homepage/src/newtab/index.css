@@ -153,7 +153,7 @@ body:not(.app-loading) #loading-shell {
   height: 24px;
   padding: 0 8px;
   background: transparent;
-  color: #555d68;
+  color: #8b949e;
   font-size: 18px;
   font-weight: 600;
   line-height: 1;
@@ -327,7 +327,7 @@ body.edit-mode .link-edit-badge {
   border-radius: 16px;
   border: none;
   background: transparent;
-  color: #555d68;
+  color: #8b949e;
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
@@ -411,7 +411,7 @@ body.edit-mode .pinned-group-header:active {
   border-radius: 50%;
   border: none;
   background: rgba(255, 255, 255, 0.06);
-  color: #555d68;
+  color: #8b949e;
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -462,4 +462,58 @@ body.edit-mode #edit-mode-btn {
 ::-webkit-scrollbar-thumb {
   background: rgba(255, 255, 255, 0.08);
   border-radius: 3px;
+}
+
+/* Keyboard focus (edit-mode reordering, tabs, dialogs) */
+.link-item:focus-visible,
+#group-tabs .tab:focus-visible,
+.pinned-group-header:focus-visible,
+.quick-action-btn:focus-visible,
+#edit-mode-btn:focus-visible,
+#settings-btn:focus-visible {
+  outline: 2px solid #58a6ff;
+  outline-offset: 2px;
+}
+
+/* Undo bar for one-click deletes */
+.undo-bar {
+  position: fixed;
+  left: 50%;
+  bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(100vw - 32px);
+  padding: 8px 8px 8px 16px;
+  border-radius: 10px;
+  background: #1c2128;
+  border: 1px solid #30363d;
+  color: #e6edf3;
+  font-size: 13px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+}
+
+.undo-bar span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.undo-bar-btn {
+  flex: none;
+  padding: 6px 12px;
+  border: none;
+  border-radius: 6px;
+  background: #1f6feb;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.undo-bar-btn:focus-visible {
+  outline: 2px solid #58a6ff;
+  outline-offset: 2px;
 }

@@ -1,9 +1,12 @@
+import { createDialogFocus } from './dialog-focus.js';
+
 export function createSettingsController({
   applySettings,
   clearFaviconCache,
   dom,
   getSettings,
   loadSyncCredentials,
+  onClose,
   render,
   saveData
 }) {
@@ -46,14 +49,25 @@ export function createSettingsController({
     checkFaviconPermissions();
   }
 
+  const dialogFocus = createDialogFocus(settingsOverlay);
+
+  function isOpen() {
+    return !settingsOverlay.classList.contains('hidden');
+  }
+
   function open() {
+    dialogFocus.activate();
     settingsOverlay.classList.remove('hidden');
+    settingsOverlay.querySelector('[role="dialog"]')?.focus();
     refreshControls();
     loadSyncCredentials();
   }
 
   function close() {
+    if (!isOpen()) return;
     settingsOverlay.classList.add('hidden');
+    dialogFocus.release();
+    onClose?.();
   }
 
   grantFaviconPermsBtn?.addEventListener('click', () => {
@@ -94,5 +108,5 @@ export function createSettingsController({
     render();
   });
 
-  return { close, refreshControls };
+  return { close, isOpen, refreshControls };
 }

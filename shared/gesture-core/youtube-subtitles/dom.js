@@ -91,7 +91,7 @@
             }
             button.classList.toggle('is-active', enabled);
             button.innerHTML = enabled ? ICONS.translateActive : ICONS.translate;
-            button.title = enabled ? 'Tắt dịch (T)' : 'Dịch phụ đề (T)';
+            button.title = enabled ? 'Tắt dịch (⌥T / Alt+T)' : 'Dịch phụ đề (⌥T / Alt+T)';
             button.setAttribute('aria-label', enabled ? 'Tắt dịch phụ đề' : 'Dịch phụ đề');
         },
         removeTranslateButtons() {

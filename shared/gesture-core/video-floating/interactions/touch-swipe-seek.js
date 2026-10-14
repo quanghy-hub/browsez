@@ -4,15 +4,18 @@
     videoFloating.interactions = videoFloating.interactions || {};
 
     videoFloating.interactions.createTouchSwipeSeek = (targetFinder, noticeUI) => {
+        // Primitive detail: object details cross Firefox Xray boundaries badly.
         const emitTouchSwitchVideo = (dir) => {
             if (!dir) return;
             window.dispatchEvent(
-                new CustomEvent(videoFloating.core.config.TOUCH_SWITCH_VIDEO_EVENT || 'fvp-touch-switch-video', { detail: { dir } })
+                new CustomEvent(videoFloating.core.config.TOUCH_SWITCH_VIDEO_EVENT || 'fvp-touch-switch-video', { detail: dir })
             );
         };
 
-        const stopTouchEventForFloating = (event) => {
-            if (event.cancelable) event.preventDefault();
+        // touchstart is registered passive, so it only stops propagation; cancelling is reserved for
+        // touchmove/touchend, where a horizontal seek or switch really needs to suppress scrolling.
+        const stopTouchEventForFloating = (event, { cancel = true } = {}) => {
+            if (cancel && event.cancelable) event.preventDefault();
             event.stopPropagation();
             event.stopImmediatePropagation?.();
         };
@@ -32,6 +35,18 @@
             allowVerticalSwitch: false,
             pendingSwitchDir: 0
         };
+
+        // Vertical "switch video" swipes are only for the floating box, or for an iframe that is
+        // itself floated — never for a normal embedded player that the page scrolls past.
+        const canSwitchVertically = (startedInsideFloatingBox) =>
+            startedInsideFloatingBox || (window !== window.top && !!document.documentElement?.classList?.contains('fvp-iframe-floating'));
+
+        const isPointInsideRect = (point, rect) =>
+            !!rect &&
+            point.clientX >= rect.left &&
+            point.clientX <= rect.right &&
+            point.clientY >= rect.top &&
+            point.clientY <= rect.bottom;
 
         const resetSwipe = () => {
             swipe.active = false;
@@ -77,7 +92,13 @@
                         const isAudio = activeMedia.tagName === 'AUDIO';
                         const isYtMusic = location.hostname.includes('music.youtube.com');
                         const isPlaying = !activeMedia.paused && activeMedia.currentTime > 0;
-                        if (isAudio || isYtMusic || isPlaying) {
+                        // Audio / YouTube Music have no visual target, so swipe-anywhere is the intended UX,
+                        // but only while it plays (a paused element must not hijack carousel swipes). A video
+                        // only counts when the finger is on it.
+                        if (
+                            (isPlaying && (isAudio || isYtMusic)) ||
+                            (isPlaying && isPointInsideRect(point, videoFloating.core.utils.getRect(activeMedia)))
+                        ) {
                             video = activeMedia;
                         }
                     }
@@ -86,7 +107,7 @@
                 if (!video && startedInsideFloatingBox) {
                     const bridge = targetFinder.getFloatedIframeSeekBridge?.();
                     if (bridge && Number.isFinite(bridge.getDuration()) && bridge.getDuration() > 0) {
-                        stopTouchEventForFloating(event);
+                        stopTouchEventForFloating(event, { cancel: false });
                         Object.assign(swipe, {
                             bridge,
                             video: null,
@@ -96,7 +117,7 @@
                             startY: point.clientY,
                             startTime: bridge.getCurrentTime() || 0,
                             lastUpdate: performance.now(),
-                            allowVerticalSwitch: startedInsideFloatingBox || window !== window.top
+                            allowVerticalSwitch: canSwitchVertically(startedInsideFloatingBox)
                         });
                         return;
                     }
@@ -112,11 +133,12 @@
                     video.tagName === 'AUDIO' || location.hostname.includes('music.youtube.com') || !rect.width || !rect.height;
                 if (!isAudioOrHidden) {
                     if (!rect.width || !rect.height) return;
+                    if (!startedInsideFloatingBox && !isPointInsideRect(point, rect)) return;
                     const bottomGuard = startedInsideFloatingBox ? 60 : Math.min(44, Math.max(18, rect.height * 0.1));
                     if (point.clientY > rect.bottom - bottomGuard) return;
                 }
                 if (startedInsideFloatingBox) {
-                    stopTouchEventForFloating(event);
+                    stopTouchEventForFloating(event, { cancel: false });
                 }
                 Object.assign(swipe, {
                     video,
@@ -126,7 +148,7 @@
                     startY: point.clientY,
                     startTime: video.currentTime,
                     lastUpdate: performance.now(),
-                    allowVerticalSwitch: startedInsideFloatingBox || window !== window.top
+                    allowVerticalSwitch: canSwitchVertically(startedInsideFloatingBox)
                 });
             } catch {
                 resetSwipe();
@@ -180,13 +202,15 @@
             const delta = Math.round((dx > 0 ? dx - effectiveMinDistance : dx + effectiveMinDistance) * scale);
             swipe.lastDelta = delta;
             const seekDuration = swipe.bridge ? swipe.bridge.getDuration() : swipe.video?.duration || 0;
-            if (swipe.bridge) noticeUI.showSeekNotice({ duration: seekDuration, parentElement: videoFloating.core.utils.$('fvp-container') }, delta);
+            if (swipe.bridge)
+                noticeUI.showSeekNotice({ duration: seekDuration, parentElement: videoFloating.core.utils.$('fvp-container') }, delta);
             else noticeUI.showSeekNotice(swipe.video, delta);
             const now = performance.now();
             if (vfConfig.realtimePreview && now - swipe.lastUpdate > vfConfig.throttle) {
                 swipe.lastUpdate = now;
                 if (swipe.bridge) {
-                    if (seekDuration > 0) swipe.bridge.seekToRatio(videoFloating.core.utils.clamp(swipe.startTime + delta, 0, seekDuration) / seekDuration);
+                    if (seekDuration > 0)
+                        swipe.bridge.seekToRatio(videoFloating.core.utils.clamp(swipe.startTime + delta, 0, seekDuration) / seekDuration);
                 } else {
                     swipe.video.currentTime = videoFloating.core.utils.clamp(swipe.startTime + delta, 0, swipe.video.duration);
                 }
@@ -204,26 +228,37 @@
             } else if (!swipe.cancelled && !vfConfig.realtimePreview) {
                 if (swipe.bridge) {
                     const duration = swipe.bridge.getDuration();
-                    if (duration > 0) swipe.bridge.seekToRatio(videoFloating.core.utils.clamp(swipe.startTime + (swipe.lastDelta || 0), 0, duration) / duration);
+                    if (duration > 0)
+                        swipe.bridge.seekToRatio(
+                            videoFloating.core.utils.clamp(swipe.startTime + (swipe.lastDelta || 0), 0, duration) / duration
+                        );
                 } else if (swipe.video?.isConnected) {
-                    swipe.video.currentTime = videoFloating.core.utils.clamp(swipe.startTime + (swipe.lastDelta || 0), 0, swipe.video.duration);
+                    swipe.video.currentTime = videoFloating.core.utils.clamp(
+                        swipe.startTime + (swipe.lastDelta || 0),
+                        0,
+                        swipe.video.duration
+                    );
                 }
             } else if (!swipe.cancelled && swipe.bridge && swipe.lastDelta) {
                 const duration = swipe.bridge.getDuration();
-                if (duration > 0) swipe.bridge.seekToRatio(videoFloating.core.utils.clamp(swipe.startTime + swipe.lastDelta, 0, duration) / duration);
+                if (duration > 0)
+                    swipe.bridge.seekToRatio(videoFloating.core.utils.clamp(swipe.startTime + swipe.lastDelta, 0, duration) / duration);
             }
             resetSwipe();
         };
 
+        const START_OPTIONS = { capture: true, passive: true };
+        const MOVE_END_OPTIONS = { capture: true, passive: false };
+
         const install = () => {
-            document.addEventListener('touchstart', onTouchStart, { capture: true, passive: false });
-            document.addEventListener('touchmove', onTouchMove, { capture: true, passive: false });
-            document.addEventListener('touchend', onTouchEnd, { capture: true, passive: false });
+            document.addEventListener('touchstart', onTouchStart, START_OPTIONS);
+            document.addEventListener('touchmove', onTouchMove, MOVE_END_OPTIONS);
+            document.addEventListener('touchend', onTouchEnd, MOVE_END_OPTIONS);
 
             return () => {
-                document.removeEventListener('touchstart', onTouchStart, { capture: true, passive: false });
-                document.removeEventListener('touchmove', onTouchMove, { capture: true, passive: false });
-                document.removeEventListener('touchend', onTouchEnd, { capture: true, passive: false });
+                document.removeEventListener('touchstart', onTouchStart, START_OPTIONS);
+                document.removeEventListener('touchmove', onTouchMove, MOVE_END_OPTIONS);
+                document.removeEventListener('touchend', onTouchEnd, MOVE_END_OPTIONS);
             };
         };
 

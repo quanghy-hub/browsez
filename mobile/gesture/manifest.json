@@ -15,7 +15,6 @@
     "downloads",
     "scripting",
     "clipboardWrite",
-    "declarativeNetRequest",
     "offscreen"
   ],
   "content_security_policy": {
@@ -62,17 +61,6 @@
       ],
       "run_at": "document_start",
       "world": "MAIN"
-    }
-  ],
-  "web_accessible_resources": [
-    {
-      "resources": [
-        "icons/*",
-        "icons/providers/*"
-      ],
-      "matches": [
-        "<all_urls>"
-      ]
     }
   ]
 }

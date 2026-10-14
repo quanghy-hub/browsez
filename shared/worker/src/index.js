@@ -1,9 +1,12 @@
 import {
+  AUTH_FAILURE_LIMIT,
   CORS_HEADERS,
   APP_ID_PATTERN,
   BACKUP_SLOT_PATTERN,
+  MAX_REQUEST_BODY_BYTES,
   checkRateLimit,
   errorResponse,
+  getClientIp,
   isAuthorized,
   jsonResponse,
 } from './utils.js';
@@ -12,19 +15,74 @@ import { RateLimiter } from './rate-limiter.js';
 
 export { RateLimiter };
 
-function getAppId(pathname) {
-  const match = pathname.match(/^\/sync\/([^/]+)\/state\/?$/);
-  if (!match) return '';
-  return decodeURIComponent(match[1]).toLowerCase();
+// Returns null when the segment is not valid percent-encoding.
+function decodeSegment(value) {
+  try {
+    return decodeURIComponent(value).toLowerCase();
+  } catch {
+    return null;
+  }
 }
 
-function getBackupRoute(pathname) {
-  const match = pathname.match(/^\/sync\/([^/]+)\/backup\/([^/]+)\/?$/);
-  if (!match) return null;
-  return {
-    appId: decodeURIComponent(match[1]).toLowerCase(),
-    slot: decodeURIComponent(match[2]).toLowerCase(),
-  };
+// Parses the request path into { appId, slot } (slot only for backup
+// routes). Returns null for unknown paths and { invalid: true } for paths
+// with broken percent-encoding.
+function parseRoute(pathname) {
+  const backup = pathname.match(/^\/sync\/([^/]+)\/backup\/([^/]+)\/?$/);
+  if (backup) {
+    const appId = decodeSegment(backup[1]);
+    const slot = decodeSegment(backup[2]);
+    return appId === null || slot === null ? { invalid: true } : { appId, slot };
+  }
+  const state = pathname.match(/^\/sync\/([^/]+)\/state\/?$/);
+  if (state) {
+    const appId = decodeSegment(state[1]);
+    return appId === null ? { invalid: true } : { appId, slot: null };
+  }
+  return null;
+}
+
+function tooManyRequests() {
+  return new Response(JSON.stringify({ ok: false, error: 'Too many requests' }), {
+    status: 429,
+    headers: {
+      ...CORS_HEADERS,
+      'Content-Type': 'application/json; charset=utf-8',
+      'Retry-After': '60',
+    },
+  });
+}
+
+// Only errors raised with httpError() reach the client, and only with their
+// own message. Anything else is an internal failure whose details stay here.
+function failureResponse(err, fallbackMessage) {
+  const status = Number.isInteger(err?.status) ? err.status : 0;
+  if (err?.expose === true && status >= 400 && status < 500) {
+    return errorResponse(err.message, status);
+  }
+  console.error(fallbackMessage, err);
+  return errorResponse('Internal error', 500);
+}
+
+async function readJsonBody(request) {
+  const declared = Number(request.headers.get('Content-Length'));
+  if (Number.isFinite(declared) && declared > MAX_REQUEST_BODY_BYTES) {
+    return { error: errorResponse('Request body too large', 413) };
+  }
+  const buffer = await request.arrayBuffer();
+  if (buffer.byteLength > MAX_REQUEST_BODY_BYTES) {
+    return { error: errorResponse('Request body too large', 413) };
+  }
+  try {
+    return { body: JSON.parse(new TextDecoder().decode(buffer)) };
+  } catch {
+    return { error: errorResponse('Invalid JSON body', 400) };
+  }
+}
+
+function withoutEtag(state) {
+  const { _etag, ...rest } = state;
+  return rest;
 }
 
 export default {
@@ -40,77 +98,63 @@ export default {
     }
 
     const url = new URL(request.url);
-    const backupRoute = getBackupRoute(url.pathname);
-    const appId = backupRoute?.appId || getAppId(url.pathname);
+    const route = parseRoute(url.pathname);
+    if (route?.invalid) {
+      return errorResponse('Bad request', 400);
+    }
+    const appId = route?.appId || '';
     if (!appId || !APP_ID_PATTERN.test(appId)) {
       return errorResponse('Not found', 404);
     }
-    if (backupRoute && !BACKUP_SLOT_PATTERN.test(backupRoute.slot)) {
+    if (route.slot !== null && !BACKUP_SLOT_PATTERN.test(route.slot)) {
       return errorResponse('Not found', 404);
     }
 
-    const clientIp =
-      request.headers.get('CF-Connecting-IP') ||
-      request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim() ||
-      'unknown';
-
-    if (await checkRateLimit(`${clientIp}:${appId}`, env)) {
-      return new Response(
-        JSON.stringify({ ok: false, error: 'Too many requests' }),
-        {
-          status: 429,
-          headers: {
-            ...CORS_HEADERS,
-            'Content-Type': 'application/json; charset=utf-8',
-            'Retry-After': '60',
-          },
-        }
-      );
+    // Failed logins are limited per client IP across all app ids, and
+    // checked before authenticating so rotating the app id buys nothing.
+    const clientIp = getClientIp(request);
+    const authFailureKey = `auth-fail:${clientIp}`;
+    if (await checkRateLimit(authFailureKey, env, { max: AUTH_FAILURE_LIMIT, peek: true })) {
+      return tooManyRequests();
     }
-
     if (!(await isAuthorized(request, env))) {
+      await checkRateLimit(authFailureKey, env, { max: AUTH_FAILURE_LIMIT });
       return errorResponse('Unauthorized', 401);
     }
+    if (await checkRateLimit(`${clientIp}:${appId}`, env)) {
+      return tooManyRequests();
+    }
 
-    // Backup route handling
-    if (backupRoute) {
+    try {
+      // Backup route handling
+      if (route.slot !== null) {
+        if (request.method === 'GET') {
+          const backup = await readBackup(env.EXTENSION_BUCKET, appId, route.slot);
+          if (!backup) {
+            return errorResponse('Backup not found', 404);
+          }
+          return jsonResponse(backup);
+        }
+        if (request.method === 'PUT' && route.slot === 'a') {
+          return jsonResponse(await writeBackup(env.EXTENSION_BUCKET, appId, route.slot));
+        }
+        return errorResponse('Method not allowed', 405);
+      }
+
+      // State route handling
       if (request.method === 'GET') {
-        const backup = await readBackup(env.EXTENSION_BUCKET, appId, backupRoute.slot);
-        if (!backup) {
-          return errorResponse('Backup not found', 404);
-        }
-        return jsonResponse(backup);
+        return jsonResponse(withoutEtag(await readState(env.EXTENSION_BUCKET, appId)));
       }
-      if (request.method === 'PUT' && backupRoute.slot === 'a') {
-        try {
-          return jsonResponse(await writeBackup(env.EXTENSION_BUCKET, appId, backupRoute.slot));
-        } catch (err) {
-          return errorResponse(err.message || 'Backup write failed', err.status || 400);
-        }
+
+      if (request.method === 'PUT') {
+        const { body, error } = await readJsonBody(request);
+        if (error) return error;
+        return jsonResponse(withoutEtag(await writeState(env.EXTENSION_BUCKET, appId, body)));
       }
+
       return errorResponse('Method not allowed', 405);
+    } catch (err) {
+      return failureResponse(err, 'Sync request failed');
     }
-
-    // State route handling
-    if (request.method === 'GET') {
-      return jsonResponse(await readState(env.EXTENSION_BUCKET, appId));
-    }
-
-    if (request.method === 'PUT') {
-      let body;
-      try {
-        body = await request.json();
-      } catch {
-        return errorResponse('Invalid JSON body', 400);
-      }
-
-      try {
-        return jsonResponse(await writeState(env.EXTENSION_BUCKET, appId, body));
-      } catch (err) {
-        return errorResponse(err.message || 'Invalid sync payload', err.status || 400);
-      }
-    }
-
-    return errorResponse('Method not allowed', 405);
   },
 };

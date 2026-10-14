@@ -4,6 +4,9 @@
     const { isHttpPage } = ext.shared.runtime;
 
     forumEarlyStyle.EARLY_STYLE_ID = 'gesture-ext-forum-early-style';
+    // The early hide is best-effort: if the controller has not started by then, undo it so a page
+    // that never starts the forum layout is not left invisible.
+    const EARLY_HIDE_MAX_MS = 1500;
 
     forumEarlyStyle.inject = (fadeTime) => {
         if (document.getElementById(forumEarlyStyle.EARLY_STYLE_ID)) return;
@@ -15,18 +18,23 @@
 
     forumEarlyStyle.remove = () => {
         document.getElementById(forumEarlyStyle.EARLY_STYLE_ID)?.remove();
+        document.documentElement?.classList.remove('fs-loading');
     };
 
+    // Extension storage is async, so this resolves after document_start.
     forumEarlyStyle.getCachedConfig = () => {
         if (!isHttpPage()) {
-            return null;
+            return Promise.resolve(null);
         }
         return ext.forumCache.read(location.host);
     };
 
-    const cachedForumConfig = forumEarlyStyle.getCachedConfig();
-    if (cachedForumConfig?.enabled) {
+    forumEarlyStyle.getCachedConfig().then((cachedForumConfig) => {
+        if (!cachedForumConfig?.enabled || ext.forum?.started) return;
         forumEarlyStyle.inject(cachedForumConfig.fadeTime || 150);
         document.documentElement.classList.add('fs-loading');
-    }
+        setTimeout(() => {
+            if (!ext.forum?.started) forumEarlyStyle.remove();
+        }, EARLY_HIDE_MAX_MS);
+    });
 })();

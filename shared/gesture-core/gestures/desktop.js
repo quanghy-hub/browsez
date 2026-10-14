@@ -16,6 +16,7 @@
             lp: { timer: null, active: false, x: 0, y: 0 },
             pager: { acc: 0, timer: null, dir: 0, hops: 0 },
             pointer: { active: false, x: 0, y: 0 },
+            lastPointerType: '',
             pointerIndicator: null,
             pagerIndicator: null
         };
@@ -150,6 +151,7 @@
             (event) => {
                 updatePointerPosition(event);
                 state.lpFired = false;
+                state.lastPointerType = event.pointerType || '';
                 const cfg = getConfig();
                 if (event.pointerType && event.pointerType !== 'mouse') return;
                 if (event.button !== 0) return;
@@ -258,6 +260,11 @@
                     event.stopPropagation();
                     return;
                 }
+
+                // A touch long-press also fires contextmenu; that case belongs to the mobile
+                // controller, so opening here too would open the link twice on Android.
+                const pointerType = event.pointerType || state.lastPointerType;
+                if ((pointerType && pointerType !== 'mouse') || event.sourceCapabilities?.firesTouchEvents) return;
 
                 const cfg = getConfig();
                 if (!cfg.enabled || !cfg.rclick.enabled) return;

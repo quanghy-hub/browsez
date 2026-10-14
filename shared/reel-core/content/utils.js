@@ -124,35 +124,14 @@ if (host.includes("instagram.com")) platform = "instagram";
 if (host.includes("facebook.com")) platform = "facebook";
 Reel.platform = platform;
 
+// Classification and scoring come from shared/media-detector (BrowsezMedia,
+// loaded before this file by the manifest) so all contexts agree.
 Reel.getMediaKind = function (url = "") {
-  const lower = url.toLowerCase();
-  if (lower.includes(".m3u8")) return "hls";
-  if (lower.includes(".mpd")) return "dash";
-  if (
-    /(mime_type=video|mime=video|video_mp4|\.mp4|\.m4v|\.mov|\.webm|playwm|play_addr|videoplayback)/i.test(
-      lower,
-    )
-  )
-    return "video";
-  return "";
+  return globalThis.BrowsezMedia?.getMediaKind?.(url) || "";
 };
 
 Reel.scoreMediaCandidate = function (candidate) {
-  if (globalThis.BrowsezMedia?.scoreMediaCandidate) {
-    return globalThis.BrowsezMedia.scoreMediaCandidate(candidate);
-  }
-  const url = (candidate?.url || "").toLowerCase();
-  let score = 0;
-  if (candidate?.kind === "hls") score += 100;
-  if (candidate?.kind === "dash") score += 95;
-  if (candidate?.kind === "video") score += 55;
-  if (url.includes("master")) score += 16;
-  if (url.includes("index")) score += 12;
-  if (url.includes("playlist")) score += 10;
-  if (url.includes("manifest")) score += 10;
-  if (url.includes("audio")) score -= 18;
-  if (url.includes("subtitle") || url.includes("caption")) score -= 25;
-  return score;
+  return globalThis.BrowsezMedia?.scoreMediaCandidate?.(candidate) ?? 0;
 };
 
 Reel.clampNumber = function (value, fallback, min, max) {

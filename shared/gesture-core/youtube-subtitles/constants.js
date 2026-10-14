@@ -35,18 +35,7 @@
     // Sau khi một key prefetch thất bại, chờ khoảng này mới thử lại để không
     // dập provider khi có lỗi tạm thời.
     youtubeSubtitles.PREFETCH_FAIL_COOLDOWN_MS = 8000;
-    // ---- TTS đọc phụ đề (Tier 1: Web Speech API) ----
-    youtubeSubtitles.TTS_QUEUE_MAX = 2;
-    youtubeSubtitles.TTS_DUCK_VOLUME = 0.15;
-    youtubeSubtitles.TTS_LANG_PREFIX = 'vi';
-    // Câu chờ quá X giây so với vị trí video hiện tại → bỏ, đọc câu kế tiếp
-    // (giữ nhịp dubbing thay vì trễ tích luỹ vô hạn).
-    youtubeSubtitles.TTS_STALE_SECONDS = 8;
-    // Trong window này kể từ lúc bắt đầu tổng hợp/dubbing, dịch văn bản (MT)
-    // nhường offscreen → đi thẳng đường online cho kịp phụ đề.
-    youtubeSubtitles.TTS_DUB_ACTIVE_WINDOW_MS = 6000;
-    // Ngân sách chờ kết quả dịch offline mỗi câu: quá hạn → fallback online
-    // (chống xếp hàng sau VITS inference đang chiếm thread offscreen).
+    // Ngân sách chờ kết quả dịch offline mỗi câu: quá hạn → fallback online.
     youtubeSubtitles.OFFLINE_TRANSLATE_FAST_BUDGET_MS = 1200;
     // Trần chờ kết quả dịch trên đường hiển thị: request bị treo (provider
     // chậm/bị chặn) không được phép đóng băng phụ đề vĩnh viễn.

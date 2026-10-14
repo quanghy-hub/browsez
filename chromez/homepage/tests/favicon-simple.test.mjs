@@ -10,26 +10,30 @@ import {
 import { loadFaviconPreview } from '../src/newtab/favicon-preview-loader.js';
 import { buildExportData } from '../src/newtab/sync-api.js';
 import { normalizeLinks, normalizeSettings } from '../src/newtab/storage.js';
+import { restoreGlobalsAfter } from './test-globals.mjs';
 
 test('builds candidate set for Google favicon source', () => {
-  const googleCandidates = getFaviconCandidates('https://example.com/path');
+  const googleCandidates = getFaviconCandidates('https://example.com/path?token=secret');
 
-  assert.equal(
-    googleCandidates[0],
-    'https://www.google.com/s2/favicons?domain_url=https%3A%2F%2Fexample.com%2Fpath&sz=256'
-  );
+  assert.equal(googleCandidates[0], 'https://www.google.com/s2/favicons?domain=example.com&sz=128');
   assert.equal(
     googleCandidates.some((url) => url.startsWith('chrome-extension://')),
     false
   );
 });
 
-test('fills missing favicon URLs with the default 256px source', () => {
+test('never sends the bookmark path or query to Google', () => {
+  const url = getDefaultFaviconUrl('https://docs.example.com/d/DOC_ID/edit?token=secret#x');
+  assert.equal(url, 'https://www.google.com/s2/favicons?domain=docs.example.com&sz=128');
+  assert.doesNotMatch(url, /DOC_ID|secret|domain_url/);
+});
+
+test('fills missing favicon URLs with the default 128px source', () => {
   const [link] = normalizeLinks([{ _id: 'one', url: 'https://example.com/path' }]);
 
   assert.equal(link.faviconUrl, getDefaultFaviconUrl(link.url));
   assert.equal(link.faviconSource, FAVICON_SOURCES.google);
-  assert.match(link.faviconUrl, /[?&]sz=256$/);
+  assert.match(link.faviconUrl, /[?&]sz=128$/);
 });
 
 test('keeps Google favicon URLs in the shared synchronized links payload', () => {
@@ -95,7 +99,8 @@ test('drops invalid synchronized links during normalization', () => {
   );
 });
 
-test('preserves a selected Chrome favicon source during normalization', () => {
+test('preserves a selected Chrome favicon source during normalization', (t) => {
+  restoreGlobalsAfter(t, ['chrome']);
   globalThis.chrome = { runtime: { id: 'extension-id' } };
   const [link] = normalizeLinks([
     {
@@ -107,7 +112,6 @@ test('preserves a selected Chrome favicon source during normalization', () => {
 
   assert.equal(link.faviconSource, FAVICON_SOURCES.chrome);
   assert.match(link.faviconUrl, /^chrome-extension:\/\/extension-id\/_favicon\//);
-  delete globalThis.chrome;
 });
 
 test('migrates a removed favicon source back to Google', () => {
@@ -131,7 +135,8 @@ test('keeps only supported settings fields', () => {
   );
 });
 
-test('loadFaviconPreview resolves Chrome source directly without messaging', async () => {
+test('loadFaviconPreview resolves Chrome source directly without messaging', async (t) => {
+  restoreGlobalsAfter(t, ['chrome']);
   globalThis.chrome = { runtime: { id: 'extension-id' } };
 
   const pageUrl = 'https://example.com/';
@@ -151,5 +156,4 @@ test('loadFaviconPreview resolves Chrome source directly without messaging', asy
     result,
     'chrome-extension://extension-id/_favicon/?pageUrl=https%3A%2F%2Fexample.com%2F&size=1024'
   );
-  delete globalThis.chrome;
 });

@@ -4,6 +4,8 @@ import subprocess
 from runtime import COOKIE_FILE, YTDLP_BIN, YTDLP_COMMON_ARGS, log_event, native_env, resolve_executable
 from url_tools import is_tiktok_url, normalize_optional_url
 
+YTDLP_INFO_TIMEOUT_SECONDS = 60
+
 
 def pick_thumbnail(info):
     thumbnail = info.get("thumbnail", "")
@@ -78,13 +80,32 @@ def run_ytdlp_info(url, extra_args=None):
         "--cookies", COOKIE_FILE,
         "--skip-download",
         "--no-playlist",
+        "--playlist-items", "1",
+        "--socket-timeout", "20",
         "--dump-json",
         *(extra_args or []),
+        "--",
         url,
     ]
     log_event("running yt-dlp metadata request")
-    res = subprocess.run(cmd, capture_output=True, text=True, check=True, env=native_env())
-    return json.loads(res.stdout)
+    res = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        check=True,
+        env=native_env(),
+        timeout=YTDLP_INFO_TIMEOUT_SECONDS,
+    )
+    return parse_first_json_line(res.stdout)
+
+
+def parse_first_json_line(output):
+    """Playlist/channel URLs print one JSON object per entry; use the first."""
+    for line in (output or "").splitlines():
+        line = line.strip()
+        if line.startswith("{"):
+            return json.loads(line)
+    raise ValueError("yt-dlp returned no metadata")
 
 
 def get_video_info(url, fallback_url=""):
@@ -99,6 +120,9 @@ def get_video_info(url, fallback_url=""):
         return build_info_response(info, url)
     except subprocess.CalledProcessError as error:
         return handle_info_error(error, fallback_url)
+    except subprocess.TimeoutExpired:
+        log_event("yt-dlp metadata request timed out")
+        return {"status": "error", "kind": "ytdlp", "message": "yt-dlp timed out while reading video info"}
     except Exception as error:
         log_event(f"get_video_info error: {error}")
         return {"status": "error", "message": str(error)}
@@ -112,6 +136,9 @@ def try_fallback_first(fallback_url):
     except subprocess.CalledProcessError as error:
         log_event(f"TikTok media fallback failed with code {error.returncode}")
         return None
+    except (subprocess.TimeoutExpired, ValueError):
+        log_event("TikTok media fallback timed out or returned no metadata")
+        return None
 
 
 def handle_info_error(error, fallback_url):
@@ -124,6 +151,8 @@ def handle_info_error(error, fallback_url):
             return build_info_response(info, fallback_url)
         except subprocess.CalledProcessError as fallback_error:
             log_event(f"media fallback failed with code {fallback_error.returncode}")
+        except (subprocess.TimeoutExpired, ValueError):
+            log_event("media fallback timed out or returned no metadata")
     return {"status": "error", "kind": "ytdlp", "message": f"yt-dlp failed: {error_msg}"}
 
 

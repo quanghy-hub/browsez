@@ -8,6 +8,7 @@
 
 import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { deflateRawSync } from 'node:zlib';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -37,18 +38,55 @@ export function crc32(buffer) {
 }
 
 export function dosDateTime(date = new Date()) {
+  // UTC fields keep entry timestamps identical regardless of the build machine's timezone.
   const dosTime =
-    ((date.getHours() << 11) |
-      (date.getMinutes() << 5) |
-      Math.floor(date.getSeconds() / 2)) &
+    ((date.getUTCHours() << 11) |
+      (date.getUTCMinutes() << 5) |
+      Math.floor(date.getUTCSeconds() / 2)) &
     0xffff;
   const dosDate =
-    (((date.getFullYear() - 1980) << 9) |
-      ((date.getMonth() + 1) << 5) |
-      date.getDate()) &
+    (((date.getUTCFullYear() - 1980) << 9) |
+      ((date.getUTCMonth() + 1) << 5) |
+      date.getUTCDate()) &
     0xffff;
   return { dosTime, dosDate };
 }
+
+/**
+ * Timestamp stamped on every zip entry so rebuilding the same commit yields
+ * byte-identical archives (and stable SHA256SUMS). Order: SOURCE_DATE_EPOCH,
+ * then the HEAD commit time, then a fixed epoch when git is unavailable.
+ *
+ * @param {string} [cwd]
+ * @returns {Date}
+ */
+export function resolveBuildDate(cwd = process.cwd()) {
+  const epoch = Number.parseInt(process.env.SOURCE_DATE_EPOCH ?? '', 10);
+  if (Number.isFinite(epoch) && epoch > 0) return new Date(epoch * 1000);
+  try {
+    const commitTime = execFileSync('git', ['log', '-1', '--format=%ct'], {
+      cwd,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore']
+    }).trim();
+    const seconds = Number.parseInt(commitTime, 10);
+    if (Number.isFinite(seconds) && seconds > 0) return new Date(seconds * 1000);
+  } catch {
+    // Not a git checkout: fall through to the fixed epoch.
+  }
+  return new Date(Date.UTC(1980, 0, 1));
+}
+
+/**
+ * Names never shipped in an extension package: OS/editor junk, dependencies,
+ * and test-only kits that are symlinked into src/shared for unit tests.
+ *
+ * Note: packaging follows symlinks, so a git-ignored personal file such as
+ * homepage-constants/worker-config.local.js IS included in local builds (that is
+ * how the author's phone build gets its worker URL). CI/release builds come from
+ * a clean checkout where that file does not exist.
+ */
+export const DEFAULT_EXCLUDES = Object.freeze(['.DS_Store', 'Thumbs.db', 'node_modules', '.git', 'test-kit']);
 
 /**
  * Recursively collects files and directories under dir.
@@ -66,12 +104,10 @@ export async function collectFiles(dir, base = '', options = {}) {
   const entries = await readdir(dir, { withFileTypes: true });
   entries.sort((a, b) => a.name.localeCompare(b.name));
 
-  const excludes = options.excludes
-    ? (options.excludes instanceof Set ? options.excludes : new Set(options.excludes))
-    : null;
+  const excludes = new Set([...DEFAULT_EXCLUDES, ...(options.excludes ?? [])]);
 
   for (const entry of entries) {
-    if (excludes && (excludes.has(entry.name) || excludes.has(path.extname(entry.name)))) {
+    if (excludes.has(entry.name) || excludes.has(path.extname(entry.name))) {
       continue;
     }
 
@@ -135,6 +171,7 @@ export async function collectIncludes(rootDir, includes, options = {}) {
  * @param {Array<{name: string, directory?: boolean, data?: Buffer, path?: string}>} files
  * @param {object} [options]
  * @param {boolean} [options.storeOnly=false] Store files uncompressed instead of deflating.
+ * @param {Date} [options.date] Entry timestamp; defaults to resolveBuildDate().
  * @returns {Promise<{ zipPath: string, entryCount: number, byteSize: number }>}
  */
 export async function writeZip(zipPath, files, options = {}) {
@@ -142,7 +179,7 @@ export async function writeZip(zipPath, files, options = {}) {
   const centralRecords = [];
   let offset = 0;
 
-  const { dosTime, dosDate } = dosDateTime();
+  const { dosTime, dosDate } = dosDateTime(options.date ?? resolveBuildDate(path.dirname(zipPath)));
   const storeOnly = Boolean(options.storeOnly);
 
   for (const file of files) {
@@ -262,7 +299,7 @@ export async function writeZip(zipPath, files, options = {}) {
  * @returns {Promise<{ zipPath: string, entryCount: number, byteSize: number }>}
  */
 export async function packZip(options) {
-  const { rootDir, zipPath, includes, excludes, storeOnly } = options;
+  const { rootDir, zipPath, includes, excludes, storeOnly, date } = options;
   if (!rootDir || !zipPath) {
     throw new Error('packZip requires rootDir and zipPath');
   }
@@ -274,7 +311,7 @@ export async function packZip(options) {
     files = await collectFiles(rootDir, '', { excludes });
   }
 
-  return writeZip(zipPath, files, { storeOnly });
+  return writeZip(zipPath, files, { storeOnly, date: date ?? resolveBuildDate(rootDir) });
 }
 
 // CLI runner

@@ -6,7 +6,12 @@
   "browser_specific_settings": {
     "gecko": {
       "id": "homepage-extension@quanghy.hub",
-      "strict_min_version": "112.0"
+      "strict_min_version": "112.0",
+      "data_collection_permissions": {
+        "required": [
+          "none"
+        ]
+      }
     }
   },
   "incognito": "spanning",

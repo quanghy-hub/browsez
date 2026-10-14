@@ -330,14 +330,6 @@
       ]
     },
     {
-      "module": "gesture-core/background/edge-tts.js",
-      "targets": [
-        "../chromez/gesture/background/edge-tts.js",
-        "../firefoxz/gesture/background/edge-tts.js",
-        "../mobile/gesture/background/edge-tts.js"
-      ]
-    },
-    {
       "module": "gesture-core/background/imports.js",
       "targets": [
         "../chromez/gesture/background/imports.js",

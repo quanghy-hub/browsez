@@ -126,7 +126,8 @@
                     openTab(link.href, getConfig().lpress.mode, context, suppress);
                 }, cfg.lpress.ms);
             },
-            { capture: true, passive: false }
+            // Never cancels: long-press and tap tracking only read the touch.
+            { capture: true, passive: true }
         );
 
         addListener(
@@ -248,7 +249,7 @@
                 state.edge.active = false;
                 clearTapStart();
             },
-            { capture: true, passive: false }
+            { capture: true, passive: true }
         );
 
         return {

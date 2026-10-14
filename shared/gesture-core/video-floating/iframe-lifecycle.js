@@ -3,7 +3,7 @@
     const videoFloating = (ext.videoFloating = ext.videoFloating || {});
 
     videoFloating.createIframeLifecycle = (ctx, deps, videoLifecycle, videoCollection) => {
-        const { el, $, isFeatureEnabled, updatePlaybackOverlayUI, postToFloatedIframe } = deps;
+        const { $, isFeatureEnabled, updatePlaybackOverlayUI, postToFloatedIframe } = deps;
 
         const resetIframePlaybackState = () => {
             Object.assign(ctx.iframePlaybackState, {
@@ -51,7 +51,7 @@
             ctx.iframeOrigPar = iframe.parentNode;
             ctx.iframeOrigStyle = iframe.getAttribute('style') || '';
             resetIframePlaybackState();
-            ctx.iframePh = el('div', 'fvp-ph', '<div style="font-size:20px;opacity:.5">📺</div>');
+            ctx.iframePh = videoFloating.core.utils.createPlaceholder();
             ctx.iframePh.style.cssText = `width:${iframe.offsetWidth || 300}px;height:${iframe.offsetHeight || 200}px`;
             ctx.iframeOrigPar?.replaceChild(ctx.iframePh, iframe);
             const wrapper = $('fvp-wrapper');
@@ -78,7 +78,10 @@
             };
             floatingActiveResendTimer = setTimeout(resendActive, 400);
             postToFloatedIframe({ command: 'get-state' });
-            ctx.iframeStatePollTimer = setInterval(() => postToFloatedIframe({ command: 'get-state' }), 180);
+            // Cross-origin players can't be observed directly, so state is polled while visible only.
+            ctx.iframeStatePollTimer = setInterval(() => {
+                if (!document.hidden) postToFloatedIframe({ command: 'get-state' });
+            }, 180);
         };
 
         return {

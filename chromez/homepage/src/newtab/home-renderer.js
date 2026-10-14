@@ -45,9 +45,12 @@ export function createHomeRenderer({
     label.className = 'icon-label';
     label.textContent = link.title || autoTitle(link.url);
 
+    // Pointer shortcut only; keyboard users press Delete on the focused link.
     const editBadge = document.createElement('span');
     editBadge.className = 'link-edit-badge';
     editBadge.textContent = 'X';
+    editBadge.title = 'Delete';
+    editBadge.setAttribute('aria-hidden', 'true');
 
     el.appendChild(iconWrap);
     el.appendChild(label);
@@ -86,6 +89,11 @@ export function createHomeRenderer({
       header.dataset.groupName = groupName;
       header.classList.add('group-context-target');
       header.draggable = isEditMode();
+      if (isEditMode()) {
+        // Focusable in edit mode: Enter edits, Alt+Arrow keys reorder.
+        header.tabIndex = 0;
+        header.setAttribute('role', 'button');
+      }
 
       dom.pinnedGrid.appendChild(grid);
 
@@ -105,7 +113,9 @@ export function createHomeRenderer({
       .filter((groupName) => !groups.pinned.includes(groupName))
       .forEach((groupName) => {
         const tab = document.createElement('button');
+        tab.type = 'button';
         tab.className = 'tab' + (groupName === selectedGroup ? ' active' : '');
+        tab.setAttribute('aria-pressed', groupName === selectedGroup ? 'true' : 'false');
         tab.textContent = groupName;
         tab.dataset.groupName = groupName;
         tab.classList.add('group-context-target');
@@ -118,6 +128,7 @@ export function createHomeRenderer({
       addTab.className = 'tab tab-add-group';
       addTab.type = 'button';
       addTab.textContent = '+';
+      addTab.setAttribute('aria-label', 'Add group');
       addTab.dataset.action = 'add-group';
       dom.groupTabs.appendChild(addTab);
     }

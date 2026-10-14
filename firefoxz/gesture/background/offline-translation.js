@@ -6,7 +6,8 @@
  * - Nguồn model chính thức của Firefox Translations (GCS công khai), engine từ
  *   release browsermt/bergamot-translator v0.4.5.
  * - Hỗ trợ cặp: en→vi (ưu tiên). Vi→en và cặp khác rơi về online.
- * - Tách ORT wasm của TTS ra khỏi REQUIRED_KEYS để dịch không bị chặn bởi TTS.
+ * - Mọi file tải về đều pin sha256 (engine là code thực thi → kiểm lại mỗi lần
+ *   SW khởi động; sai thì xoá để tải lại).
  */
 (() => {
     const ext = globalThis.GestureExtension;
@@ -19,17 +20,25 @@
     const MODEL_BASE = 'https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data';
 
     const TRANSLATE_ENGINE_FILES = [
-        { key: 'engine.glue', url: `${ENGINE_BASE}/bergamot-translator-worker.js`, label: 'Glue JS', gz: false, isText: true },
-        { key: 'engine.wasm', url: `${ENGINE_BASE}/bergamot-translator-worker.wasm`, label: 'Engine WASM (~5MB)', gz: false }
+        {
+            key: 'engine.glue',
+            url: `${ENGINE_BASE}/bergamot-translator-worker.js`,
+            label: 'Glue JS',
+            gz: false,
+            isText: true,
+            sha256: 'c119d3af0995aae1747c904f8db8e49447144330e4c7bf0ace410a6a0e22edf0'
+        },
+        {
+            key: 'engine.wasm',
+            url: `${ENGINE_BASE}/bergamot-translator-worker.wasm`,
+            label: 'Engine WASM (~5MB)',
+            gz: false,
+            sha256: '492c78592c29362ba27c22e5bf1a6a1e70af46341af4089dcffdf99cee1527dc'
+        }
     ];
 
-    // ORT wasm cho TTS được cache chung DB nhưng KHÔNG chặn isReady của dịch.
-    const TTS_ORT_FILE = {
-        key: 'tts:ortwasm',
-        url: 'https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2/dist/ort-wasm.wasm',
-        label: 'ORT runtime (~9MB)',
-        gz: false
-    };
+    // File của engine TTS offline cũ (ORT ~9MB) — không còn dùng, dọn khỏi IndexedDB.
+    const LEGACY_KEYS = ['tts:ortwasm'];
 
     const PAIRS = {
         'en-vi': {
@@ -37,12 +46,14 @@
             targetLanguage: 'vi',
             exportDir: '/models/en-vi/test_prompsit_Ep8JhBQ3QRizDT91JVy8KQ/exported',
             filePrefix: 'envi',
-            modelSha256: '04fa6044593a404c2aa02b3096f203880852df6f8f41e5eb966ed9f2b4366737'
+            modelSha256: '04fa6044593a404c2aa02b3096f203880852df6f8f41e5eb966ed9f2b4366737',
+            lexSha256: '18116817fcd3d24dcdfd97cb57e9e60472800dae3b8a007f6f36d61d645f699c',
+            vocabSha256: '76daa9a49e393e50c865c889290e4dc36e9453e5e1ec9df7b9f3bc39ea782537'
         }
     };
 
     function buildDownloadPlan() {
-        const items = [...TRANSLATE_ENGINE_FILES, TTS_ORT_FILE];
+        const items = [...TRANSLATE_ENGINE_FILES];
         Object.entries(PAIRS).forEach(([pairKey, pair]) => {
             items.push(
                 {
@@ -56,13 +67,15 @@
                     key: `${pairKey}:lex`,
                     url: `${MODEL_BASE}${pair.exportDir}/lex.50.50.${pair.filePrefix}.s2t.bin.gz`,
                     label: `Lexicon ${pair.sourceLanguage}→${pair.targetLanguage}`,
-                    gz: true
+                    gz: true,
+                    sha256: pair.lexSha256
                 },
                 {
                     key: `${pairKey}:vocab`,
                     url: `${MODEL_BASE}${pair.exportDir}/vocab.${pair.filePrefix}.spm.gz`,
                     label: `Vocab ${pair.sourceLanguage}→${pair.targetLanguage}`,
-                    gz: true
+                    gz: true,
+                    sha256: pair.vocabSha256
                 }
             );
         });
@@ -119,6 +132,20 @@
     };
 
     const { idbGet, idbPut, idbDelete, sha256Hex, gunzipIfNeeded, fetchBuffer, prepareAligned, ensureOffscreen, sendToEngine } = store;
+
+    LEGACY_KEYS.forEach((key) => idbDelete(key).catch(() => {}));
+
+    // File đã lưu có khớp hash pin không (glue lưu dạng text → encode lại UTF-8).
+    async function storedMatchesPin(item, stored) {
+        if (!stored) {
+            return false;
+        }
+        if (!item.sha256) {
+            return true;
+        }
+        const bytes = typeof stored === 'string' ? new TextEncoder().encode(stored) : stored;
+        return (await sha256Hex(bytes)) === item.sha256;
+    }
 
     // ---- Host dự phòng cho MOBILE (Kiwi/Chromium Android) -------------------
     /* global importScripts */
@@ -230,7 +257,18 @@
             return readyCache;
         }
         const files = await Promise.all(TRANSLATE_REQUIRED_KEYS.map((key) => idbGet(key)));
-        readyCache = files.every((file) => !!file);
+        let ready = files.every((file) => !!file);
+        if (ready) {
+            // Engine là code thực thi: kiểm hash mỗi lần SW khởi động (kể cả bản
+            // tải trước khi có pin); sai thì xoá để lần tải sau lấy lại.
+            for (const item of TRANSLATE_ENGINE_FILES) {
+                if (!(await storedMatchesPin(item, files[TRANSLATE_REQUIRED_KEYS.indexOf(item.key)]))) {
+                    await idbDelete(item.key).catch(() => {});
+                    ready = false;
+                }
+            }
+        }
+        readyCache = ready;
         return readyCache;
     }
 
@@ -258,7 +296,7 @@
                 await setState({ status: 'downloading', step: 0, totalSteps: TOTAL_STEPS, label: '', error: '' });
                 for (let index = 0; index < DOWNLOAD_PLAN.length; index += 1) {
                     const item = DOWNLOAD_PLAN[index];
-                    if (await idbGet(item.key)) {
+                    if (await storedMatchesPin(item, await idbGet(item.key))) {
                         continue;
                     }
                     await setState({ step: index, label: `Đang tải ${item.label}…` });
@@ -285,10 +323,12 @@
     }
 
     async function removeModel() {
-        await Promise.all(TRANSLATE_REQUIRED_KEYS.map((key) => idbDelete(key)));
+        await Promise.all([...TRANSLATE_REQUIRED_KEYS, ...LEGACY_KEYS].map((key) => idbDelete(key)));
         readyCache = null;
         swModels.clear();
         swLoadPromises.clear();
+        // Giải phóng WASM Bergamot đang nằm trong offscreen.
+        await globalThis.BrowsezOffscreen?.closeOffscreenDocument?.();
         await setState({ status: 'idle', step: 0, label: '', error: '' });
         return { ok: true };
     }
@@ -313,10 +353,6 @@
         try {
             const pairKey = resolvePair(sourceLanguage, targetLanguage);
             if (!text || !pairKey || !(await isReady())) {
-                return null;
-            }
-            const ttsApi = ext.background.offlineTts;
-            if (ttsApi?.isRecentlyDubbing?.()) {
                 return null;
             }
             if (typeof chrome.offscreen?.createDocument === 'function' || typeof document !== 'undefined') {

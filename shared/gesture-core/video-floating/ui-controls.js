@@ -1,10 +1,11 @@
 (() => {
     const ext = globalThis.GestureExtension;
     const videoFloating = (ext.videoFloating = ext.videoFloating || {});
-    const { FIT_MODES, FIT_ICONS, ZOOM_LEVELS, ZOOM_ICONS } = videoFloating;
+    const { FIT_MODES, FIT_ICONS, ZOOM_LEVELS, ZOOM_ICONS, FVP_IFRAME_BRIDGE } = videoFloating;
 
     videoFloating.createUiControls = (ctx, deps) => {
         const { $, el, formatTime, getFullscreenEl, postToFloatedIframe } = deps;
+        const { sanitizeQualityLevels, postToPageWorld: postPageBridgeMessage } = videoFloating.core.utils;
         const getPausedState = () => (ctx.floatedIframe ? !!ctx.iframePlaybackState.paused : !!(ctx.curVid?.paused ?? true));
         const requestIframeState = () => {
             if (!ctx.floatedIframe) return;
@@ -200,7 +201,7 @@
                 const popup = $('fvp-res-popup');
                 if (popup.style.display === 'flex') popup.style.display = 'none';
                 else if (ctx.floatedIframe) postToFloatedIframe({ command: 'get-quality' });
-                else window.dispatchEvent(new CustomEvent('fvp-get-quality'));
+                else postPageBridgeMessage({ type: 'fvp-page-get-quality' });
             };
         };
 
@@ -210,39 +211,39 @@
                 if (popup) popup.style.display = 'none';
             };
 
-            const onWindowMessage = (event) => {
-                if (
-                    event.data?.type === 'fvp-page-quality-result' ||
-                    (event.data?.type === 'fvp-iframe-quality-result' && ctx.floatedIframe?.contentWindow === event.source)
-                ) {
-                    const popup = $('fvp-res-popup');
-                    popup.innerHTML = '';
-                    (event.data.detail || []).forEach((level) => {
-                        const item = el('div', `fvp-res-item${level.active ? ' active' : ''}`, level.label);
-                        item.onclick = (ev) => {
-                            ev.stopPropagation();
-                            if (ctx.floatedIframe) postToFloatedIframe({ command: 'set-quality', item: level });
-                            else window.dispatchEvent(new CustomEvent('fvp-set-quality', { detail: level }));
-                            closePopup();
-                        };
-                        popup.appendChild(item);
-                    });
-                    popup.style.display = 'flex';
-                }
-            };
-            const onQualityResult = (event) => {
+            const renderQualityLevels = (levels, fromIframe) => {
                 const popup = $('fvp-res-popup');
-                popup.innerHTML = '';
-                (event.detail || []).forEach((level) => {
+                if (!popup) return;
+                const safeLevels = sanitizeQualityLevels(levels);
+                popup.replaceChildren();
+                safeLevels.forEach((level) => {
                     const item = el('div', `fvp-res-item${level.active ? ' active' : ''}`, level.label);
                     item.onclick = (ev) => {
                         ev.stopPropagation();
-                        window.dispatchEvent(new CustomEvent('fvp-set-quality', { detail: level }));
+                        if (fromIframe && ctx.floatedIframe) postToFloatedIframe({ command: 'set-quality', item: level });
+                        else postPageBridgeMessage({ type: 'fvp-page-set-quality', item: level });
                         closePopup();
                     };
                     popup.appendChild(item);
                 });
                 popup.style.display = 'flex';
+            };
+
+            const onWindowMessage = (event) => {
+                const data = event?.data;
+                if (!data || typeof data !== 'object') return;
+                // Page-world results must come from this window AND carry the bridge marker;
+                // iframe results must come from the iframe we floated. Anything else (ads,
+                // openers, sibling frames) is ignored.
+                if (data.type === 'fvp-page-quality-result') {
+                    if (event.source !== window || data.source !== FVP_IFRAME_BRIDGE) return;
+                    if (ctx.floatedIframe) return;
+                    renderQualityLevels(data.detail, false);
+                    return;
+                }
+                if (data.type === 'fvp-iframe-quality-result' && ctx.floatedIframe?.contentWindow === event.source) {
+                    renderQualityLevels(data.detail, true);
+                }
             };
             const onPointerDownOutside = (event) => {
                 const target = event.target instanceof Element ? event.target : null;
@@ -264,11 +265,9 @@
                 }
             };
             window.addEventListener('message', onWindowMessage);
-            window.addEventListener('fvp-quality-result', onQualityResult);
             document.addEventListener('pointerdown', onPointerDownOutside, true);
             return () => {
                 window.removeEventListener('message', onWindowMessage);
-                window.removeEventListener('fvp-quality-result', onQualityResult);
                 document.removeEventListener('pointerdown', onPointerDownOutside, true);
             };
         };

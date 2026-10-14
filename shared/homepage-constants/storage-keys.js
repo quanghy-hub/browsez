@@ -14,8 +14,13 @@ export const STORAGE_KEYS = {
   syncStatusType: 'syncStatusType',
   syncVerifyStatus: 'syncVerifyStatus',
   syncVerifyStatusType: 'syncVerifyStatusType',
-  recentPage: 'recentPage',
+  // Legacy single-blob favicon cache; migrated to per-icon keys on load.
   faviconCache: 'faviconCache',
+  faviconEntryPrefix: 'favicon:',
+  faviconGcAt: 'faviconGcAt',
   deletedMap: 'deletedMap',
-  deletedGroupsMap: 'deletedGroupsMap'
+  deletedGroupsMap: 'deletedGroupsMap',
+  groupsCreatedMap: 'groupsCreatedMap',
+  // Stamped on every app-data write so each tab can ignore its own writes.
+  lastWriter: 'lastWriter'
 };

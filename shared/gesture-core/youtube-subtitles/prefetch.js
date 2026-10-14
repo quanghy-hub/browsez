@@ -11,7 +11,7 @@
     //   vị trí phát vài chục giây) → lấy trước được phần đã tải; phần chưa về
     //   vẫn rơi vào đường dịch live như cũ.
     youtubeSubtitles.createPrefetcher = (deps) => {
-        const { state, settings, translator, speaker, shouldDefer } = deps;
+        const { state, settings, translator, shouldDefer } = deps;
         const { normalizeCueText } = youtubeSubtitles.captionSource;
 
         let queue = [];
@@ -23,21 +23,12 @@
         const lookaheadSeconds = () => youtubeSubtitles.PREFETCH_LOOKAHEAD_SECONDS || 90;
         const maxConcurrent = () => youtubeSubtitles.PREFETCH_MAX_CONCURRENT || 2;
 
-        // Hâm nóng audio TTS cho một câu đã dịch, song song với prefetch bản dịch.
-        // Speaker tự bỏ qua khi TTS tắt / thiếu offscreen API.
-        const warmSpeakerFor = (translatedText) => {
-            if (!state.enabled || !speaker?.prefetch) return;
-            try {
-                speaker.prefetch(translatedText);
-            } catch {}
-        };
-
         // Thu thập text cần dịch trước từ track đang bật, sắp xếp theo thứ tự
         // phát. Key phải là CHÍNH XÁC chunk mà getDisplayCaptionText sẽ trả về tại
         // thời điểm render — dùng enumerateDisplayChunks để mô phỏng lại chuỗi
         // chunk theo đúng state chunking. Trước đây cắt thô theo cửa sổ
         // MAX_VISIBLE_CAPTION_WORDS (18 từ) nên key không bao giờ khớp chunk 5-6 từ
-        // thực tế → mọi prefetch (dịch lẫn TTS) trượt cache, phụ đề vẫn trễ.
+        // thực tế → mọi prefetch dịch trượt cache, phụ đề vẫn trễ.
         const collectCandidates = (video) => {
             const track = youtubeSubtitles.captionSource.getActiveCaptionTrack(video);
             const currentTime = Number(video.currentTime) || 0;
@@ -105,20 +96,13 @@
                 const item = queue.shift();
                 if (translator.hasCached(item.key)) {
                     queuedKeys.delete(item.key);
-                    // Bản dịch đã có trong cache → lấy ra rồi tổng hợp trước audio
-                    // TTS cho ĐÚNG bản dịch (không phải text gốc).
-                    Promise.resolve(translator.translateCaption(item.key, settings()))
-                        .then((result) => warmSpeakerFor(result?.text))
-                        .catch(() => {});
                     continue;
                 }
                 activeCount += 1;
                 Promise.resolve()
                     .then(() => translator.translateCaption(item.key, settings()))
                     .then((result) => {
-                        if (result?.text && !result?.error) {
-                            warmSpeakerFor(result.text);
-                        } else if (!translator.hasCached(item.key)) {
+                        if ((!result?.text || result?.error) && !translator.hasCached(item.key)) {
                             failedAt.set(item.key, Date.now());
                         }
                     })

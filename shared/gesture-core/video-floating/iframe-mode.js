@@ -5,7 +5,6 @@
     videoFloating.createIframeController = () => {
         const iframeUiState = { fitIdx: 0, zoomIdx: 0, rotationAngle: 0 };
         let isFloatingActive = false;
-        let reportTimer = 0;
 
         const ensureCenterStyle = () => {
             if (document.getElementById('fvp-iframe-center-style')) return;
@@ -29,8 +28,6 @@
                 void 0;
             }
         };
-        // Inject once at startup – rules only apply when html has .fvp-iframe-floating, so harmless for normal view.
-        ensureCenterStyle();
         // If the embed shows its own big play button after reload, auto-click it
         // so the user doesn't have to click twice (once to float, once to play).
         const tryAutoPlayEmbed = () => {
@@ -43,6 +40,8 @@
         };
         const setFloatingActive = (active) => {
             isFloatingActive = active;
+            // Created on first activation only, so embedded frames on ordinary pages carry no extension DOM.
+            if (active) ensureCenterStyle();
             try {
                 document.documentElement.classList.toggle('fvp-iframe-floating', !!active);
             } catch {
@@ -96,7 +95,8 @@
         };
         window.addEventListener('play', onVideoPlay, true);
 
-        reportTimer = window.setInterval(messageBridge.reportVideos, videoFloating.VIDEO_CHECK_INTERVAL);
+        // Event-driven (DOM/media changes) plus a slow heartbeat; paused while the tab is hidden.
+        const detection = videoFloating.core.utils.createDetectionScheduler(() => messageBridge.reportVideos({ force: true }));
         messageBridge.reportVideos();
         messageBridge.postIframeState();
 
@@ -108,7 +108,7 @@
                 uninstallMessageBridge();
                 uninstallGestures();
                 window.removeEventListener('play', onVideoPlay, true);
-                window.clearInterval(reportTimer);
+                detection.destroy();
             }
         };
     };

@@ -14,6 +14,15 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = path.join(ROOT, 'dist');
 const ZIP_PATH = path.join(ROOT, 'homepage.zip');
 const ITEMS = ['src', 'assets', 'manifest.json', 'README.md'];
+// Never ship personal git-ignored config (*.local.js) or test-only shared kits.
+const EXCLUDED_NAMES = new Set(['test-kit', 'tests', 'node_modules', '.DS_Store']);
+
+export function isPackagedPath(filePath) {
+  const name = path.basename(filePath);
+  return (
+    !EXCLUDED_NAMES.has(name) && !/\.local\.[cm]?js$/.test(name) && !/\.test\.[cm]?js$/.test(name)
+  );
+}
 
 async function main() {
   await rm(DIST, { recursive: true, force: true });
@@ -25,7 +34,11 @@ async function main() {
       console.error(`Missing required item: ${source}`);
       process.exit(1);
     }
-    await cp(source, path.join(DIST, item), { recursive: true });
+    await cp(source, path.join(DIST, item), {
+      recursive: true,
+      dereference: true,
+      filter: isPackagedPath
+    });
   }
 
   if (existsSync(ZIP_PATH)) {

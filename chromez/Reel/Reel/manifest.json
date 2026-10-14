@@ -5,7 +5,6 @@
   "description": "Download any video from YouTube, TikTok, Facebook directly via yt-dlp on macOS.",
   "permissions": [
     "nativeMessaging",
-    "activeTab",
     "clipboardRead",
     "tabs",
     "webRequest"
@@ -53,6 +52,7 @@
         "content/ui.js",
         "content/floatingControls.js",
         "content/tooling.js",
+        "content/modalStyles.js",
         "content/downloadModal.js",
         "content/downloadActions.js",
         "content/index.js"

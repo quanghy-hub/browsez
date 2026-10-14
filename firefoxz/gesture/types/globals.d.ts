@@ -103,6 +103,7 @@ declare global {
         };
         unblockCopy?: {
             enabled?: boolean;
+            forceAll?: boolean;
         };
         googleSearch?: {
             enabled?: boolean;
@@ -158,10 +159,6 @@ declare global {
             showOriginal?: boolean;
             containerPosition?: { x?: string; y?: string };
             containerAlignment?: string;
-            ttsEnabled?: boolean;
-            ttsRate?: number;
-            ttsVoiceName?: string;
-            ttsEngine?: string;
             enabled?: boolean;
         };
         apiServices?: ApiServicesConfig;

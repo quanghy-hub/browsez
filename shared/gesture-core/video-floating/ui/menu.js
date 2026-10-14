@@ -12,7 +12,7 @@
         const setFloatingSession = (fs) => {
             floatingSession = fs;
         };
-        const { el } = videoFloating.core.utils;
+        const { el, elHtml } = videoFloating.core.utils;
         const { isFeatureEnabled } = videoFloating.core.config;
 
         const getAvailableMediaItems = () => {
@@ -70,17 +70,16 @@
         const renderMenu = () => {
             const items = getAvailableMediaItems();
             const menu = ctx.menuRef.element;
-            menu.innerHTML = '';
+            menu.replaceChildren();
             if (!items.length) {
-                menu.innerHTML = '<div class="fvp-menu-item" style="opacity:0.5">No videos found</div>';
+                const empty = el('div', 'fvp-menu-item', 'No videos found');
+                empty.style.opacity = '0.5';
+                menu.appendChild(empty);
                 return;
             }
             items.forEach((entry) => {
-                const item = el(
-                    'div',
-                    `fvp-menu-item${entry.active ? ' active' : ''}`,
-                    `<span class="fvp-menu-icon">${menuVideoIcon}</span><span>${entry.label}</span>`
-                );
+                const item = el('div', `fvp-menu-item${entry.active ? ' active' : ''}`);
+                item.append(elHtml('span', 'fvp-menu-icon', menuVideoIcon), el('span', '', entry.label));
                 item.onclick = () => {
                     entry.onSelect();
                     ctx.menuRef.hide();

@@ -47,27 +47,17 @@
             youtubeSubtitles.dom.applySettingsStyles(settings);
         };
 
-        // Guard: mọi lỗi khởi tạo TTS không được phép làm chết pipeline phụ đề
-        let speaker = null;
-        try {
-            speaker = youtubeSubtitles.createSpeaker({ settings: () => settings });
-        } catch (error) {
-            console.warn('[gesture][tts] speaker init failed:', String(error?.message || error));
-        }
-
         const captionManager = youtubeSubtitles.createCaptionManager({
             state,
             settings: () => settings,
             persistSettings,
-            invalidatePendingRender,
-            speaker
+            invalidatePendingRender
         });
 
         const prefetcher = youtubeSubtitles.createPrefetcher({
             state,
             settings: () => settings,
             translator: youtubeSubtitles.translator,
-            speaker,
             // Bản dịch live đang chờ → prefetch nhường đường, không khởi request mới.
             shouldDefer: () => !!state.liveTranslatePending
         });
@@ -88,8 +78,6 @@
                 // chunking để caption tại vị trí mới được render lại từ đầu.
                 invalidatePendingRender();
                 captionManager.resetCaptionState();
-                // Tua video → im TTS ngay, hàng đợi đọc theo vị trí mới.
-                speaker.cancel();
             }
         });
 
@@ -97,7 +85,6 @@
             observer?.stop();
             state.enabled = false;
             prefetcher.reset();
-            speaker.cancel();
             captionManager.resetCaptionState();
             invalidatePendingRender();
             state.detachTrackListener?.();
@@ -170,8 +157,16 @@
             bindVideoSync: videoSync.bindVideoSync,
             persistSettings,
             onConfigChange(nextConfig) {
+                const previousTargetLang = settings?.targetLang;
                 settings = nextConfig.youtubeSubtitles;
                 youtubeSubtitles.dom.applySettingsStyles(settings);
+                // Đổi ngôn ngữ đích → bỏ bản dịch cache/prefetch của ngôn ngữ cũ.
+                if (settings?.targetLang !== previousTargetLang) {
+                    youtubeSubtitles.translator.setTargetLanguage?.(settings?.targetLang);
+                    prefetcher.reset();
+                    invalidatePendingRender();
+                    captionManager.resetCaptionState();
+                }
                 if (!settings.enabled && state.enabled) {
                     stopTranslationMode();
                 }
