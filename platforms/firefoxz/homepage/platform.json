@@ -1,0 +1,36 @@
+{
+  "manifestPatch": {
+    "browser_specific_settings": {
+      "gecko": {
+        "id": "homepage-extension@quanghy.hub",
+        "strict_min_version": "112.0",
+        "data_collection_permissions": {
+          "required": [
+            "none"
+          ]
+        }
+      }
+    },
+    "chrome_settings_overrides": {
+      "homepage": "src/newtab/index.html"
+    },
+    "host_permissions": [
+      "https://www.google.com/*",
+      "https://*.gstatic.com/*",
+      "https://icons.duckduckgo.com/*",
+      "https://*.workers.dev/*"
+    ],
+    "incognito": "spanning",
+    "permissions": [
+      "storage",
+      "tabs"
+    ]
+  },
+  "deleteKeys": [],
+  "remove": [
+    "LICENSE",
+    "assets/icons/icon128-v2.png",
+    "assets/icons/icon16-v2.png",
+    "assets/icons/icon48-v2.png"
+  ]
+}

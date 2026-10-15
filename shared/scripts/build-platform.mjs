@@ -33,8 +33,9 @@ for (let i = 0; i < args.length; i++) {
 }
 
 const SUPPORTED_PLATFORMS = new Set(['chromez', 'firefoxz', 'mobile']);
-if (!SUPPORTED_PLATFORMS.has(platform) || app !== 'gesture') {
-  console.error(`unsupported target: platform="${platform}", app="${app}" (expected --platform=<chromez|firefoxz|mobile> --app=gesture)`);
+const SUPPORTED_APPS = new Set(['gesture', 'homepage']);
+if (!SUPPORTED_PLATFORMS.has(platform) || !SUPPORTED_APPS.has(app)) {
+  console.error(`unsupported target: platform="${platform}", app="${app}" (expected --platform=<chromez|firefoxz|mobile> --app=<gesture|homepage>)`);
   process.exit(1);
 }
 
@@ -107,16 +108,19 @@ function buildTarget() {
   Object.assign(manifest, config.manifestPatch);
   fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
 
-  // The package has no "type": "module", so Node warns on every rebuild for this ESM bundler.
-  const buildResult = spawnSync('node', ['--no-warnings=MODULE_TYPELESS_PACKAGE_JSON', 'scripts/build.js'], {
-    cwd: outDir,
-    stdio: 'inherit',
-    env: process.env,
-  });
+  // Apps without a bundler (no scripts/build.js) are plain copies.
+  if (fs.existsSync(path.join(outDir, 'scripts', 'build.js'))) {
+    // The package has no "type": "module", so Node warns on every rebuild for this ESM bundler.
+    const buildResult = spawnSync('node', ['--no-warnings=MODULE_TYPELESS_PACKAGE_JSON', 'scripts/build.js'], {
+      cwd: outDir,
+      stdio: 'inherit',
+      env: process.env,
+    });
 
-  if (buildResult.error) throw buildResult.error;
-  if (buildResult.status !== 0) {
-    throw new Error(`bundler exited with code ${buildResult.status}`);
+    if (buildResult.error) throw buildResult.error;
+    if (buildResult.status !== 0) {
+      throw new Error(`bundler exited with code ${buildResult.status}`);
+    }
   }
 
   const { fileCount, totalSize, symlinkCount } = inspectDir(outDir);
