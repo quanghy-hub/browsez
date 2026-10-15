@@ -35,8 +35,8 @@ export const MOBILE_EXTENSIONS = [
     id: 'gesture',
     name: 'mobile-gesture',
     zipFileName: 'mobile-gesture.zip',
-    dir: path.join(ROOT_DIR, 'mobile', 'gesture'),
-    prebuild: 'npm run build',
+    dir: path.join(ROOT_DIR, 'dist', 'mobile', 'gesture'),
+    prebuild: 'node shared/scripts/build-platform.mjs --platform=mobile --app=gesture',
     includes: ['manifest.json', 'background', 'content', 'dist', 'icons', 'shared', 'ui', 'offscreen', 'types'],
     excludes: new Set(['.DS_Store', 'Thumbs.db', 'node_modules']),
   },
@@ -44,7 +44,8 @@ export const MOBILE_EXTENSIONS = [
     id: 'homepage',
     name: 'mobile-homepage',
     zipFileName: 'mobile-homepage.zip',
-    dir: path.join(ROOT_DIR, 'mobile', 'homepage'),
+    dir: path.join(ROOT_DIR, 'dist', 'mobile', 'homepage'),
+    prebuild: 'node shared/scripts/build-platform.mjs --platform=mobile --app=homepage',
     includes: ['manifest.json', 'src', 'assets', 'README.md'],
     excludes: new Set(['.DS_Store', 'Thumbs.db', 'node_modules']),
   },
@@ -52,7 +53,8 @@ export const MOBILE_EXTENSIONS = [
     id: 'session',
     name: 'mobile-session',
     zipFileName: 'mobile-session.zip',
-    dir: path.join(ROOT_DIR, 'mobile', 'session'),
+    dir: path.join(ROOT_DIR, 'dist', 'mobile', 'session'),
+    prebuild: 'node shared/scripts/build-platform.mjs --platform=mobile --app=session',
     includes: ['manifest.json', 'src', 'assets'],
     excludes: new Set(['.DS_Store', 'Thumbs.db', 'node_modules']),
   },
@@ -74,7 +76,7 @@ export async function buildMobilePackages(outDir = DEFAULT_OUT_DIR) {
 
     if (ext.prebuild) {
       console.log(`  🔨 Running prebuild: ${ext.prebuild}`);
-      execSync(ext.prebuild, { cwd: ext.dir, stdio: 'inherit', env: PREBUILD_ENV });
+      execSync(ext.prebuild, { cwd: ROOT_DIR, stdio: 'inherit', env: PREBUILD_ENV });
     }
 
     const zipPath = path.join(outDir, ext.zipFileName);
