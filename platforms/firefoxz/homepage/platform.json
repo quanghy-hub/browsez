@@ -27,7 +27,5 @@
     ]
   },
   "deleteKeys": [],
-  "remove": [
-    "LICENSE"
-  ]
+  "remove": []
 }
