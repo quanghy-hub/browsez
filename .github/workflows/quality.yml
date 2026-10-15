@@ -51,6 +51,7 @@ jobs:
             shared/apps/homepage/package-lock.json
             shared/apps/session/package-lock.json
             shared/apps/pacs/package-lock.json
+            shared/apps/reel/package-lock.json
 
       - name: Install dependencies
         run: |
@@ -59,6 +60,7 @@ jobs:
           npm --prefix shared/apps/homepage ci
           npm --prefix shared/apps/session ci
           npm --prefix shared/apps/pacs ci
+          npm --prefix shared/apps/reel ci
 
       - name: Build every app for every platform
         run: npm run build:all

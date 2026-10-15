@@ -8,6 +8,7 @@ export const APP_PLATFORMS = {
   homepage: ['chromez', 'firefoxz', 'mobile'],
   session: ['chromez', 'mobile'],
   pacs: ['firefoxz'],
+  reel: ['chromez', 'firefoxz'],
 };
 
 export const TEST_COMMANDS = {
@@ -15,4 +16,5 @@ export const TEST_COMMANDS = {
   homepage: 'node --test tests/*.test.mjs',
   session: 'node scripts/run-tests.mjs',
   pacs: 'node scripts/run-tests.mjs',
+  reel: "node --test tests/*.test.mjs && python3 -m unittest discover -s tests -p 'test_*.py'",
 };

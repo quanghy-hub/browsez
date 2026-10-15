@@ -35,19 +35,6 @@ const testSuites = [
     cmd: 'node shared/scripts/test-apps.mjs',
     category: 'Apps',
   },
-  // Reel still tests from its packages until it moves to shared/apps.
-  {
-    name: 'chromez/Reel',
-    dir: path.join(ROOT_DIR, 'chromez', 'Reel'),
-    cmd: 'npm test',
-    category: 'Chromium',
-  },
-  {
-    name: 'firefoxz/reel',
-    dir: path.join(ROOT_DIR, 'firefoxz', 'reel'),
-    cmd: 'npm test',
-    category: 'Firefox',
-  },
 ];
 
 console.log('\n================================================================');

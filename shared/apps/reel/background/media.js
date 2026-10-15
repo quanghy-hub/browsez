@@ -1,0 +1,74 @@
+import {
+  getMediaKind as detectMediaKind,
+  scoreMediaCandidate,
+} from "../popup/media-detector/index.js";
+
+const MEDIA_CANDIDATE_LIMIT = 80;
+const MEDIA_CANDIDATE_MAX_AGE_MS = 20 * 60 * 1000;
+
+export const mediaCandidatesByTab = new Map();
+
+// One implementation of media classification/scoring, shared with the popup
+// and content scripts (shared/media-detector).
+export function getMediaKind(url = "", type = "") {
+  return detectMediaKind(url, type);
+}
+
+export function scoreCandidate(candidate) {
+  return scoreMediaCandidate(candidate);
+}
+
+export function normalizeCandidate(candidate) {
+  if (!candidate || typeof candidate.url !== "string") return null;
+  if (!/^https?:\/\//i.test(candidate.url)) return null;
+  // Re-derive the kind instead of trusting a caller-supplied one.
+  const kind = getMediaKind(
+    candidate.url,
+    candidate.type === "media" ? "media" : "",
+  );
+  if (!kind) return null;
+  return {
+    url: candidate.url,
+    kind,
+    source: String(candidate.source || "unknown").slice(0, 64),
+    pageUrl: typeof candidate.pageUrl === "string" ? candidate.pageUrl : "",
+    time: Number.isFinite(candidate.time) ? candidate.time : Date.now(),
+  };
+}
+
+export function rememberMediaCandidate(tabId, rawCandidate) {
+  if (tabId == null || tabId < 0) return;
+  const candidate = normalizeCandidate(rawCandidate);
+  if (!candidate) return;
+
+  const now = Date.now();
+  const current = mediaCandidatesByTab.get(tabId) || [];
+  const fresh = current.filter(
+    (item) => now - item.time < MEDIA_CANDIDATE_MAX_AGE_MS,
+  );
+  const existingIndex = fresh.findIndex((item) => item.url === candidate.url);
+
+  if (existingIndex >= 0) {
+    fresh[existingIndex] = { ...fresh[existingIndex], ...candidate, time: now };
+  } else {
+    fresh.unshift({ ...candidate, time: now });
+  }
+
+  fresh.sort(
+    (a, b) => scoreCandidate(b) - scoreCandidate(a) || b.time - a.time,
+  );
+  mediaCandidatesByTab.set(tabId, fresh.slice(0, MEDIA_CANDIDATE_LIMIT));
+}
+
+export function getTabCandidates(tabId) {
+  const now = Date.now();
+  const fresh = (mediaCandidatesByTab.get(tabId) || [])
+    .filter((item) => now - item.time < MEDIA_CANDIDATE_MAX_AGE_MS)
+    .sort((a, b) => scoreCandidate(b) - scoreCandidate(a) || b.time - a.time);
+  mediaCandidatesByTab.set(tabId, fresh);
+  return fresh;
+}
+
+export function clearTabCandidates(tabId) {
+  mediaCandidatesByTab.delete(tabId);
+}

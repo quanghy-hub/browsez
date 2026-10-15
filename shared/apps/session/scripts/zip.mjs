@@ -2,7 +2,7 @@
 // Usage: node scripts/zip.mjs [output-path]
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { packZip } from '../../../shared/scripts/pack-zip.mjs';
+import { packZip } from '../../../../shared/scripts/pack-zip.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_OUTPUT = join(ROOT, 'dist', 'session-switcher.zip');

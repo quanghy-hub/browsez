@@ -25,11 +25,11 @@ export const MANIFEST_PATHS = [
   'dist/chromez/gesture/manifest.json',
   'dist/chromez/homepage/manifest.json',
   'dist/chromez/session/manifest.json',
-  'chromez/Reel/Reel/manifest.json',
+  'dist/chromez/reel/manifest.json',
   'dist/firefoxz/gesture/manifest.json',
   'dist/firefoxz/homepage/manifest.json',
   'dist/firefoxz/pacs/manifest.json',
-  'firefoxz/reel/manifest.json',
+  'dist/firefoxz/reel/manifest.json',
   'dist/mobile/gesture/manifest.json',
   'dist/mobile/homepage/manifest.json',
   'dist/mobile/session/manifest.json'

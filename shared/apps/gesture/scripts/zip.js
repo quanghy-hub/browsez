@@ -12,7 +12,7 @@ const includes = ['manifest.json', 'background', 'content', 'dist', 'icons', 'sh
 
 (async () => {
   try {
-    const { packZip } = await import('../../../shared/scripts/pack-zip.mjs');
+    const { packZip } = await import('../../../../shared/scripts/pack-zip.mjs');
     const result = await packZip({
       rootDir: ROOT_DIR,
       zipPath: ZIP_FILE,

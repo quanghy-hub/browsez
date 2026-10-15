@@ -1,0 +1,35 @@
+{
+  "manifestPatch": {
+    "background": {
+      "scripts": [
+        "background/index.js"
+      ],
+      "type": "module"
+    },
+    "browser_specific_settings": {
+      "gecko": {
+        "id": "reel@quanghy.hub",
+        "strict_min_version": "142.0",
+        "data_collection_permissions": {
+          "required": [
+            "none"
+          ]
+        }
+      }
+    }
+  },
+  "deleteKeys": [],
+  "remove": [
+    "scripts/build-xpi.mjs",
+    "scripts/build-zip.mjs",
+    "scripts/format.sh",
+    "scripts/lint.sh",
+    "scripts/python_formatter.py",
+    "scripts/python_linter.py",
+    "scripts/validate.sh",
+    "shared/media-detector/index.global.js",
+    "shared/media-detector/index.js",
+    "shared/storage-kit/index.global.js",
+    "shared/storage-kit/index.js"
+  ]
+}
