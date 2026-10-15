@@ -16,6 +16,18 @@
             let origin = { left: 0, top: 0 };
 
             const reset = () => {
+                if (pointerId !== null) {
+                    try {
+                        if (typeof target.releasePointerCapture === 'function' && target.hasPointerCapture?.(pointerId)) {
+                            target.releasePointerCapture(pointerId);
+                        }
+                    } catch {
+                        /* ignore */
+                    }
+                }
+                window.removeEventListener('pointermove', onPointerMove, true);
+                window.removeEventListener('pointerup', onPointerUp, true);
+                window.removeEventListener('pointercancel', onPointerCancel, true);
                 pointerId = null;
                 dragging = false;
             };
@@ -33,9 +45,13 @@
 
             const onPointerUp = (event) => {
                 if (event.pointerId !== pointerId) return;
-                if (dragging) onDragEnd?.({ event, origin });
-                else onClick?.({ event, origin });
+                const wasDragging = dragging;
                 reset();
+                if (wasDragging) {
+                    onDragEnd?.({ event, origin });
+                } else {
+                    onClick?.({ event, origin });
+                }
             };
 
             const onPointerCancel = (event) => {
@@ -51,10 +67,15 @@
                 origin = getInitialPosition?.() || { left: 0, top: 0 };
                 dragging = false;
                 try {
-                    target.setPointerCapture(event.pointerId);
+                    if (typeof target.setPointerCapture === 'function') {
+                        target.setPointerCapture(event.pointerId);
+                    }
                 } catch {
                     // Pointer capture is optional on some embedded surfaces.
                 }
+                window.addEventListener('pointermove', onPointerMove, true);
+                window.addEventListener('pointerup', onPointerUp, true);
+                window.addEventListener('pointercancel', onPointerCancel, true);
             };
 
             target.addEventListener('pointerdown', onPointerDown, true);
@@ -63,6 +84,7 @@
             target.addEventListener('pointercancel', onPointerCancel, true);
 
             return () => {
+                reset();
                 target.removeEventListener('pointerdown', onPointerDown, true);
                 target.removeEventListener('pointermove', onPointerMove, true);
                 target.removeEventListener('pointerup', onPointerUp, true);
