@@ -10,6 +10,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { APP_PLATFORMS } from './platform-apps.mjs';
 
 const EXCLUDED = new Set([
   'node_modules', 'dist', 'dist-zip', 'dist-mobile',
@@ -32,13 +33,7 @@ for (let i = 0; i < args.length; i++) {
   else if (arg === '--app') app = args[++i] || '';
 }
 
-// Which platforms each app ships to. pacs is the Firefox audio controller (was firefoxz/session).
-const APP_PLATFORMS = {
-  gesture: ['chromez', 'firefoxz', 'mobile'],
-  homepage: ['chromez', 'firefoxz', 'mobile'],
-  session: ['chromez', 'mobile'],
-  pacs: ['firefoxz'],
-};
+
 if (!APP_PLATFORMS[app]?.includes(platform)) {
   const allowed = Object.entries(APP_PLATFORMS).map(([a, ps]) => `${a}: ${ps.join('|')}`).join('; ');
   console.error(`unsupported target: platform="${platform}", app="${app}" (supported: ${allowed})`);

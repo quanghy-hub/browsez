@@ -29,74 +29,24 @@ const testSuites = [
     cmd: 'npm test',
     category: 'Core',
   },
-  // Chrome Extensions
   {
-    name: 'chromez/homepage',
-    dir: path.join(ROOT_DIR, 'chromez', 'homepage'),
-    cmd: 'npm test',
-    category: 'Chromium',
+    name: 'apps (gesture, homepage, session, pacs)',
+    dir: ROOT_DIR,
+    cmd: 'node shared/scripts/test-apps.mjs',
+    category: 'Apps',
   },
-  {
-    name: 'chromez/gesture',
-    dir: path.join(ROOT_DIR, 'chromez', 'gesture'),
-    cmd: 'npm test',
-    category: 'Chromium',
-  },
-  {
-    name: 'chromez/session',
-    dir: path.join(ROOT_DIR, 'chromez', 'session'),
-    cmd: 'npm test',
-    category: 'Chromium',
-  },
+  // Reel still tests from its packages until it moves to shared/apps.
   {
     name: 'chromez/Reel',
     dir: path.join(ROOT_DIR, 'chromez', 'Reel'),
     cmd: 'npm test',
     category: 'Chromium',
   },
-  // Firefox Extensions
-  {
-    name: 'firefoxz/homepage',
-    dir: path.join(ROOT_DIR, 'firefoxz', 'homepage'),
-    cmd: 'npm test',
-    category: 'Firefox',
-  },
-  {
-    name: 'firefoxz/gesture',
-    dir: path.join(ROOT_DIR, 'firefoxz', 'gesture'),
-    cmd: 'npm test',
-    category: 'Firefox',
-  },
-  {
-    name: 'firefoxz/session',
-    dir: path.join(ROOT_DIR, 'firefoxz', 'session'),
-    cmd: 'npm test',
-    category: 'Firefox',
-  },
   {
     name: 'firefoxz/reel',
     dir: path.join(ROOT_DIR, 'firefoxz', 'reel'),
     cmd: 'npm test',
     category: 'Firefox',
-  },
-  // Mobile Extensions (Chromium: Quetta, Kiwi, Lemur)
-  {
-    name: 'mobile/homepage',
-    dir: path.join(ROOT_DIR, 'mobile', 'homepage'),
-    cmd: 'npm test',
-    category: 'Mobile',
-  },
-  {
-    name: 'mobile/gesture',
-    dir: path.join(ROOT_DIR, 'mobile', 'gesture'),
-    cmd: 'npm test',
-    category: 'Mobile',
-  },
-  {
-    name: 'mobile/session',
-    dir: path.join(ROOT_DIR, 'mobile', 'session'),
-    cmd: 'npm test',
-    category: 'Mobile',
   },
 ];
 

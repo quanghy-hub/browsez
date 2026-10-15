@@ -6,7 +6,7 @@ import { cp, mkdir, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { crc32, collectFiles, writeZip, packZip } from '../../../shared/scripts/pack-zip.mjs';
+import { crc32, collectFiles, writeZip, packZip } from '../../../../shared/scripts/pack-zip.mjs';
 
 export { crc32, collectFiles, writeZip, packZip };
 
