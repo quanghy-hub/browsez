@@ -1,5 +1,1 @@
-﻿dist
-node_modules
-test-results
-.husky
-offscreen/bergamot-translator-worker.js
+../../shared/common/gesture/.prettierignore
