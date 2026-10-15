@@ -1,0 +1,55 @@
+{
+  "manifestPatch": {
+    "background": {
+      "service_worker": "background/service-worker.js",
+      "scripts": [
+        "shared/namespace.js",
+        "background/imports.js",
+        "shared/messaging.js",
+        "shared/api-services.js",
+        "shared/config-utils.js",
+        "shared/config-schema.js",
+        "shared/config-normalize.js",
+        "shared/config.js",
+        "shared/storage.js",
+        "shared/cloudflare-sync-state.js",
+        "shared/cloudflare-sync-api.js",
+        "shared/cloudflare-sync-auto.js",
+        "shared/cloudflare-sync.js",
+        "background/api-services/translate-utils.js",
+        "background/api-services/translate-google.js",
+        "background/api-services/translate-providers.js",
+        "background/api-services/translate-api.js",
+        "background/api-services/ocr-api.js",
+        "background/api-service-registry.js",
+        "shared/offline-store.js",
+        "background/offline-translation.js",
+        "background/message-handlers.js",
+        "background/service-worker.js"
+      ]
+    },
+    "browser_specific_settings": {
+      "gecko": {
+        "id": "gesture-extension@quanghy.hub",
+        "strict_min_version": "128.0",
+        "data_collection_permissions": {
+          "required": [
+            "websiteContent"
+          ]
+        }
+      }
+    },
+    "description": "Forum layout plus desktop and mobile gestures for Firefox, Floorp and Chromium.",
+    "permissions": [
+      "storage",
+      "unlimitedStorage",
+      "downloads",
+      "scripting",
+      "clipboardWrite"
+    ]
+  },
+  "deleteKeys": [],
+  "remove": [
+    "docs/ARCHITECTURE.md"
+  ]
+}

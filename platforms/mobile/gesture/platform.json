@@ -1,0 +1,10 @@
+{
+  "manifestPatch": {
+    "description": "Forum layout plus gestures optimized for mobile Chromium browsers (Quetta, Kiwi, Lemur)."
+  },
+  "deleteKeys": [],
+  "remove": [
+    "AGENTS.md",
+    "docs/ARCHITECTURE.md"
+  ]
+}

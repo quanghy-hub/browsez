@@ -43,8 +43,15 @@ const __dirname = path.dirname(__filename);
 const repoRoot = path.resolve(__dirname, '../..');
 
 const target = `${platform}/${app}`;
-const srcDir = path.resolve(repoRoot, platform, app);
+const baseDir = path.resolve(repoRoot, 'shared', 'apps', app);
+const platformDir = path.resolve(repoRoot, 'platforms', platform, app);
 const outDir = path.resolve(repoRoot, 'dist', platform, app);
+
+function loadPlatformConfig() {
+  const cfgPath = path.join(platformDir, 'platform.json');
+  if (!fs.existsSync(cfgPath)) return { manifestPatch: {}, deleteKeys: [], remove: [] };
+  return JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+}
 
 if (clean) {
   try {
@@ -80,11 +87,25 @@ function inspectDir(dir) {
 
 function buildTarget() {
   fs.rmSync(outDir, { recursive: true, force: true });
-  fs.cpSync(srcDir, outDir, {
+  fs.cpSync(baseDir, outDir, {
     recursive: true,
     dereference: true,
     filter: (srcPath) => !EXCLUDED.has(path.basename(srcPath)),
   });
+
+  const config = loadPlatformConfig();
+  for (const rel of config.remove) {
+    fs.rmSync(path.join(outDir, rel), { force: true });
+  }
+  const overlayDir = path.join(platformDir, 'files');
+  if (fs.existsSync(overlayDir)) {
+    fs.cpSync(overlayDir, outDir, { recursive: true });
+  }
+  const manifestPath = path.join(outDir, 'manifest.json');
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  for (const key of config.deleteKeys) delete manifest[key];
+  Object.assign(manifest, config.manifestPatch);
+  fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
 
   // The package has no "type": "module", so Node warns on every rebuild for this ESM bundler.
   const buildResult = spawnSync('node', ['--no-warnings=MODULE_TYPELESS_PACKAGE_JSON', 'scripts/build.js'], {
@@ -167,21 +188,25 @@ function executeBuild(isRebuild = false) {
 
 executeBuild(false);
 
+function sourceSignature() {
+  return getDirSignature(baseDir) + '\n' + getDirSignature(platformDir);
+}
+
 if (watch) {
-  let lastSig = getDirSignature(srcDir);
+  let lastSig = sourceSignature();
   let debounceTimer = null;
   let isBuilding = false;
 
   const pollTimer = setInterval(() => {
     if (isBuilding) return;
-    const currentSig = getDirSignature(srcDir);
+    const currentSig = sourceSignature();
     if (currentSig !== lastSig) {
       if (debounceTimer) clearTimeout(debounceTimer);
       debounceTimer = setTimeout(() => {
         debounceTimer = null;
         isBuilding = true;
         executeBuild(true);
-        lastSig = getDirSignature(srcDir);
+        lastSig = sourceSignature();
         isBuilding = false;
       }, 300);
     }
