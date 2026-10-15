@@ -19,6 +19,7 @@
     "check:duplicates": "node shared/scripts/check-duplicates.mjs",
     "lint": "node shared/scripts/app-scripts.mjs lint",
     "typecheck": "node shared/scripts/app-scripts.mjs typecheck",
-    "build:all": "node shared/scripts/build-all.mjs"
+    "build:all": "node shared/scripts/build-all.mjs",
+    "install:firefox": "node shared/scripts/install-firefox.mjs"
   }
 }
