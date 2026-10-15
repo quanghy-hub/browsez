@@ -32,10 +32,16 @@ for (let i = 0; i < args.length; i++) {
   else if (arg === '--app') app = args[++i] || '';
 }
 
-const SUPPORTED_PLATFORMS = new Set(['chromez', 'firefoxz', 'mobile']);
-const SUPPORTED_APPS = new Set(['gesture', 'homepage']);
-if (!SUPPORTED_PLATFORMS.has(platform) || !SUPPORTED_APPS.has(app)) {
-  console.error(`unsupported target: platform="${platform}", app="${app}" (expected --platform=<chromez|firefoxz|mobile> --app=<gesture|homepage>)`);
+// Which platforms each app ships to. pacs is the Firefox audio controller (was firefoxz/session).
+const APP_PLATFORMS = {
+  gesture: ['chromez', 'firefoxz', 'mobile'],
+  homepage: ['chromez', 'firefoxz', 'mobile'],
+  session: ['chromez', 'mobile'],
+  pacs: ['firefoxz'],
+};
+if (!APP_PLATFORMS[app]?.includes(platform)) {
+  const allowed = Object.entries(APP_PLATFORMS).map(([a, ps]) => `${a}: ${ps.join('|')}`).join('; ');
+  console.error(`unsupported target: platform="${platform}", app="${app}" (supported: ${allowed})`);
   process.exit(1);
 }
 
@@ -50,7 +56,7 @@ const outDir = path.resolve(repoRoot, 'dist', platform, app);
 
 function loadPlatformConfig() {
   const cfgPath = path.join(platformDir, 'platform.json');
-  if (!fs.existsSync(cfgPath)) return { manifestPatch: {}, deleteKeys: [], remove: [] };
+  if (!fs.existsSync(cfgPath)) throw new Error(`missing ${path.relative(repoRoot, cfgPath)}`);
   return JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
 }
 

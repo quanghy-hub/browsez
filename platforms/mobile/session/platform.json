@@ -1,0 +1,7 @@
+{
+  "manifestPatch": {
+    "description": "Save and switch cookie-based login sessions optimized for mobile Chromium browsers (Quetta, Kiwi, Lemur)."
+  },
+  "deleteKeys": [],
+  "remove": []
+}

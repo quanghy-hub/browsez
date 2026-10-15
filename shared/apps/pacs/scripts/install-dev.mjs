@@ -1,0 +1,6 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { buildAndInstallExtension } from '../../../shared/firefox-dev/installer.mjs';
+
+const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+buildAndInstallExtension({ rootDir });

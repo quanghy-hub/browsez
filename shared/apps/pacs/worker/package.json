@@ -1,0 +1,10 @@
+{
+  "name": "@browsez/worker",
+  "version": "1.2.0",
+  "description": "Unified Cloudflare Worker for Browsez extensions sync (R2 backed)",
+  "main": "src/index.js",
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  }
+}

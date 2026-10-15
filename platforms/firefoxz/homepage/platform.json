@@ -28,9 +28,6 @@
   },
   "deleteKeys": [],
   "remove": [
-    "LICENSE",
-    "assets/icons/icon128-v2.png",
-    "assets/icons/icon16-v2.png",
-    "assets/icons/icon48-v2.png"
+    "LICENSE"
   ]
 }

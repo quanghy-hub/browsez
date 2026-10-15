@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Session Switcher</title>
+    <link rel="stylesheet" href="shared/popup-kit/popup-base.css" />
+    <link rel="stylesheet" href="shared.css" />
+    <link rel="stylesheet" href="popup.css" />
+    <link rel="stylesheet" href="popup.audio.css" />
+  </head>
+  <body>
+    <main class="popup">
+      <header>
+        <h1>Session Switcher</h1>
+        <button id="toggleSettings" class="icon-btn" title="Toggle settings">
+          <svg width="16" height="16" viewBox="0 0 20 20" fill="none">
+            <path
+              d="M10 12.5a2.5 2.5 0 100-5 2.5 2.5 0 000 5z"
+              stroke="currentColor"
+              stroke-width="1.5"
+            />
+            <path
+              d="M16.2 12.3a1.3 1.3 0 00.26 1.43l.05.05a1.58 1.58 0 11-2.23 2.23l-.05-.05a1.3 1.3 0 00-1.43-.26 1.3 1.3 0 00-.79 1.19v.14a1.58 1.58 0 01-3.16 0v-.07a1.3 1.3 0 00-.85-1.19 1.3 1.3 0 00-1.43.26l-.05.05a1.58 1.58 0 11-2.23-2.23l.05-.05a1.3 1.3 0 00.26-1.43 1.3 1.3 0 00-1.19-.79h-.14a1.58 1.58 0 010-3.16h.07a1.3 1.3 0 001.19-.85 1.3 1.3 0 00-.26-1.43l-.05-.05a1.58 1.58 0 112.23-2.23l.05.05a1.3 1.3 0 001.43.26h.06a1.3 1.3 0 00.79-1.19v-.14a1.58 1.58 0 013.16 0v.07a1.3 1.3 0 00.79 1.19 1.3 1.3 0 001.43-.26l.05-.05a1.58 1.58 0 112.23 2.23l-.05.05a1.3 1.3 0 00-.26 1.43v.06a1.3 1.3 0 001.19.79h.14a1.58 1.58 0 010 3.16h-.07a1.3 1.3 0 00-1.19.79z"
+              stroke="currentColor"
+              stroke-width="1.5"
+            />
+          </svg>
+        </button>
+      </header>
+
+      <section id="audioVolumePanel" class="panel audio-volume-panel">
+        <div class="audio-volume-heading">
+          <div>
+            <h2>Volume</h2>
+            <div id="audioVolumeHost" class="muted">Reading current tab...</div>
+          </div>
+        </div>
+
+        <section class="audio-volume-control">
+          <label for="tabVolume">Current tab</label>
+          <input
+            id="tabVolume"
+            type="range"
+            min="0"
+            max="200"
+            step="1"
+            value="100"
+          />
+          <output id="tabVolumeValue" for="tabVolume">100%</output>
+          <button
+            id="resetTabVolume"
+            class="audio-icon-button"
+            type="button"
+            title="Reset current tab to 100%"
+            aria-label="Reset current tab volume to 100%"
+          >
+            <svg
+              width="15"
+              height="15"
+              viewBox="0 0 20 20"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path
+                d="M4.4 7.2A6 6 0 1110 16a5.95 5.95 0 01-5.2-3"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linecap="round"
+              />
+              <path
+                d="M4.4 3.8v3.7h3.7"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </button>
+          <button
+            id="muteTabVolume"
+            class="audio-icon-button audio-mute-button"
+            type="button"
+            title="Mute current tab"
+            aria-label="Mute current tab"
+          >
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 20 20"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path
+                d="M3 8h3l4-3v10l-4-3H3V8z"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linejoin="round"
+              />
+              <path
+                d="M13.2 7.2l4 5.6m0-5.6l-4 5.6"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linecap="round"
+              />
+            </svg>
+          </button>
+        </section>
+
+        <section class="audio-volume-control">
+          <label for="domainVolume">Domain</label>
+          <input
+            id="domainVolume"
+            type="range"
+            min="0"
+            max="200"
+            step="1"
+            value="100"
+          />
+          <output id="domainVolumeValue" for="domainVolume">100%</output>
+          <button
+            id="resetDomainVolume"
+            class="audio-icon-button"
+            type="button"
+            title="Reset domain to 100%"
+            aria-label="Reset domain volume to 100%"
+          >
+            <svg
+              width="15"
+              height="15"
+              viewBox="0 0 20 20"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path
+                d="M4.4 7.2A6 6 0 1110 16a5.95 5.95 0 01-5.2-3"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linecap="round"
+              />
+              <path
+                d="M4.4 3.8v3.7h3.7"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </button>
+          <button
+            id="muteDomainVolume"
+            class="audio-icon-button audio-mute-button"
+            type="button"
+            title="Mute domain"
+            aria-label="Mute domain"
+          >
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 20 20"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path
+                d="M3 8h3l4-3v10l-4-3H3V8z"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linejoin="round"
+              />
+              <path
+                d="M13.2 7.2l4 5.6m0-5.6l-4 5.6"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linecap="round"
+              />
+            </svg>
+          </button>
+        </section>
+
+        <div
+          id="audioVolumeStatus"
+          class="muted audio-volume-status"
+          aria-live="polite"
+        ></div>
+      </section>
+
+      <div id="mainView">
+        <section id="sitePanel" class="panel" hidden>
+          <div class="site-line">
+            <div>
+              <div id="siteHost" class="host"></div>
+              <div id="activeSessionLabel" class="muted"></div>
+            </div>
+          </div>
+          <div id="sessions" class="sessions"></div>
+        </section>
+
+        <section id="addPanel" class="panel" hidden>
+          <div class="empty-title">Site is not configured</div>
+          <div id="activeUrl" class="muted"></div>
+          <button id="addCurrent" class="primary">Add current site</button>
+        </section>
+
+        <section id="unsupportedPanel" class="panel" hidden>
+          <div class="empty-title">Open an http or https page</div>
+          <div class="muted">
+            Browser pages and extension pages cannot be managed.
+          </div>
+        </section>
+      </div>
+
+      <section id="settingsView" hidden>
+        <section class="panel">
+          <h2>Add site</h2>
+          <div class="add-row">
+            <input
+              id="siteInput"
+              placeholder="https://example.com"
+              autocomplete="off"
+            />
+            <button id="addInput" class="primary">Add</button>
+            <button id="addActive">Use active</button>
+          </div>
+        </section>
+
+        <section class="panel">
+          <h2>Cloudflare Sync</h2>
+          <div class="sync-input-row">
+            <label for="syncWorkerUrl">Worker URL</label>
+            <input
+              id="syncWorkerUrl"
+              type="url"
+              placeholder="https://extension.your-subdomain.workers.dev"
+              autocomplete="off"
+            />
+          </div>
+          <div class="sync-input-row">
+            <label for="syncApiCode">API Code</label>
+            <div class="token-row">
+              <input
+                id="syncApiCode"
+                type="password"
+                placeholder="API Secret Key"
+                autocomplete="off"
+              />
+              <button id="verifySync">Test</button>
+            </div>
+          </div>
+          <div class="sync-input-row">
+            <label for="syncPassphrase">Sync passphrase</label>
+            <div class="token-row">
+              <input
+                id="syncPassphrase"
+                type="password"
+                placeholder="Same passphrase on every device"
+                autocomplete="off"
+              />
+              <button id="savePassphrase">Save</button>
+              <button
+                id="rotatePassphrase"
+                title="Force a new key from this passphrase. Other devices must enter it again before pulling."
+              >
+                Rotate
+              </button>
+            </div>
+            <div id="syncPassphraseStatus" class="muted"></div>
+          </div>
+          <div class="sync-input-row">
+            <label>Profile</label>
+            <div class="segmented-control">
+              <label class="segment-option">
+                <input type="radio" name="syncProfile" value="window" />
+                <span>Windows</span>
+              </label>
+              <label class="segment-option">
+                <input type="radio" name="syncProfile" value="macos" />
+                <span>macOS</span>
+              </label>
+              <label class="segment-option">
+                <input type="radio" name="syncProfile" value="mobile" checked />
+                <span>Mobile</span>
+              </label>
+            </div>
+          </div>
+          <div class="sync-actions-row">
+            <button id="syncPull" title="Pull from Cloud">↓ Pull</button>
+            <button id="syncPush" title="Push to Cloud">↑ Push</button>
+          </div>
+          <div id="syncVerifyStatus" class="sync-status"></div>
+          <div id="syncStatus" class="sync-status"></div>
+        </section>
+
+        <section class="panel settings-sites-panel">
+          <h2>Configured sites</h2>
+          <div id="sites" class="sites"></div>
+          <div id="empty" class="muted empty" hidden>
+            No sites configured yet.
+          </div>
+        </section>
+      </section>
+
+      <div id="status" class="status"></div>
+    </main>
+    <script src="shared/foundation-kit/index.global.js"></script>
+    <script src="shared/url-kit/index.global.js"></script>
+    <script src="shared.js"></script>
+    <script src="popup.constants.js"></script>
+    <script src="popup.state.js"></script>
+    <script src="popup.dom.js"></script>
+    <script src="popup.formatters.js"></script>
+    <script src="popup.client.js"></script>
+    <script src="popup.status.js"></script>
+    <script src="popup.render.js"></script>
+    <script src="popup.actions.js"></script>
+    <script src="popup.audio.js"></script>
+    <script src="popup.js"></script>
+  </body>
+</html>
