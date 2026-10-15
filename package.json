@@ -7,6 +7,8 @@
   "scripts": {
     "test": "node shared/scripts/test-all.mjs",
     "test:all": "node shared/scripts/test-all.mjs",
+    "build:platform": "node shared/scripts/build-platform.mjs",
+    "dev:chromez": "node shared/scripts/build-platform.mjs --platform=chromez --app=gesture --watch",
     "build:mobile": "node shared/scripts/pack-mobile.mjs",
     "build:mobile:zip": "node shared/scripts/pack-mobile.mjs",
     "symlink": "node shared/scripts/symlink.mjs",

@@ -1,0 +1,194 @@
+#!/usr/bin/env node
+/**
+ * Build a real-file copy of a platform app into dist/.
+ *
+ * Usage:
+ *   node shared/scripts/build-platform.mjs --platform=<chromez|firefoxz|mobile> --app=<name> [--watch] [--clean]
+ */
+
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const EXCLUDED = new Set([
+  'node_modules', 'dist', 'dist-zip', 'dist-mobile',
+  'web-ext-artifacts', 'tests', '.github', '.husky', '.vscode',
+]);
+
+const args = process.argv.slice(2);
+let platform = '';
+let app = '';
+let watch = false;
+let clean = false;
+
+for (let i = 0; i < args.length; i++) {
+  const arg = args[i];
+  if (arg === '--watch') watch = true;
+  else if (arg === '--clean') clean = true;
+  else if (arg.startsWith('--platform=')) platform = arg.slice(11);
+  else if (arg === '--platform') platform = args[++i] || '';
+  else if (arg.startsWith('--app=')) app = arg.slice(6);
+  else if (arg === '--app') app = args[++i] || '';
+}
+
+if (platform !== 'chromez' || app !== 'gesture') {
+  console.error('not supported in P1');
+  process.exit(1);
+}
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const repoRoot = path.resolve(__dirname, '../..');
+
+const target = `${platform}/${app}`;
+const srcDir = path.resolve(repoRoot, platform, app);
+const outDir = path.resolve(repoRoot, 'dist', platform, app);
+
+if (clean) {
+  try {
+    fs.rmSync(outDir, { recursive: true, force: true });
+    process.exit(0);
+  } catch (err) {
+    console.error(`clean failed: ${err.message || err}`);
+    process.exit(1);
+  }
+}
+
+function inspectDir(dir) {
+  let fileCount = 0;
+  let totalSize = 0;
+  let symlinkCount = 0;
+
+  function walk(currentDir) {
+    for (const ent of fs.readdirSync(currentDir, { withFileTypes: true })) {
+      const fullPath = path.join(currentDir, ent.name);
+      const lstat = fs.lstatSync(fullPath);
+      if (lstat.isSymbolicLink()) symlinkCount++;
+      else if (lstat.isDirectory()) walk(fullPath);
+      else if (lstat.isFile()) {
+        fileCount++;
+        totalSize += lstat.size;
+      }
+    }
+  }
+
+  walk(dir);
+  return { fileCount, totalSize, symlinkCount };
+}
+
+function buildTarget() {
+  fs.rmSync(outDir, { recursive: true, force: true });
+  fs.cpSync(srcDir, outDir, {
+    recursive: true,
+    dereference: true,
+    filter: (srcPath) => !EXCLUDED.has(path.basename(srcPath)),
+  });
+
+  // The package has no "type": "module", so Node warns on every rebuild for this ESM bundler.
+  const buildResult = spawnSync('node', ['--no-warnings=MODULE_TYPELESS_PACKAGE_JSON', 'scripts/build.js'], {
+    cwd: outDir,
+    stdio: 'inherit',
+    env: process.env,
+  });
+
+  if (buildResult.error) throw buildResult.error;
+  if (buildResult.status !== 0) {
+    throw new Error(`bundler exited with code ${buildResult.status}`);
+  }
+
+  const { fileCount, totalSize, symlinkCount } = inspectDir(outDir);
+  if (symlinkCount !== 0) {
+    throw new Error(`output contains ${symlinkCount} symlinks`);
+  }
+  console.log(`[build-platform] ${target}: ${fileCount} files, ${totalSize} bytes, ${symlinkCount} symlinks`);
+}
+
+function getDirSignature(dir) {
+  const visitedRealPaths = new Set();
+  try {
+    visitedRealPaths.add(fs.realpathSync(dir));
+  } catch {}
+  const entries = [];
+
+  function walk(currentDir, relPrefix) {
+    let names;
+    try {
+      names = fs.readdirSync(currentDir);
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      if (EXCLUDED.has(name)) continue;
+      const entryPath = path.join(currentDir, name);
+      const relPath = relPrefix ? `${relPrefix}/${name}` : name;
+      let realPath;
+      try {
+        realPath = fs.realpathSync(entryPath);
+      } catch {
+        continue;
+      }
+      if (visitedRealPaths.has(realPath)) continue;
+      visitedRealPaths.add(realPath);
+
+      let stat;
+      try {
+        stat = fs.statSync(realPath);
+      } catch {
+        continue;
+      }
+
+      if (stat.isDirectory()) {
+        walk(realPath, relPath);
+      } else if (stat.isFile()) {
+        entries.push(`${relPath}:${stat.mtimeMs}:${stat.size}`);
+      }
+    }
+  }
+
+  walk(dir, '');
+  entries.sort();
+  return entries.join('\n');
+}
+
+function executeBuild(isRebuild = false) {
+  const start = Date.now();
+  try {
+    buildTarget();
+    if (isRebuild) {
+      console.log(`[build-platform] rebuilt ${target} in ${Date.now() - start} ms`);
+    }
+  } catch (err) {
+    console.error(`build failed: ${err.message || err}`);
+    if (!watch) process.exit(1);
+  }
+}
+
+executeBuild(false);
+
+if (watch) {
+  let lastSig = getDirSignature(srcDir);
+  let debounceTimer = null;
+  let isBuilding = false;
+
+  const pollTimer = setInterval(() => {
+    if (isBuilding) return;
+    const currentSig = getDirSignature(srcDir);
+    if (currentSig !== lastSig) {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        debounceTimer = null;
+        isBuilding = true;
+        executeBuild(true);
+        lastSig = getDirSignature(srcDir);
+        isBuilding = false;
+      }, 300);
+    }
+  }, 800);
+
+  process.on('SIGINT', () => {
+    clearInterval(pollTimer);
+    if (debounceTimer) clearTimeout(debounceTimer);
+    process.exit(0);
+  });
+}
