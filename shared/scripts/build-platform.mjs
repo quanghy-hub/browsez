@@ -32,8 +32,9 @@ for (let i = 0; i < args.length; i++) {
   else if (arg === '--app') app = args[++i] || '';
 }
 
-if (platform !== 'chromez' || app !== 'gesture') {
-  console.error('not supported in P1');
+const SUPPORTED_PLATFORMS = new Set(['chromez', 'firefoxz', 'mobile']);
+if (!SUPPORTED_PLATFORMS.has(platform) || app !== 'gesture') {
+  console.error(`unsupported target: platform="${platform}", app="${app}" (expected --platform=<chromez|firefoxz|mobile> --app=gesture)`);
   process.exit(1);
 }
 
