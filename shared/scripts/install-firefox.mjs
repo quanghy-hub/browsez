@@ -45,7 +45,7 @@ for (const app of apps) {
     rootDir,
     zipPath: xpiPath,
     includes: fs.readdirSync(rootDir),
-    excludes: new Set(['.DS_Store', 'Thumbs.db', 'node_modules']),
+    excludes: new Set(['.DS_Store', 'Thumbs.db', 'node_modules', 'AGENTS.md', 'README.md', 'CHANGELOG.md', 'CHROMEWEBSTORE.md', 'PRIVACY.md']),
   });
 
   for (const profile of profiles) {
