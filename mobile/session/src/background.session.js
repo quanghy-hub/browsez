@@ -1,1 +1,0 @@
-../../../shared/session-core/background.session.js

@@ -10,18 +10,15 @@ Single source of truth for modules shared across the 11 extension packages in `c
 - `firefox-dev/`: Profile detection, native host registration, hot .xpi installer.
 - `test-kit/`: Universal mocks (storage, fetch, tabs, runtime).
 - `popup-kit/`: Apple HIG popup styling, macOS switches, status badges, tab/host utilities.
-- `scripts/`: `sync.mjs` (refresh and verify listed copies), `symlink.mjs` (kit symlinks), `test-all.mjs` (test runner), `check-manifests.mjs`, `check-duplicates.mjs`, and the `pack-*.mjs` packagers.
+- `scripts/`: `build-platform.mjs` (build one target), `build-all.mjs`, `test-apps.mjs` and `test-all.mjs` (tests), `check-manifests.mjs`, `install-firefox.mjs`, and the `pack-*.mjs` packagers.
 
-## How packages get shared code
+## How apps get shared code
 
-- Kits are relative symlinks from each package back to `shared/`. An edit in `shared/` is live in every package at once.
-- The copies listed in `scripts/sync-config.json` are regular files, for example `gesture-core/background/imports.js` in `chromez/gesture`, `firefoxz/gesture` and `mobile/gesture`. `npm run sync` rewrites them from `shared/`. Never edit a listed copy directly.
-- `npm run sync:verify` is read-only and runs in CI. It fails when a listed copy differs from its source or a target is missing.
+- Each app is a real-file copy in `shared/apps/<app>/` (no symlinks). Shared kits are copied in at the time of the move; edit the app copy.
+- Platform differences are in `platforms/<platform>/<app>/platform.json` and `files/`. `build-platform.mjs` applies them.
+- Tests: `shared/scripts/test-apps.mjs` builds each target and runs its suite inside `dist/<p>/<app>`.
 
 ## Essential Commands
 
-- Run all test suites (13 suites): `npm run test:all`
+- Run all test suites: `npm test`
 - Run shared core tests: `npm test`
-- Refresh listed copies from `shared/`: `npm run sync`
-- Verify listed copies (read-only): `npm run sync:verify`
-- Create the kit symlinks: `npm run symlink`. Restore regular copies: `npm run symlink:unlink`

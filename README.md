@@ -1,37 +1,43 @@
 # Browsez Monorepo
 
-Unified monorepo for Chrome, Firefox and Android Chromium extensions, with a shared core library on macOS/Chromium/Gecko.
+## Layout
 
-## Architecture
+- `shared/apps/<app>/`: the single source of each app (real files, no symlinks): `gesture`, `homepage`, `session`, `pacs`, `reel`. Each has its own package.json, lockfile, eslint config and tests.
+- `platforms/<platform>/<app>/`: only what differs for a platform: `platform.json` (manifest patch, deleted manifest keys, files to drop), `files/` (overlay files), and `tests/` (test variants that replace same-named files).
+- `dist/<platform>/<app>/`: generated output (not committed). Load this folder in the browser.
+- `shared/`: kits and tooling. `shared/scripts/` (build, test, pack, CI helpers), `shared/worker` (Cloudflare sync worker), `shared/native-host-reel` (Reel native host, used by Chromium and Firefox), kit libraries tested in `shared/tests`.
 
-- **`shared/`**: Single source of truth for shared kits (`foundation-kit`, `popup-kit`, `platform-mac`, `media-detector`, `sync-core`, `toast-kit`, `storage-kit`, `offscreen-runtime`, `url-kit`, `browser-compat`, `test-kit`) and the Cloudflare sync worker (`shared/worker`).
-- **`chromez/`**: Chromium extensions (`homepage`, `session`, `gesture`, `Reel`).
-- **`firefoxz/`**: Firefox extensions (`homepage`, `session`, `gesture`, `reel`).
-- **`mobile/`**: Android Chromium extensions (`homepage`, `session`, `gesture`) for mobile browsers like Quetta, Kiwi and Lemur.
+| App | Platforms |
+|---|---|
+| gesture | chromez, firefoxz, mobile |
+| homepage | chromez, firefoxz, mobile |
+| session | chromez, mobile |
+| pacs (Firefox audio controller, was firefoxz/session) | firefoxz |
+| reel | chromez, firefoxz |
 
-That makes 11 extension packages in total.
-
-## Shared code model
-
-- **Symlinked kits:** shared kits inside `chromez/`, `firefoxz/` and `mobile/` are relative symlinks back to `shared/`. An edit in `shared/` is live in every package at once, with no build or copy step.
-- **Listed copies:** some targets must be regular files. They are listed in `shared/scripts/sync-config.json`. Edit the source in `shared/`, then run `npm run sync` to refresh the copies. Do not edit a listed copy directly.
-- `npm run sync:verify` is read-only. It fails when a listed copy differs from its source or a target is missing.
+The list lives in `shared/scripts/platform-apps.mjs`.
 
 ## Commands
 
-- `npm test`: all 13 test suites (shared, worker and the 11 extensions).
-- `npm run lint` and `npm run typecheck`: lint and type check.
-- `npm run sync` and `npm run sync:verify`: refresh or verify the listed copies.
-- `npm run symlink`: create the symlinks. This replaces the listed copies with symlinks.
-- `npm run symlink:unlink`: replace the symlinks with regular copies, for standalone publishing.
-- `npm run check:manifests`: every file a manifest references exists, and the Firefox settings are valid.
-- `npm run check:duplicates`: fails on new byte-identical duplicate files. Known duplicates are listed in `shared/scripts/duplicate-allowlist.json`.
-- `npm run build:mobile`: build the Android zip packages into `dist-mobile/`.
+- `npm run build:all`: build every app for every platform into `dist/`.
+- `node shared/scripts/build-platform.mjs --platform=<p> --app=<a> [--watch] [--clean]`: one target. `--watch` rebuilds on save.
+- `npm run dev:chromez`: watch gesture for Helium (load `dist/chromez/gesture`).
+- `npm run install:firefox`: build the Firefox apps and install them into the Firefox Developer Edition profile (`-- --profile all` for every profile).
+- `npm test`: shared core, worker, and every app target. Each app suite runs inside its own `dist/<p>/<app>`.
+- `npm run lint`, `npm run typecheck`: per app.
+- `npm run check:manifests`: manifests reference existing files (run `build:all` first).
+- `npm run build:mobile`: Android zips into `dist-mobile/`.
+
+## Editing rules
+
+- Edit `shared/apps/<app>/`. Never edit `dist/`.
+- A platform difference goes into `platforms/<p>/<app>/platform.json` or `files/`, not into a copy of the app.
+- Base tests live in `shared/apps/<app>/tests`. A platform variant goes in `platforms/<p>/<app>/tests` under the same file name.
 
 ## Quality gate
 
-`.github/workflows/quality.yml` runs on pull requests and pushes to `main`. It checks sync, manifests and duplicates, then runs lint, typecheck, all test suites and the mobile build. `release-mobile.yml` reuses this gate and publishes only when it passes.
+`.github/workflows/quality.yml` runs on pull requests and pushes to `main`: install per-app dependencies, build every target, check built manifests, lint, typecheck, all tests, and the mobile build. `release-mobile.yml` reuses this gate and only publishes when it passes.
 
 ## Git hooks
 
-Not active. Each sub-package has a husky `pre-commit` hook (`lint-staged`), but git uses a single `core.hooksPath` per clone and none is set, so these hooks never run. Choose one hook setup (one package's `.husky` directory, or a root hook) before relying on pre-commit checks.
+None are active. Set one `core.hooksPath` per clone if you want hooks.

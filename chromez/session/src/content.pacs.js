@@ -1,1 +1,0 @@
-../../../shared/session-core/content.pacs.js

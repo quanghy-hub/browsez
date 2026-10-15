@@ -1,1 +1,0 @@
-../../../shared/session-core/popup.client.js

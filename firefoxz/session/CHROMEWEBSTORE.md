@@ -1,1 +1,0 @@
-../../shared/common/session/CHROMEWEBSTORE.md

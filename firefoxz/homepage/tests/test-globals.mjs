@@ -1,1 +1,0 @@
-../../../shared/common/homepage/tests/test-globals.mjs

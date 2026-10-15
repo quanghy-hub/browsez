@@ -1,1 +1,0 @@
-../../../../shared/common/homepage/src/newtab/undo-bar.js

@@ -1,1 +1,0 @@
-../../../shared/common/gesture/background/offline-translation.js

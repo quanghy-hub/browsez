@@ -1,1 +1,0 @@
-../../../../shared/common/gesture/ui/popup/popup-sync-panel.js

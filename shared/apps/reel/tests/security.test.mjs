@@ -20,7 +20,7 @@ function findRepoRoot(start) {
 }
 const REPO_ROOT = findRepoRoot(ROOT);
 const SCRIPTS_DIR = path.join(REPO_ROOT, 'shared', 'apps', 'reel', 'scripts');
-// chromez/Reel keeps the extension in Reel/, firefoxz/reel at the root.
+// The extension root is the app root (shared/apps/reel or dist/<platform>/reel).
 const EXT_DIR = fs.existsSync(path.join(ROOT, 'Reel', 'manifest.json')) ? path.join(ROOT, 'Reel') : ROOT;
 const extUrl = (rel) => pathToFileURL(path.join(EXT_DIR, rel)).href;
 

@@ -10,7 +10,7 @@ on:
       - 'v*'
       - 'mobile-v*'
     paths:
-      - 'mobile/**'
+      - 'platforms/mobile/**'
       - 'shared/**'
       - 'package.json'
       - 'package-lock.json'

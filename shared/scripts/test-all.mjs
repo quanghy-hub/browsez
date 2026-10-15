@@ -30,7 +30,7 @@ const testSuites = [
     category: 'Core',
   },
   {
-    name: 'apps (gesture, homepage, session, pacs)',
+    name: 'apps (gesture, homepage, session, pacs, reel)',
     dir: ROOT_DIR,
     cmd: 'node shared/scripts/test-apps.mjs',
     category: 'Apps',

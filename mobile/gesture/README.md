@@ -1,1 +1,0 @@
-../../shared/common/gesture/README.md

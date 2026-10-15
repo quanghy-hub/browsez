@@ -1,1 +1,0 @@
-../../../shared/common/homepage/types/webextension.d.ts

@@ -5,7 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd -P)"
 
 echo "=== REEL NATIVE MESSAGING HOST INSTALLER (FIREFOX + CHROMIUM) ==="
 
-# Works from chromez/Reel, firefoxz/reel (host/ symlink) or shared/native-host-reel.
+# Lives in shared/native-host-reel; Firefox and Chromium register this physical path.
 HOST_DIR="$SCRIPT_DIR/host"
 [[ -d "$HOST_DIR" ]] || HOST_DIR="$SCRIPT_DIR"
 # Resolve to the physical shared directory so every installer registers the
