@@ -1,0 +1,36 @@
+# browsez: hướng dẫn cho AI agent
+
+Monorepo extension cho Helium (Chromium), Firefox và app Android. Mỗi app có đúng một nguồn code.
+
+## Cấu trúc
+
+- `shared/apps/<app>/`: nguồn duy nhất của `gesture`, `homepage`, `session`, `pacs`, `reel`. Sửa ở đây.
+- `platforms/<platform>/<app>/`: chỉ phần khác biệt theo nền tảng (`platform.json`, `files/`, `tests/`).
+- `dist/<platform>/<app>/`: output sinh ra. Helium và Firefox nạp từ đây. Không sửa tay.
+- `shared/`: kit dùng chung, `scripts/`, `worker/`, `native-host-reel/`, `tests/`. Chi tiết xem `shared/AGENTS.md`.
+- Bảng app và nền tảng: `shared/scripts/platform-apps.mjs`.
+
+## Lệnh (chạy ở gốc repo)
+
+- `npm run build:all`: build mọi app và nền tảng vào `dist/`.
+- `node shared/scripts/build-platform.mjs --platform=<p> --app=<a> [--watch]`: build một target.
+- `npm test`: test shared, worker và mọi app (chạy trong `dist/<p>/<app>`).
+- `npm run lint`, `npm run typecheck`, `npm run check:manifests`: `check:manifests` cần `build:all` chạy trước.
+- `npm run install:firefox`: build app Firefox từ `dist/` và cài vào profile dev-edition.
+- `npm run build:mobile`: zip Android vào `dist-mobile/`.
+- Lint và typecheck cần dependency của từng app: `npm --prefix shared/apps/<app> ci`.
+
+## Quy tắc
+
+- Khác biệt theo nền tảng đặt trong `platforms/`, không chép cả file.
+- Test chung nằm ở `shared/apps/<app>/tests`. Biến thể theo nền tảng dùng cùng tên file, đặt ở `platforms/<p>/<app>/tests`.
+- Không tin báo cáo "xong" của agent. Chạy gate (build, test, lint) và đưa kết quả ra.
+- Không commit hoặc push nếu chưa được yêu cầu.
+- Không đưa `.env`, token hay dữ liệu cá nhân vào prompt, commit hay file trong repo.
+- Không tạo file hướng dẫn agent khác trong repo (`CLAUDE.md`, `.cursor/`, ...). Mọi hướng dẫn nằm trong file này.
+- Trả lời chủ repo bằng tiếng Việt.
+
+## Sau khi build
+
+- Helium: bấm Reload extension trên trang extensions.
+- Firefox: chạy `npm run install:firefox`, rồi khởi động lại Firefox.
