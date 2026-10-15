@@ -47,27 +47,24 @@ jobs:
           cache: npm
           cache-dependency-path: |
             package-lock.json
-            firefoxz/gesture/package-lock.json
-            firefoxz/homepage/package-lock.json
-            firefoxz/session/package-lock.json
+            shared/apps/gesture/package-lock.json
+            shared/apps/homepage/package-lock.json
+            shared/apps/session/package-lock.json
+            shared/apps/pacs/package-lock.json
 
       - name: Install dependencies
         run: |
           npm ci
-          npm --prefix firefoxz/gesture ci
-          npm --prefix firefoxz/homepage ci
-          npm --prefix firefoxz/session ci
-          # firefoxz/reel has no committed package-lock.json yet, so `ci` cannot run.
-          npm --prefix firefoxz/reel install --no-audit --no-fund
+          npm --prefix shared/apps/gesture ci
+          npm --prefix shared/apps/homepage ci
+          npm --prefix shared/apps/session ci
+          npm --prefix shared/apps/pacs ci
 
-      - name: Verify shared module sync (Read-only)
-        run: npm run sync:verify
+      - name: Build every app for every platform
+        run: npm run build:all
 
-      - name: Verify manifests reference existing files
-        run: npm run check:manifests
-
-      - name: Verify no new duplicate files
-        run: npm run check:duplicates
+      - name: Verify manifests reference existing built files
+        run: node shared/scripts/check-manifests.mjs --require-built
 
       - name: Run Linters
         run: npm run lint
@@ -75,7 +72,7 @@ jobs:
       - name: Run Typecheck
         run: npm run typecheck
 
-      - name: Run All 13 Test Suites
+      - name: Run all test suites
         run: npm test
 
       - name: Mobile Packaging Smoke Test

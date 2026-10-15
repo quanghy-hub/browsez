@@ -4,7 +4,9 @@ import eslintConfigPrettier from 'eslint-config-prettier';
 
 export default [
   {
-    ignores: ['worker/node_modules/**']
+    ignores: [
+            // Kit copies (symlinks before; ESLint never traversed them). Kept out of lint scope.
+            'src/shared/**','worker/node_modules/**']
   },
   pluginJs.configs.recommended,
   {

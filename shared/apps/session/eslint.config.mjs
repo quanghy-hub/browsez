@@ -1,4 +1,6 @@
 export default [
+  // Kit copies (symlinks before; ESLint never traversed them). Kept out of lint scope.
+  { ignores: ["src/shared/**", "worker/**"] },
   {
     files: ["src/**/*.js"],
     languageOptions: {

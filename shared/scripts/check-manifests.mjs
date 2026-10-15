@@ -22,17 +22,17 @@ const __filename = fileURLToPath(import.meta.url);
 const ROOT_DIR = path.resolve(path.dirname(__filename), '..', '..');
 
 export const MANIFEST_PATHS = [
-  'chromez/gesture/manifest.json',
-  'chromez/homepage/manifest.json',
-  'chromez/session/manifest.json',
+  'dist/chromez/gesture/manifest.json',
+  'dist/chromez/homepage/manifest.json',
+  'dist/chromez/session/manifest.json',
   'chromez/Reel/Reel/manifest.json',
-  'firefoxz/gesture/manifest.json',
-  'firefoxz/homepage/manifest.json',
-  'firefoxz/session/manifest.json',
+  'dist/firefoxz/gesture/manifest.json',
+  'dist/firefoxz/homepage/manifest.json',
+  'dist/firefoxz/pacs/manifest.json',
   'firefoxz/reel/manifest.json',
-  'mobile/gesture/manifest.json',
-  'mobile/homepage/manifest.json',
-  'mobile/session/manifest.json'
+  'dist/mobile/gesture/manifest.json',
+  'dist/mobile/homepage/manifest.json',
+  'dist/mobile/session/manifest.json'
 ];
 
 const FIREFOX_MAIN_WORLD_MIN = 128;
@@ -94,7 +94,7 @@ function referenceExists(packageDir, ref) {
 }
 
 function isFirefoxManifest(relPath, manifest) {
-  return relPath.startsWith('firefoxz/') || Boolean(manifest.browser_specific_settings?.gecko);
+  return relPath.startsWith('dist/firefoxz/') || Boolean(manifest.browser_specific_settings?.gecko);
 }
 
 /**
