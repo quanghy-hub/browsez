@@ -1,6 +1,7 @@
 (() => {
     const ext = globalThis.GestureExtension;
     ext.shared = ext.shared || {};
+    const viewport = ext.shared.viewportCore;
     const runtime = ext.shared.runtime;
     const hasStorageApi = () => !!globalThis.chrome?.storage?.local;
     const positionMemoryStore = {};
@@ -37,17 +38,25 @@
         getFloatingRoot,
         isExtensionContextInvalidated,
         appendHtmlFragment,
-        clampFixedPosition: (rect) =>
-            viewport?.clampFixedPosition?.(rect) ?? {
-                left: Math.min(
-                    Math.max(rect?.margin ?? 8, rect?.left ?? 0),
-                    Math.max(rect?.margin ?? 8, window.innerWidth - (rect?.width ?? 0) - (rect?.margin ?? 8))
-                ),
-                top: Math.min(
-                    Math.max(rect?.margin ?? 8, rect?.top ?? 0),
-                    Math.max(rect?.margin ?? 8, window.innerHeight - (rect?.height ?? 0) - (rect?.margin ?? 8))
-                )
-            },
+        clamp: (value, min, max) => {
+            const vp = ext.shared?.viewportCore || viewport;
+            return vp?.clamp?.(value, min, max) ?? Math.min(max, Math.max(min, value));
+        },
+        clampFixedPosition: (rect) => {
+            const vp = ext.shared?.viewportCore || viewport;
+            return (
+                vp?.clampFixedPosition?.(rect) ?? {
+                    left: Math.min(
+                        Math.max(rect?.margin ?? 8, rect?.left ?? 0),
+                        Math.max(rect?.margin ?? 8, window.innerWidth - (rect?.width ?? 0) - (rect?.margin ?? 8))
+                    ),
+                    top: Math.min(
+                        Math.max(rect?.margin ?? 8, rect?.top ?? 0),
+                        Math.max(rect?.margin ?? 8, window.innerHeight - (rect?.height ?? 0) - (rect?.margin ?? 8))
+                    )
+                }
+            );
+        },
         stopFloatingEvent: (event) => {
             event.preventDefault();
             event.stopPropagation();

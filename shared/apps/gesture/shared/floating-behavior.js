@@ -34,6 +34,9 @@
 
             const onPointerMove = (event) => {
                 if (event.pointerId !== pointerId) return;
+                // Firefox emits stray pointermove events with buttons=0 (and clientX/Y 0) during a drag;
+                // using them would jump the icon to the corner.
+                if (event.buttons === 0) return;
                 const deltaX = event.clientX - startX;
                 const deltaY = event.clientY - startY;
                 if (!dragging && Math.hypot(deltaX, deltaY) >= threshold) {
