@@ -69,6 +69,7 @@
             const angle = (ctx.iframePlaybackState.rotationAngle || 0) % 360;
             const mode = FIT_MODES[ctx.iframePlaybackState.fitIdx] || FIT_MODES[0];
             // Outer frame owns presentation; keep it filling wrapper and letterbox via object-fit.
+            iframe.style.position = 'absolute';
             iframe.style.width = '100%';
             iframe.style.height = '100%';
             iframe.style.left = '0';

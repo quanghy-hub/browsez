@@ -237,13 +237,13 @@
     position: absolute;
     border: none !important;
     transform-origin: center center;
-    transition:
-        width 0.25s ease,
-        height 0.25s ease,
-        left 0.25s ease,
-        top 0.25s ease,
-        transform 0.3s ease;
+    transition: transform 0.3s ease;
     pointer-events: auto;
+}
+
+/* While the box is dragged or resized the player must not take the pointer (drag-resize.js). */
+#fvp-container.fvp-box-interacting #fvp-wrapper iframe {
+    pointer-events: none;
 }
 
 .fvp-transition-layer {

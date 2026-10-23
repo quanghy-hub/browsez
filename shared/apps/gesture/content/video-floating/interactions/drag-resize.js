@@ -30,12 +30,22 @@
             } catch {
                 /* ignore */
             }
+            // Pointer capture alone does not survive the pointer crossing a cross-origin player frame
+            // (it swallows move/up and the box sticks to the mouse). Make the frame inert while the box
+            // moves and follow the pointer at window level, as floating-behavior.js does for icons.
+            ctx.box.classList.add('fvp-box-interacting');
+            window.addEventListener('pointermove', handleBoxPointerMove, true);
+            window.addEventListener('pointerup', handleBoxPointerEnd, true);
+            window.addEventListener('pointercancel', handleBoxPointerEnd, true);
             shell.resetIdle();
         };
 
         const handleBoxPointerMove = (event) => {
             if ((event.pointerId ?? 'mouse') !== activeBoxPointerId) return;
             if (!ctx.state.isDrag && !ctx.state.isResize) return;
+            // Firefox emits stray pointermove events with buttons=0 (and clientX/Y 0) during a drag;
+            // using them would snap the box to its minimum size.
+            if (event.buttons === 0) return;
             if (touch?.isTouchLikeEvent?.(event)) touch.preventCancelable(event);
             const c = getCoord(event);
             const dx = c.x - ctx.state.startX;
@@ -70,12 +80,17 @@
 
         const handleBoxPointerEnd = (event) => {
             if ((event.pointerId ?? 'mouse') !== activeBoxPointerId) return;
+            // Tear down before saving: saving throws once the extension has been reloaded under the page.
+            activeBoxPointerId = null;
+            ctx.box.classList.remove('fvp-box-interacting');
+            window.removeEventListener('pointermove', handleBoxPointerMove, true);
+            window.removeEventListener('pointerup', handleBoxPointerEnd, true);
+            window.removeEventListener('pointercancel', handleBoxPointerEnd, true);
             if (ctx.state.isDrag || ctx.state.isResize) {
                 ctx.state.isDrag = false;
                 ctx.state.isResize = false;
                 layoutManager.persistCurrentBoxLayout();
             }
-            activeBoxPointerId = null;
         };
 
         return {

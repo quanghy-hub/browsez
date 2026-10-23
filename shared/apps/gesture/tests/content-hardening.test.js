@@ -764,6 +764,115 @@ module.exports = async ({ runTest, assert }) => {
         assert.equal(cached.fadeTime, 120);
     });
 
+    await runTest('floating iframe: lệnh chờ player load xong, không bao giờ gửi token với "*"', async () => {
+        // Collaborators the top-frame controller only wires up; none of them is used by the paths under test.
+        const stub = () =>
+            new Proxy(function () {}, { get: (_, key) => (key === 'then' ? undefined : stub()), apply: () => stub(), set: () => true });
+        const ctx = { cleanup: [], iframePlaybackState: {} };
+        const sandbox = createSandbox();
+        sandbox.GestureExtension.videoFloating = {
+            core: {
+                createContext: () => ctx,
+                config: { TOUCH_SWITCH_VIDEO_EVENT: 'fvp-touch-switch', bindStorageListener: stub(), loadCfgAsync() {} }
+            },
+            ui: stub(),
+            media: stub(),
+            createFloatingSession: stub(),
+            createSeekController: stub(),
+            createUiControls: stub(),
+            interactions: { createGesturesHandler: stub(), createDragResizeHandler: stub(), createIconHandler: stub() }
+        };
+        load(sandbox, 'content/video-floating/core/utils.js');
+        load(sandbox, 'content/video-floating/core/controller.js');
+        load(sandbox, 'content/video-floating/iframe-lifecycle.js');
+        const { videoFloating } = sandbox.GestureExtension;
+        const token = await videoFloating.core.utils.ensureFrameBridgeToken();
+        videoFloating.createTopFrameController();
+        const { seekToRatio } = videoFloating.interactions.floatedIframeSeek;
+
+        // The browser rejects a post whose target origin differs from the window's current document, and
+        // reports that asynchronously instead of throwing. So every attempt is recorded, not caught.
+        const PLAYER = 'https://player.vimeo.com';
+        let windowOrigin = 'https://elllo.org';
+        const attempts = [];
+        const delivered = [];
+        const iframe = new FakeElement('iframe');
+        iframe.src = `${PLAYER}/video/123`;
+        iframe.contentWindow = {
+            postMessage(message, targetOrigin) {
+                attempts.push(targetOrigin);
+                if (targetOrigin === windowOrigin) delivered.push(message);
+            }
+        };
+        const wrapper = new FakeElement('div');
+        const lifecycle = videoFloating.createIframeLifecycle(
+            ctx,
+            {
+                $: (id) => (id === 'fvp-wrapper' ? wrapper : null),
+                isFeatureEnabled: () => true,
+                ensureInitialized() {},
+                // Lifecycle commands go through the controller's sender, the same one the seek helper uses.
+                postToFloatedIframe: () => seekToRatio(0.5)
+            },
+            { isFloatingShellOpen: () => false, clearWrapper() {}, showFloatingShell() {} },
+            { updateVideoOrderUI() {} }
+        );
+
+        lifecycle.floatIframe(iframe, () => {});
+        assert.deepEqual(attempts, [], 'nothing is posted while the player is still reloading');
+        windowOrigin = PLAYER;
+        iframe.emit('load');
+        assert.deepEqual(attempts, [PLAYER, PLAYER], 'set-floating-active and get-state go out after the load event');
+        assert.equal(delivered.length, 2);
+        assert.ok(
+            delivered.every((message) => message.token === token),
+            'every command carries the bridge token'
+        );
+    });
+
+    await runTest('floating box: resize không dính chuột, bỏ qua pointermove lạc (buttons=0) của Firefox', () => {
+        const sandbox = createSandbox({ innerHeight: 800 });
+        sandbox.GestureExtension.shared.touchCore = {
+            getPrimaryPoint: (event) => ({ x: event.clientX, y: event.clientY }),
+            isTouchLikeEvent: () => false
+        };
+        load(sandbox, 'content/video-floating/core/utils.js');
+        load(sandbox, 'content/video-floating/interactions/drag-resize.js');
+        const { videoFloating } = sandbox.GestureExtension;
+        const box = new FakeElement('div');
+        Object.assign(box, { offsetLeft: 100, offsetTop: 100, offsetWidth: 400, offsetHeight: 300 });
+        const ctx = { box, state: {} };
+        let persisted = 0;
+        const handler = videoFloating.interactions.createDragResizeHandler(
+            ctx,
+            {
+                clampBoxPosition: (rect) => rect,
+                updateLeftPanelLayout() {},
+                getBoxViewportInsets: () => ({ vertical: 0 }),
+                getMaxBoxWidth: () => 2000,
+                persistCurrentBoxLayout: () => persisted++
+            },
+            { resetIdle() {} }
+        );
+        const handle = new FakeElement('div');
+
+        handler.beginBoxInteraction({ button: 0, pointerId: 1, clientX: 500, clientY: 400, currentTarget: handle }, 'resize', 'br');
+        assert.ok(box.classList.contains('fvp-box-interacting'), 'the floated iframe is made inert while resizing');
+        // Moves arrive at window level once the pointer is over the player, not at the handle.
+        sandbox.emit('pointermove', { pointerId: 1, buttons: 0, clientX: 0, clientY: 0 });
+        assert.equal(box.style.width, undefined, 'a stray move with no button held is ignored');
+        sandbox.emit('pointermove', { pointerId: 1, buttons: 1, clientX: 560, clientY: 440 });
+        assert.equal(box.style.width, '460px');
+        assert.equal(box.style.height, '340px');
+
+        sandbox.emit('pointerup', { pointerId: 1, buttons: 0, clientX: 560, clientY: 440 });
+        assert.equal(persisted, 1, 'the new size is saved on release');
+        assert.ok(!box.classList.contains('fvp-box-interacting'));
+        assert.equal((sandbox.listeners.pointermove || []).length, 0, 'window listeners are removed');
+        sandbox.emit('pointermove', { pointerId: 1, buttons: 1, clientX: 700, clientY: 600 });
+        assert.equal(box.style.width, '460px', 'after release the box no longer follows the mouse');
+    });
+
     await runTest('manifest: không expose web_accessible_resources (chống fingerprint) và Firefox min version đủ cho world MAIN', () => {
         const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
         assert.equal(manifest.web_accessible_resources, undefined);

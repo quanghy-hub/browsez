@@ -20,13 +20,10 @@
             });
         };
 
-        let floatingActiveResendTimer = 0;
         const restoreFloatedIframe = ({ clearRefs = false } = {}) => {
             if (!ctx.floatedIframe) return;
             clearInterval(ctx.iframeStatePollTimer);
             ctx.iframeStatePollTimer = 0;
-            clearTimeout(floatingActiveResendTimer);
-            floatingActiveResendTimer = 0;
             postToFloatedIframe({ command: 'set-floating-active', active: false });
             ctx.floatedIframe.setAttribute('style', ctx.iframeOrigStyle);
             ctx.iframeOrigPar?.replaceChild(ctx.floatedIframe, ctx.iframePh);
@@ -57,6 +54,15 @@
             const wrapper = $('fvp-wrapper');
             videoLifecycle.clearWrapper(wrapper);
             iframe.style.cssText = 'width:100%;height:100%;border:none;position:absolute;top:0;left:0;transform-origin:center center;';
+            // Moving the element reloads the player, so commands wait for its load event (see postToFloatedIframe).
+            ctx.floatedIframeLoaded = false;
+            const onFloatedIframeLoad = () => {
+                if (ctx.floatedIframe !== iframe) return;
+                ctx.floatedIframeLoaded = true;
+                postToFloatedIframe({ command: 'set-floating-active', active: true });
+                postToFloatedIframe({ command: 'get-state' });
+            };
+            iframe.addEventListener('load', onFloatedIframeLoad, { once: true });
             wrapper.appendChild(iframe);
             iframe.style.transform = '';
             iframe.style.objectFit = '';
@@ -67,17 +73,6 @@
             ctx.menuRef?.hide();
             videoCollection.updateVideoOrderUI(null);
             updatePlaybackOverlayUI?.();
-            postToFloatedIframe({ command: 'set-floating-active', active: true });
-            // Re-assert after the inevitable reload caused by moving the element
-            let resendCount = 0;
-            const resendActive = () => {
-                if (!ctx.floatedIframe || resendCount >= 5) return;
-                resendCount++;
-                postToFloatedIframe({ command: 'set-floating-active', active: true });
-                floatingActiveResendTimer = setTimeout(resendActive, 600);
-            };
-            floatingActiveResendTimer = setTimeout(resendActive, 400);
-            postToFloatedIframe({ command: 'get-state' });
             // Cross-origin players can't be observed directly, so state is polled while visible only.
             ctx.iframeStatePollTimer = setInterval(() => {
                 if (!document.hidden) postToFloatedIframe({ command: 'get-state' });

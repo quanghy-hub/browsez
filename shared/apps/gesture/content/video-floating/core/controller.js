@@ -14,7 +14,9 @@
         const { ensureFrameBridgeToken, getFrameBridgeToken, getOriginOf } = videoFloating.core.utils;
         ensureFrameBridgeToken();
         // Commands carry the extension-only bridge token; iframe agents drop anything without it.
-        // The token only ever goes to the floated player's own origin.
+        // The token only ever goes to the floated player's own origin, and only after that player has
+        // loaded: before that the window is the parent-origin blank document, and the browser rejects the
+        // post asynchronously (it cannot be caught), so it is never sent.
         const postToFloatedIframe = (cmd) => {
             const token = getFrameBridgeToken();
             if (!token) {
@@ -23,8 +25,8 @@
             }
             const frame = ctx.floatedIframe;
             const origin = getOriginOf(frame?.src);
-            if (!origin) return;
-            frame.contentWindow?.postMessage({ type: 'fvp-iframe-command', ...cmd, token }, origin);
+            if (!frame?.contentWindow || !origin || !ctx.floatedIframeLoaded) return;
+            frame.contentWindow.postMessage({ type: 'fvp-iframe-command', ...cmd, token }, origin);
         };
 
         videoFloating.interactions.floatedIframeSeek = {
@@ -180,23 +182,14 @@
 
             if (dragHandle) {
                 dragHandle.addEventListener('pointerdown', (e) => dragResizeHandler.beginBoxInteraction(e, 'drag'), true);
-                dragHandle.addEventListener('pointermove', dragResizeHandler.handleBoxPointerMove, true);
-                dragHandle.addEventListener('pointerup', dragResizeHandler.handleBoxPointerEnd, true);
-                dragHandle.addEventListener('pointercancel', dragResizeHandler.handleBoxPointerEnd, true);
             }
 
             if (resizeBr) {
                 resizeBr.addEventListener('pointerdown', (e) => dragResizeHandler.beginBoxInteraction(e, 'resize', 'br'), true);
-                resizeBr.addEventListener('pointermove', dragResizeHandler.handleBoxPointerMove, true);
-                resizeBr.addEventListener('pointerup', dragResizeHandler.handleBoxPointerEnd, true);
-                resizeBr.addEventListener('pointercancel', dragResizeHandler.handleBoxPointerEnd, true);
             }
 
             if (resizeBl) {
                 resizeBl.addEventListener('pointerdown', (e) => dragResizeHandler.beginBoxInteraction(e, 'resize', 'bl'), true);
-                resizeBl.addEventListener('pointermove', dragResizeHandler.handleBoxPointerMove, true);
-                resizeBl.addEventListener('pointerup', dragResizeHandler.handleBoxPointerEnd, true);
-                resizeBl.addEventListener('pointercancel', dragResizeHandler.handleBoxPointerEnd, true);
             }
         }
 
