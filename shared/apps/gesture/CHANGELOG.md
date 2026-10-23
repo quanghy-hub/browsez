@@ -4,6 +4,14 @@ Tất cả những thay đổi quan trọng của dự án **Gesture Suite Exten
 
 ---
 
+## [1.5.1] - 2026-10-23
+
+### 🐛 Fix — postMessage tới player nhúng và kéo/resize khung float
+
+- **Lỗi `postMessage` sai origin** (`Failed to execute 'postMessage' on 'DOMWindow'...` với player Vimeo trên elllo.org): float iframe làm trang tải lại, và trong lúc đó `contentWindow` còn là trang trống mang origin của trang nhúng. Chromium báo lỗi bất đồng bộ nên `try/catch` không bắt được. Lệnh giờ chỉ gửi sau sự kiện `load` của iframe (`ctx.floatedIframeLoaded`); `set-floating-active` và `get-state` gửi ngay khi load, thay cho timer resend 400/600ms. Token vẫn chỉ gửi tới origin của player, không bao giờ `'*'`.
+- **Kéo/resize khung float bị dính chuột**: theo dõi con trỏ ở cấp `window`, tạm vô hiệu iframe trong lúc kéo (`fvp-box-interacting`), bỏ qua `pointermove` có `buttons=0` (Firefox), và gỡ listener trước khi lưu layout.
+- Bỏ transition `width/height/left/top` của iframe để video bám theo khung.
+
 ## [1.4.6] - 2026-08-27
 
 ### 🐛 Hotfix — offscreen crash `Cannot read properties of undefined (reading 'shared')`
