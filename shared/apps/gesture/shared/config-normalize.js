@@ -198,6 +198,11 @@
         config.youtubeSubtitles.containerAlignment = ['left', 'center', 'right'].includes(config.youtubeSubtitles.containerAlignment)
             ? config.youtubeSubtitles.containerAlignment
             : 'left';
+        // Khung chưa từng được kéo thì bám theo player; vị trí khác mặc định cũ (5%, 70px) nghĩa là đã kéo tay.
+        config.youtubeSubtitles.containerPinned =
+            config.youtubeSubtitles.containerPinned === true ||
+            config.youtubeSubtitles.containerPosition.x !== '5%' ||
+            config.youtubeSubtitles.containerPosition.y !== '70px';
         config.youtubeSubtitles.enabled = !!config.youtubeSubtitles.enabled;
 
         config.apiServices = config.apiServices && typeof config.apiServices === 'object' ? config.apiServices : {};

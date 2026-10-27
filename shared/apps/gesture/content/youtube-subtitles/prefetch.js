@@ -23,26 +23,30 @@
         const lookaheadSeconds = () => youtubeSubtitles.PREFETCH_LOOKAHEAD_SECONDS || 90;
         const maxConcurrent = () => youtubeSubtitles.PREFETCH_MAX_CONCURRENT || 2;
 
-        // Thu thập text cần dịch trước từ track đang bật, sắp xếp theo thứ tự
-        // phát. Key phải là CHÍNH XÁC chunk mà getDisplayCaptionText sẽ trả về tại
-        // thời điểm render — dùng enumerateDisplayChunks để mô phỏng lại chuỗi
-        // chunk theo đúng state chunking. Trước đây cắt thô theo cửa sổ
-        // MAX_VISIBLE_CAPTION_WORDS (18 từ) nên key không bao giờ khớp chunk 5-6 từ
-        // thực tế → mọi prefetch dịch trượt cache, phụ đề vẫn trễ.
+        // Thu thập text cần dịch trước, theo thứ tự phát. Khoá phải là CHÍNH XÁC text mà đường hiển
+        // thị sẽ dịch, nếu không bản dịch prefetch trượt cache:
+        // - Có transcript (timedtext json3 lấy đúng URL player đã gọi): màn hình hiện NGUYÊN cue
+        //   (caption-manager), nên khoá = text cả cue. Đây là nguồn chính trên YouTube desktop,
+        //   nơi video.textTracks rỗng.
+        // - Chưa có transcript: thử tải (không chặn), trong lúc đó dùng track.cues với
+        //   enumerateDisplayChunks để mô phỏng đúng cách chia chunk của đường hiển thị.
         const collectCandidates = (video) => {
-            const track = youtubeSubtitles.captionSource.getActiveCaptionTrack(video);
             const currentTime = Number(video.currentTime) || 0;
             const fromTime = currentTime + (youtubeSubtitles.PREFETCH_MIN_LEAD_SECONDS || 4);
             const toTime = currentTime + lookaheadSeconds();
-
-            let upcoming = [];
             const timedtext = youtubeSubtitles.timedtextSource;
             const videoId = timedtext?.getVideoId?.(video);
-            if (timedtext?.getCuesForWindow) {
-                upcoming = timedtext.getCuesForWindow(fromTime, toTime, { videoId, video });
+
+            if (videoId && timedtext?.hasCues?.(videoId)) {
+                const seenKeys = new Set();
+                return timedtext
+                    .getCuesForWindow(fromTime, toTime, { videoId, video })
+                    .map((cue) => ({ key: normalizeCueText(cue.text), startTime: Number(cue.startTime) || fromTime }))
+                    .filter((candidate) => candidate.key && !seenKeys.has(candidate.key) && seenKeys.add(candidate.key))
+                    .sort((a, b) => a.startTime - b.startTime);
             }
-            if (timedtext?.ensureCuesForVideo && !upcoming.length) {
-                Promise.resolve(timedtext.ensureCuesForVideo(video, { videoId, track }))
+            if (videoId && timedtext?.ensureCuesForVideo) {
+                Promise.resolve(timedtext.ensureCuesForVideo(video, { videoId }))
                     .then((cues) => {
                         if (Array.isArray(cues) && cues.length) {
                             pump({ force: true });
@@ -51,26 +55,19 @@
                     .catch(() => {});
             }
 
-            // Timedtext json3 có full transcript nên ưu tiên nguồn này để prefetch
-            // xa hơn streaming TextTrack ASR. Nếu chưa có timedtext/không tải được,
-            // fallback mượt về track.cues như cũ.
-            if (!upcoming.length) {
-                const cues = Array.from(track?.cues || []);
-                if (!cues.length) {
-                    return [];
-                }
-                // Chỉ lấy các cue sắp phát (đủ xa để text ổn định) và SẮP theo thứ
-                // tự phát trước khi mô phỏng chunking — enumerateDisplayChunks phụ
-                // thuộc thứ tự nên không thể dùng thứ tự tuỳ tiện trong mảng cues.
-                upcoming = cues
-                    .filter((cue) => {
-                        const startTime = Number(cue?.startTime);
-                        return Number.isFinite(startTime) && startTime >= fromTime && startTime <= toTime;
-                    })
-                    .sort((a, b) => Number(a.startTime) - Number(b.startTime));
-            } else {
-                upcoming = upcoming.sort((a, b) => Number(a.startTime) - Number(b.startTime));
+            const track = youtubeSubtitles.captionSource.getActiveCaptionTrack(video);
+            const cues = Array.from(track?.cues || []);
+            if (!cues.length) {
+                return [];
             }
+            // Chỉ lấy cue sắp phát (đủ xa để text ổn định) và SẮP theo thứ tự phát trước khi mô phỏng
+            // chunking — enumerateDisplayChunks phụ thuộc thứ tự.
+            const upcoming = cues
+                .filter((cue) => {
+                    const startTime = Number(cue?.startTime);
+                    return Number.isFinite(startTime) && startTime >= fromTime && startTime <= toTime;
+                })
+                .sort((a, b) => Number(a.startTime) - Number(b.startTime));
             const texts = upcoming.map((cue) => normalizeCueText(cue.text));
             const displayChunks = youtubeSubtitles.captionSource.enumerateDisplayChunks(texts);
             const candidates = [];

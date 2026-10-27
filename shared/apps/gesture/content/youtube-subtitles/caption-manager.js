@@ -2,89 +2,90 @@
     const ext = globalThis.GestureExtension;
     const youtubeSubtitles = (ext.youtubeSubtitles = ext.youtubeSubtitles || {});
 
+    // Truy vấn sâu (đi qua shadow root) rất tốn trên DOM YouTube; player nằm trong light DOM nên chỉ
+    // dùng truy vấn sâu làm dự phòng, tối đa một lần mỗi DEEP_LOOKUP_INTERVAL_MS.
+    const DEEP_LOOKUP_INTERVAL_MS = 2000;
+
     youtubeSubtitles.createCaptionManager = (deps) => {
         const { state, settings, persistSettings } = deps;
+        const captionSource = () => youtubeSubtitles.captionSource;
+        const timedtextSource = () => youtubeSubtitles.timedtextSource;
+        const dom = () => youtubeSubtitles.dom;
 
-        const getCurrentVideo = () => ext.shared.domUtils.queryDeep('video') || document.querySelector('video');
-        const getNativeCaptionButton = () =>
-            ext.shared.domUtils.queryDeep('.ytp-subtitles-button') || document.querySelector('.ytp-subtitles-button');
+        let lastDeepVideoLookupAt = 0;
+        let lastDeepButtonLookupAt = 0;
+
+        const getCurrentVideo = () => {
+            const video = document.querySelector('#movie_player video, .html5-video-player video') || document.querySelector('video');
+            if (video) return video;
+            const now = Date.now();
+            if (now - lastDeepVideoLookupAt < DEEP_LOOKUP_INTERVAL_MS) return null;
+            lastDeepVideoLookupAt = now;
+            return ext.shared.domUtils.queryDeep('video');
+        };
+
+        const getNativeCaptionButton = () => {
+            const button = document.querySelector('.ytp-subtitles-button');
+            if (button) return button;
+            const now = Date.now();
+            if (now - lastDeepButtonLookupAt < DEEP_LOOKUP_INTERVAL_MS) return null;
+            lastDeepButtonLookupAt = now;
+            return ext.shared.domUtils.queryDeep('.ytp-subtitles-button');
+        };
+
         const isNativeCaptionEnabled = (video = getCurrentVideo()) => {
-            const button = getNativeCaptionButton();
-            if (button?.getAttribute('aria-pressed') === 'true') {
+            if (getNativeCaptionButton()?.getAttribute('aria-pressed') === 'true') {
                 return true;
             }
-            if (youtubeSubtitles.captionSource.getActiveCaptionTrack(video)) {
+            // Mobile YouTube không có nút CC desktop: dựa vào track đang showing hoặc caption trong DOM.
+            if (captionSource().getActiveCaptionTrack(video)) {
                 return true;
             }
-            return youtubeSubtitles.captionSource.hasDomCaptionText();
+            return captionSource().hasDomCaptionText();
         };
 
         const resetCaptionState = () => {
             state.lastSource = '';
             state.lastRenderedSource = '';
-            state.consumedWordCount = 0;
+            if (typeof captionSource().resetChunkState === 'function') captionSource().resetChunkState(state);
+            else state.consumedWordCount = 0;
             state.lastSyncMediaTime = null;
             state.lastSyncWallTime = null;
             state.lastCaptionActivityAt = null;
         };
 
-        const doRenderCurrentCaption = async () => {
-            const video = state.video || getCurrentVideo();
-            if (!video) {
-                youtubeSubtitles.dom.removeSubtitleContainer();
-                youtubeSubtitles.dom.setPlayerTranslating(false);
-                resetCaptionState();
-                return;
-            }
+        const clearSubtitles = () => {
+            dom().removeSubtitleContainer();
+            dom().setPlayerTranslating(false);
+            resetCaptionState();
+        };
 
-            if (!isNativeCaptionEnabled(video)) {
-                youtubeSubtitles.dom.removeSubtitleContainer();
-                youtubeSubtitles.dom.setPlayerTranslating(false);
-                resetCaptionState();
-                return;
-            }
+        // Transcript đầy đủ (timedtext json3 lấy đúng URL player đã gọi) là nguồn chuẩn: cue nguyên vẹn,
+        // khớp khoá prefetch. Chỉ khi chưa có transcript mới đọc phụ đề đang hiển thị trên player.
+        const getTranscriptSource = (video) => {
+            const source = timedtextSource();
+            const videoId = source?.getVideoId?.(video);
+            if (!videoId || typeof source?.hasCues !== 'function' || !source.hasCues(videoId)) return null;
+            const cue = source.getCueAt(videoId, Number(video.currentTime) || 0);
+            return { text: cue ? captionSource().normalizeCueText(cue.text) : '' };
+        };
 
-            let source;
-            const captionTrack = youtubeSubtitles.captionSource.getActiveCaptionTrack(video);
+        const getLiveSource = (video) => {
+            const captionTrack = captionSource().getActiveCaptionTrack(video);
             if (captionTrack) {
-                // CỐ TÌNH KHÔNG đổi track.mode sang 'hidden': YouTube chỉ bơm
-                // dữ liệu ASR đều đặn khi track đang 'showing' — chuyển 'hidden'
-                // làm cue nhả chậm hẳn (độ trễ nằm ở NGUỒN phát, trước cả bước
-                // dịch). Chặn hiển thị phụ đề native bằng CSS (.yt-translating)
-                // là đủ, luồng cue giữ nguyên nhịp như khi tắt extension.
-                source = youtubeSubtitles.captionSource.extractCaptionText(video, captionTrack);
-            } else if (!youtubeSubtitles.captionSource.getSubtitleTracks(video).length) {
-                source = youtubeSubtitles.captionSource.extractCaptionText(video, null);
-            } else {
-                youtubeSubtitles.dom.removeSubtitleContainer();
-                youtubeSubtitles.dom.setPlayerTranslating(false);
-                resetCaptionState();
-                return;
+                // CỐ TÌNH KHÔNG đổi track.mode: YouTube chỉ bơm ASR đều khi track đang 'showing'. Phụ đề
+                // native được ẩn bằng CSS (.yt-translating).
+                return { text: captionSource().extractCaptionText(video, captionTrack), track: captionTrack };
             }
-            if (!source) {
-                // Cue trống thoáng qua (chuyển cue, ASR re-time): giữ nguyên phụ
-                // đề đang hiển thị trong grace window thay vì xoá ngay — xoá ngay
-                // gây nháy phụ đề + mất state chunking → câu kế tiếp bị dịch lại
-                // từ đầu (lặp lại câu đã dịch).
-                const containerMissing = !document.querySelector(youtubeSubtitles.SELECTORS.container);
-                const graceExpired =
-                    Number.isFinite(state.lastCaptionActivityAt) &&
-                    Date.now() - state.lastCaptionActivityAt > (youtubeSubtitles.CAPTION_EMPTY_GRACE_MS || 3000);
-                if (containerMissing || graceExpired) {
-                    youtubeSubtitles.dom.removeSubtitleContainer();
-                    youtubeSubtitles.dom.setPlayerTranslating(!!captionTrack);
-                    resetCaptionState();
-                }
-                return;
+            if (!captionSource().getSubtitleTracks(video).length) {
+                return { text: captionSource().extractCaptionText(video, null), track: null };
             }
-            state.lastCaptionActivityAt = Date.now();
+            return null;
+        };
 
-            // Theo dõi vị trí phát ở MỌI lần render (kể cả khi text không đổi)
-            // và phát hiện tua bằng độ lệch giữa thời gian video và đồng hồ thực.
-            // Cách cũ (so khoảng cách giữa 2 lần caption đổi text, ngưỡng 0.6s)
-            // bị false-positive gần như liên tục với auto caption: text chỉ về
-            // theo burst 1-3s/lần dù video phát bình thường → consumedWordCount
-            // bị xoá giữa câu → cả câu đã dịch bị render/dịch lại từ đầu.
+        // Theo dõi vị trí phát ở mọi lần render và phát hiện tua bằng độ lệch giữa thời gian video và
+        // đồng hồ thực (so khoảng cách giữa hai lần caption đổi text cho false-positive liên tục với ASR).
+        const detectSeekDrift = (video) => {
             const currentTime = Number(video.currentTime) || 0;
             const nowMs = Date.now();
             if (
@@ -96,77 +97,158 @@
                 const wallDeltaSeconds = (nowMs - state.lastSyncWallTime) / 1000;
                 const expectedMediaTime = state.lastSyncMediaTime + wallDeltaSeconds * (Number(video.playbackRate) || 1);
                 if (Math.abs(currentTime - expectedMediaTime) > (youtubeSubtitles.SEEK_DRIFT_TOLERANCE_SECONDS || 1)) {
-                    state.consumedWordCount = 0;
+                    if (typeof captionSource().resetChunkState === 'function') captionSource().resetChunkState(state);
+                    else state.consumedWordCount = 0;
                 }
             }
             state.lastSyncMediaTime = currentTime;
             state.lastSyncWallTime = nowMs;
+        };
 
-            if (source === state.lastSource) {
-                return;
-            }
+        const setTranslation = (translatedNode, text, isError = false) => {
+            translatedNode.textContent = text;
+            translatedNode.classList.toggle('sub-error', isError);
+            translatedNode.classList.remove('sub-stale');
+            translatedNode.style.display = text ? '' : 'none';
+        };
 
-            const previousSource = state.lastSource;
-            state.lastSource = source;
-
-            const displaySource = youtubeSubtitles.captionSource.getDisplayCaptionText(source, previousSource, state);
-            if (!displaySource || displaySource === state.lastRenderedSource) {
-                return;
-            }
-
-            // Hiện câu gốc NGAY để bám sát phụ đề gốc; bản dịch về sau sẽ đổ
-            // vào dòng dưới. Trước đây cả hai dòng chỉ hiện sau khi dịch xong
-            // → độ trễ mạng cộng thẳng vào độ lệch với phụ đề gốc.
-            const container = youtubeSubtitles.dom.ensureSubtitleContainer();
-            youtubeSubtitles.dom.makeContainerDraggable(container, persistSettings);
-            const originalNode = container.querySelector('.sub-original');
-            const translatedNode = container.querySelector('.sub-translated');
-            originalNode.textContent = displaySource;
-            originalNode.style.display = settings().showOriginal ? '' : 'none';
-            // GIỮ bản dịch cũ hiển thị cho tới khi bản mới về — tránh khoảng
-            // trống kéo dài khiến cảm giác "trễ". Chỉ cập nhật style/cờ.
-            youtubeSubtitles.dom.applySettingsStyles(settings());
-            youtubeSubtitles.dom.setPlayerTranslating(true);
-
-            const renderGeneration = state.renderGeneration;
-            state.liveTranslatePending = true;
+        // Bản dịch chạy song song với hiển thị: câu gốc tiếp theo không bao giờ phải chờ bản dịch của
+        // câu trước. Mỗi chunk có token riêng; bản dịch về muộn của chunk cũ không được ghi đè.
+        const translateChunk = async (chunk, token, renderGeneration, translatedNode) => {
+            state.liveTranslatePending = (Number(state.liveTranslatePending) || 0) + 1;
             let translation;
             try {
-                // Trần chờ an toàn: request dịch bị treo (provider chậm/bị rate-
-                // limit) phải thoát sau timeout thay vì đóng băng phụ đề mãi.
+                // Trần chờ an toàn: request bị treo (provider chậm/bị rate-limit) phải thoát sau timeout.
                 translation = await Promise.race([
-                    youtubeSubtitles.translator.translateCaption(displaySource, settings()),
+                    youtubeSubtitles.translator.translateCaption(chunk, settings()),
                     new Promise((resolve) => {
                         window.setTimeout(
-                            () => resolve({ text: '', error: 'Dịch quá chậm, thử lại...' }),
+                            () => resolve({ text: '', error: 'Dịch quá chậm, thử lại…' }),
                             youtubeSubtitles.LIVE_TRANSLATE_TIMEOUT_MS || 15000
                         );
                     })
                 ]);
             } finally {
                 // Bỏ cờ TRƯỚC khi ghi DOM để prefetch được phép chạy lại ngay.
-                state.liveTranslatePending = false;
+                state.liveTranslatePending = Math.max(0, (Number(state.liveTranslatePending) || 1) - 1);
             }
-            if (!state.enabled || renderGeneration !== state.renderGeneration) {
+            if (
+                !state.enabled ||
+                token !== state.chunkToken ||
+                renderGeneration !== state.renderGeneration ||
+                !translatedNode.isConnected
+            ) {
                 return;
             }
             const translated = translation?.text || '';
             const errorMessage = translation?.error || '';
-            if ((!translated || translated === displaySource) && !errorMessage) {
+            if (translated && translated !== chunk) {
+                setTranslation(translatedNode, translated);
+            } else if (errorMessage) {
+                setTranslation(translatedNode, errorMessage, true);
+            } else {
+                // Bản dịch trùng câu gốc (tên riêng, số…): không lặp lại dòng giống hệt.
+                setTranslation(translatedNode, '');
+            }
+        };
+
+        const showChunk = (chunk) => {
+            const container = dom().ensureSubtitleContainer();
+            dom().makeContainerDraggable(container, persistSettings);
+            const originalNode = container.querySelector('.sub-original');
+            const translatedNode = container.querySelector('.sub-translated');
+            // Câu gốc hiện NGAY để bám sát lời nói.
+            originalNode.textContent = chunk;
+            originalNode.style.display = settings().showOriginal ? '' : 'none';
+            dom().applySettingsStyles(settings());
+            dom().setPlayerTranslating(true);
+            state.lastRenderedSource = chunk;
+
+            const token = (state.chunkToken = (Number(state.chunkToken) || 0) + 1);
+            const cached = youtubeSubtitles.translator.getCached?.(chunk);
+            if (cached) {
+                setTranslation(translatedNode, cached === chunk ? '' : cached);
+                return;
+            }
+            // Bản dịch cũ vẫn giữ (tránh khoảng trống) nhưng làm mờ cho tới khi bản mới về, để không bị
+            // đọc như bản dịch của câu gốc mới.
+            if (translatedNode.textContent) translatedNode.classList.add('sub-stale');
+            translateChunk(chunk, token, state.renderGeneration, translatedNode).catch(() => {});
+        };
+
+        const doRenderCurrentCaption = () => {
+            const video = state.video || getCurrentVideo();
+            if (!video || !isNativeCaptionEnabled(video)) {
+                clearSubtitles();
                 return;
             }
 
-            translatedNode.textContent = translated || errorMessage;
-            translatedNode.classList.toggle('sub-error', !translated && !!errorMessage);
-            translatedNode.style.display = translatedNode.textContent ? '' : 'none';
-            state.lastRenderedSource = displaySource;
+            let source;
+            let chunk = '';
+            let hasTrack = false;
+            const transcript = getTranscriptSource(video);
+            if (transcript) {
+                // Transcript: hiện nguyên cue, không chia chunk (không bao giờ mất chữ).
+                source = transcript.text;
+                if (source && source !== state.lastSource) {
+                    state.lastSource = source;
+                    chunk = source;
+                }
+            } else {
+                const live = getLiveSource(video);
+                if (!live) {
+                    clearSubtitles();
+                    return;
+                }
+                hasTrack = !!live.track;
+                source = live.text;
+                if (source) {
+                    detectSeekDrift(video);
+                    if (source !== state.lastSource) {
+                        const previousSource = state.lastSource;
+                        state.lastSource = source;
+                        chunk = captionSource().getDisplayCaptionText(source, previousSource, state);
+                    } else if (typeof captionSource().takePendingCaptionText === 'function') {
+                        // Text đứng yên: phần từ còn lại (câu ngắn, đuôi câu, sau 18 từ) được hiện sau CAPTION_FLUSH_MS.
+                        chunk = captionSource().takePendingCaptionText(source, state);
+                    }
+                }
+            }
+
+            if (!source && !transcript && state.lastSource && typeof captionSource().takePendingCaptionText === 'function') {
+                // Caption vừa biến mất: hiện nốt các từ còn chờ (đuôi câu) trước khi xoá.
+                const tail = captionSource().takePendingCaptionText(state.lastSource, state, Date.now(), { force: true });
+                if (tail && tail !== state.lastRenderedSource) {
+                    state.lastCaptionActivityAt = Date.now();
+                    showChunk(tail);
+                    return;
+                }
+            }
+
+            if (!source) {
+                // Cue trống thoáng qua (chuyển cue, ASR re-time): giữ phụ đề đang hiện trong grace window
+                // thay vì xoá ngay (xoá ngay gây nháy + mất state chunking → dịch lại từ đầu).
+                const containerMissing = !document.querySelector(youtubeSubtitles.SELECTORS.container);
+                const graceExpired =
+                    Number.isFinite(state.lastCaptionActivityAt) &&
+                    Date.now() - state.lastCaptionActivityAt > (youtubeSubtitles.CAPTION_EMPTY_GRACE_MS || 3000);
+                if (containerMissing || graceExpired) {
+                    dom().removeSubtitleContainer();
+                    dom().setPlayerTranslating(hasTrack);
+                    resetCaptionState();
+                }
+                return;
+            }
+            state.lastCaptionActivityAt = Date.now();
+
+            if (!chunk || chunk === state.lastRenderedSource) {
+                return;
+            }
+            showChunk(chunk);
         };
 
-        // Serialize + coalescing: chỉ tối đa MỘT lần render chạy tại một thời điểm.
-        // Request mới đến khi đang chạy sẽ được đánh dấu và xử lý đúng MỘT lần sau
-        // khi lượt hiện tại xong (đọc lại state mới nhất) — nhờ đó các bản dịch
-        // không thể ghi DOM lệch thứ tự (triệu chứng "tua nhanh rồi phụ đề
-        // đứng yên" ở text cũ).
+        // Serialize + coalescing: tối đa MỘT lượt render tại một thời điểm; yêu cầu đến khi đang chạy được
+        // xử lý đúng một lần sau đó với state mới nhất. Lượt render không còn chờ bản dịch nên rất ngắn.
         let renderRunning = false;
         let renderQueued = false;
 
@@ -180,9 +262,9 @@
                 do {
                     renderQueued = false;
                     try {
-                        await doRenderCurrentCaption();
+                        doRenderCurrentCaption();
                     } catch {
-                        // Bỏ qua lỗi tạm thời khi trích xuất/dịch, giữ container hiện tại.
+                        // Bỏ qua lỗi tạm thời khi trích xuất, giữ container hiện tại.
                     }
                 } while (renderQueued);
             } finally {

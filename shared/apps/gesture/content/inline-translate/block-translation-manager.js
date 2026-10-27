@@ -1,12 +1,12 @@
 (() => {
     const ext = globalThis.GestureExtension;
     const inlineTranslate = (ext.inlineTranslate = ext.inlineTranslate || {});
-    const { TRANSLATION_PENDING } = inlineTranslate;
 
     inlineTranslate.createBlockTranslationManager = (deps) => {
         const { dom, actions } = deps;
         const activeKeys = new Set();
 
+        // Same gesture on a translated block closes its translation; otherwise the block is translated.
         const toggleTranslationAtPoint = async (x, y) => {
             const hit = dom.hitTestTextBlock(x, y);
             if (!hit || !dom.hasMeaningfulText(hit.text)) {
@@ -16,7 +16,7 @@
             const textKey = dom.getTextKey(hit.text);
             const existing = dom.findRelatedTranslationBox(hit.node, textKey);
             if (existing) {
-                existing.remove();
+                dom.removeTranslationBox(existing);
                 return;
             }
             if (activeKeys.has(textKey)) {
@@ -24,41 +24,14 @@
             }
             activeKeys.add(textKey);
 
-            const box = dom.createTranslationBox(hit.text, hit.node);
+            const box = dom.createTranslationBox({ textKey, targetNode: hit.node });
             dom.insertTranslationBox(hit.node, box);
 
             try {
-                let translatedText = await actions.translateText(hit.text);
-                if (translatedText && typeof translatedText.then === 'function') {
-                    translatedText = await translatedText;
-                }
-                if (!box.isConnected) return;
-                if (translatedText === TRANSLATION_PENDING) {
-                    box.firstElementChild.textContent = '⏳ Đang dịch, thử lại sau';
-                    box.firstElementChild.style.color = '#ffd166';
-                    box.firstElementChild.style.fontStyle = 'normal';
-                    box.firstElementChild.style.fontSize = '0.8em';
-                    window.setTimeout(() => box.remove(), 1500);
-                    return;
-                }
-
-                if (!translatedText) {
-                    box.firstElementChild.textContent = '⚠ Không có nội dung dịch';
-                    box.firstElementChild.style.color = '#ff6b6b';
-                    box.firstElementChild.style.fontStyle = 'normal';
-                    box.firstElementChild.style.fontSize = '0.8em';
-                    window.setTimeout(() => box.remove(), 3000);
-                    return;
-                }
-
-                box.firstElementChild.textContent = translatedText;
+                const translatedText = await actions.translateText(hit.text);
+                if (box.isConnected) dom.setTranslationBoxResult(box, translatedText);
             } catch (error) {
-                if (!box.isConnected) return;
-                box.firstElementChild.textContent = `⚠ ${String(error.message || 'Unknown error').slice(0, 80)}`;
-                box.firstElementChild.style.color = '#ff6b6b';
-                box.firstElementChild.style.fontStyle = 'normal';
-                box.firstElementChild.style.fontSize = '0.8em';
-                window.setTimeout(() => box.remove(), 5000);
+                if (box.isConnected) dom.setTranslationBoxError(box, error?.message);
             } finally {
                 activeKeys.delete(textKey);
             }

@@ -14,8 +14,7 @@
         { name: 'Week', unit: 'w', values: [1, 2, 3, 4] },
         { name: 'Month', unit: 'm', values: [1, 2, 3, 6, 9, 12] },
         { name: 'Year', unit: 'y', values: [1, 2, 3, 4, 5] },
-        { name: 'File', unit: 'file', values: ['PDF', 'DOC', 'XLS', 'PPT', 'TXT'] },
-        { name: 'Tools', unit: 'tool', values: ['OCR'] }
+        { name: 'File', unit: 'file', values: ['PDF', 'DOC', 'XLS', 'PPT', 'TXT'] }
     ];
 
     const posStorage = floating.createPositionStorage('gesture_google_search_position_v1', UI.defaultPosition);
@@ -34,17 +33,11 @@
                 const button = document.createElement('button');
                 button.type = 'button';
                 button.className = 'cell';
-                if (filter.unit === 'tool' && value === 'OCR') {
-                    button.textContent = 'OCR';
-                } else {
-                    button.textContent = filter.unit === 'file' ? value : `${value}${filter.unit.toUpperCase()}`;
-                }
+                button.textContent = filter.unit === 'file' ? value : `${value}${filter.unit.toUpperCase()}`;
                 button.addEventListener('click', (event) => {
                     floating.stopFloatingEvent(event);
                     if (filter.unit === 'file') onApplyFile(value);
-                    else if (filter.unit === 'tool' && value === 'OCR') {
-                        ext.shared.toastCore.createToast('Di chuột vào ảnh để dùng OCR', event.clientX, event.clientY, 2000);
-                    } else onApplyTime(filter.unit, value);
+                    else onApplyTime(filter.unit, value);
                 });
                 panel.appendChild(button);
             });
@@ -55,8 +48,20 @@
 
     const isGoogleSearchPage = () => {
         const host = window.location.hostname.toLowerCase();
-        return (host === 'www.google.com' || host === 'google.com') && /^https?:$/i.test(window.location.protocol);
+        const isGoogleHost = host === 'www.google.com' || host === 'google.com';
+        return isGoogleHost && window.location.pathname === '/search' && /^https?:$/i.test(window.location.protocol);
     };
+
+    // Replaces only the time (qdr:) entry of tbs, so other Google filters such as li:1 or image size survive.
+    const buildTimeFilterUrl = (href, unit, amount) => {
+        const url = new URL(href);
+        const parts = (url.searchParams.get('tbs') || '').split(',').filter((part) => part && !part.startsWith('qdr:'));
+        parts.push(`qdr:${unit}${amount > 1 ? amount : ''}`);
+        url.searchParams.set('tbs', parts.join(','));
+        return url.toString();
+    };
+
+    ext.googleSearch = { isGoogleSearchPage, buildTimeFilterUrl };
 
     ext.features.googleSearch = {
         shouldRun: ({ getConfig }) => {
@@ -86,9 +91,7 @@
             });
 
             const applyTimeFilter = (period, amount) => {
-                const url = new URL(window.location.href);
-                url.searchParams.set('tbs', `qdr:${period}${amount > 1 ? amount : ''}`);
-                window.location.assign(url.toString());
+                window.location.assign(buildTimeFilterUrl(window.location.href, period, amount));
             };
 
             const applyFileFilter = (type) => {

@@ -14,7 +14,8 @@
             editableSelectionRequestId: 0,
             snapshot: null,
             translatedText: '',
-            error: ''
+            error: '',
+            loading: false
         };
 
         const hideEditableSelectionPanelRef = { current: null };
@@ -38,38 +39,15 @@
             blockTranslationManager
         });
 
-        dom.ensureStyles();
-        dom.applyInlineTranslateCssVars(settings);
-
+        // Styles and the orphan observer are created lazily by dom.js on first use, so a page that is
+        // never translated carries nothing from this feature but its event listeners.
+        dom.setAppearance(settings);
         const uninstallEvents = eventHandler.install();
-        let orphanObserver = null;
-        const startOrphanObserver = () => {
-            if (orphanObserver || typeof MutationObserver === 'undefined') return;
-            const target = document.body || document.documentElement;
-            if (!target) {
-                document.addEventListener('DOMContentLoaded', startOrphanObserver, { once: true });
-                return;
-            }
-            try {
-                orphanObserver = new MutationObserver(() => {
-                    for (const box of document.querySelectorAll('.gesture-inline-translate-box')) {
-                        const src = box.__gestureSourceNode;
-                        if (src instanceof Node && !src.isConnected) {
-                            box.remove();
-                        }
-                    }
-                });
-                orphanObserver.observe(target, { childList: true, subtree: true });
-            } catch {
-                orphanObserver = null;
-            }
-        };
-        startOrphanObserver();
 
         return {
             onConfigChange(nextConfig) {
                 settings = nextConfig.inlineTranslate;
-                dom.applyInlineTranslateCssVars(settings);
+                dom.setAppearance(settings);
                 if (!settings.selectionTranslateEnabled) {
                     editableSelectionManager.hideEditableSelectionPanel();
                     return;
@@ -78,17 +56,9 @@
             },
             destroy() {
                 window.clearTimeout(state.editableSelectionTimer);
-                if (hideEditableSelectionPanelRef.current) {
-                    hideEditableSelectionPanelRef.current();
-                }
+                hideEditableSelectionPanelRef.current?.();
                 uninstallEvents();
-                if (orphanObserver) {
-                    orphanObserver.disconnect();
-                    orphanObserver = null;
-                }
-                for (const box of document.querySelectorAll('.gesture-inline-translate-box')) {
-                    box.remove();
-                }
+                dom.removeAllTranslationBoxes();
             }
         };
     };

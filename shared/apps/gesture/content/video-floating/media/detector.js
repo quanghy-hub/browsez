@@ -49,7 +49,19 @@
         return score;
     };
 
-    const compareVideoPriority = (left, right) => getVideoPriority(right) - getVideoPriority(left);
+    // Each priority costs three hit tests plus layout reads, so score every video once, then sort.
+    const sortByPriority = (videos) =>
+        videos
+            .map((video) => ({ video, score: getVideoPriority(video) }))
+            .sort((left, right) => right.score - left.score)
+            .map((entry) => entry.video);
+
+    const getFullscreenMedia = () => {
+        const fs = getFullscreenEl();
+        if (!fs) return null;
+        if (fs.tagName === 'VIDEO' || fs.tagName === 'AUDIO') return fs;
+        return fs.querySelector?.('video, audio') || null;
+    };
 
     const isDetectableVideo = (video) => {
         if (!video || !video.isConnected) return false;
@@ -219,7 +231,7 @@
     };
 
     const getDirectVideoSequence = () => collectDirectVideos();
-    const getDirectVideos = () => collectDirectVideos().sort(compareVideoPriority);
+    const getDirectVideos = () => sortByPriority(collectDirectVideos());
 
     const getOverlapRatio = (firstRect, secondRect) => {
         const left = Math.max(firstRect.left, secondRect.left);
@@ -261,7 +273,7 @@
         }
     };
 
-    const isRedundantIframeCandidate = (iframe, directVideos = getDirectVideos()) => {
+    const isRedundantIframeCandidate = (iframe, directVideos = getDirectVideoSequence()) => {
         if (!iframe?.isConnected || !directVideos.length) return false;
 
         let host = '';
@@ -301,26 +313,35 @@
         return videoFloating.VIDEO_IFRAME_PATTERN.test(attrs);
     };
 
-    const getTrackedIframeEntries = (map) => {
-        const directVideos = getDirectVideos();
-        return [...map.entries()].filter(([iframe, count]) => {
-            if (!iframe?.isConnected) return false;
-            if (typeof count !== 'number' || count < 0) return false;
-            if (!isLikelyVideoIframe(iframe)) return false;
-            if (isRedundantIframeCandidate(iframe, directVideos)) return false;
-            return true;
-        });
-    };
+    // `directVideos` only feeds the overlap test, so callers pass the list they already have.
+    const getTrackedIframeEntries = (map, directVideos = getDirectVideoSequence()) =>
+        [...map.entries()].filter(
+            ([iframe, count]) =>
+                !!iframe?.isConnected &&
+                typeof count === 'number' &&
+                count >= 0 &&
+                isLikelyVideoIframe(iframe) &&
+                !isRedundantIframeCandidate(iframe, directVideos)
+        );
+
+    // Player-looking iframes whose agent never reported (no referrer, or no content script there).
+    const getUntrackedVideoIframes = (excluded, directVideos = getDirectVideoSequence()) =>
+        queryAllDeep('iframe').filter(
+            (iframe) => !excluded.has(iframe) && isLikelyVideoIframe(iframe) && !isRedundantIframeCandidate(iframe, directVideos)
+        );
 
     videoFloating.media.detector = {
         isDetectableVideo,
+        getVideoSourceCandidate,
         getDirectVideoSequence,
         getDirectVideos,
+        getFullscreenMedia,
         isVisibleIframe,
         getIframeSrc,
         isLikelyVideoIframe,
+        isRedundantIframeCandidate,
         getTrackedIframeEntries,
-        compareVideoPriority,
+        getUntrackedVideoIframes,
         isVideoActivelyPlaying,
         isVideoAutoSyncCandidate
     };

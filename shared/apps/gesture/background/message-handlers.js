@@ -11,10 +11,17 @@
         return btoa(chunks.join(''));
     };
 
+    // URL đến từ trang (href của link): chỉ mở http(s). Mở `data:`/`chrome:`/`file:` qua extension sẽ
+    // vượt qua chặn điều hướng top-level của trình duyệt.
+    const isWebUrl = (value) => /^https?:$/.test(parseUrl(value)?.protocol || '');
+
     const handleOpenTab = async (payload, sender) => {
         const url = payload?.url;
         if (!url) {
             return { ok: false, error: 'Missing url' };
+        }
+        if (!isWebUrl(url)) {
+            return { ok: false, error: 'Unsupported url' };
         }
 
         const active = payload?.mode === 'fg';
@@ -47,7 +54,7 @@
         }
 
         const registry = ext.background.apiServiceRegistry;
-        const targetLanguage = payload?.targetLanguage ?? registry.detectTargetLanguage(text);
+        let targetLanguage = payload?.targetLanguage ?? registry.detectTargetLanguage(text);
         const detectedSource = payload?.sourceLanguage || ext.background.translateApi?.detectSourceLanguage?.(text, targetLanguage) || '';
 
         // Offline-first: model Bergamot en→vi chạy local (nếu đã tải +
@@ -61,7 +68,8 @@
             const offlineText = await offlineApi.tryTranslate({
                 text,
                 sourceLanguage: detectedSource,
-                targetLanguage
+                targetLanguage,
+                budgetMs: payload?.offlineBudgetMs
             });
             if (offlineText) {
                 provider = 'bergamot-offline';
@@ -82,6 +90,33 @@
             fallbackReason = result.fallbackReason || '';
         }
 
+        // Tự chọn chiều mà kết quả vẫn giống input (vd. tên riêng): thử chiều ngược lại đúng một lần.
+        const normalizeForCompare = (value) =>
+            String(value || '')
+                .toLowerCase()
+                .replace(/\s+/g, ' ')
+                .trim();
+        if (!payload?.targetLanguage && normalizeForCompare(translatedText) === normalizeForCompare(text)) {
+            const flipped = targetLanguage === 'vi' ? 'en' : 'vi';
+            try {
+                const retry = await registry.executeTranslate({
+                    text,
+                    targetLanguage: flipped,
+                    provider: payload?.provider || ''
+                });
+                const retryText = String(retry?.translatedText || '').trim();
+                if (retryText && normalizeForCompare(retryText) !== normalizeForCompare(translatedText)) {
+                    provider = retry.provider;
+                    translatedText = retryText;
+                    sourceLanguage = retry.sourceLanguage || sourceLanguage;
+                    fallbackReason = retry.fallbackReason || '';
+                    targetLanguage = flipped;
+                }
+            } catch {
+                // Lỗi khi thử lại thì giữ kết quả lần đầu.
+            }
+        }
+
         return {
             ok: true,
             result: {
@@ -100,6 +135,10 @@
         const filename = String(payload?.filename ?? '').trim();
         if (!url) {
             return { ok: false, error: 'Missing url for download' };
+        }
+        // Content script chỉ tải dữ liệu nó tự tạo (ảnh chụp, ảnh đã lấy về) dưới dạng data URL.
+        if (!/^data:/i.test(url)) {
+            return { ok: false, error: 'Unsupported download url' };
         }
 
         const downloadId = await chrome.downloads.download({
@@ -170,6 +209,10 @@
     };
 
     const handleCaptureVisibleTab = async (sender) => {
+        // Chỉ frame chính được chụp cả tab: iframe (kể cả iframe bên thứ ba có content script) thì không.
+        if (typeof sender.frameId === 'number' && sender.frameId !== 0) {
+            return { ok: false, error: 'Only the top frame can capture the tab' };
+        }
         const windowId = sender.tab?.windowId;
         if (typeof windowId !== 'number') {
             return { ok: false, error: 'No sender window' };
@@ -187,6 +230,39 @@
 
         const result = await ext.background.apiServiceRegistry.executeOcr({ imageUrl });
         return { ok: true, text: result.text, provider: result.provider };
+    };
+
+    // Floating video: relay a message between the content scripts of one tab's frames (see
+    // content/video-floating/frame-channel.js). Frames are addressed by random routing keys; the
+    // frame each key belongs to is learned from its own sends, and an unknown key is broadcast to the
+    // tab (every frame drops what is not addressed to it), so a restarted worker keeps working.
+    const FVP_FRAME_KEY_PATTERN = /^[0-9a-f]{32}$/;
+    const fvpFrameIds = new Map();
+
+    const handleFvpRelay = (payload, sender) => {
+        const tabId = sender.tab?.id;
+        const { to, from, data } = payload || {};
+        if (
+            typeof tabId !== 'number' ||
+            !FVP_FRAME_KEY_PATTERN.test(to) ||
+            !FVP_FRAME_KEY_PATTERN.test(from) ||
+            !data ||
+            typeof data !== 'object'
+        ) {
+            return { ok: false, error: 'Invalid relay message' };
+        }
+        if (typeof sender.frameId === 'number') {
+            if (fvpFrameIds.size > 500) fvpFrameIds.clear();
+            fvpFrameIds.set(`${tabId}:${from}`, sender.frameId);
+        }
+        const frameId = fvpFrameIds.get(`${tabId}:${to}`);
+        const message = { type: 'gesture-ext/fvp-relay-deliver', to, from, data };
+        const delivery =
+            typeof frameId === 'number' ? chrome.tabs.sendMessage(tabId, message, { frameId }) : chrome.tabs.sendMessage(tabId, message);
+        Promise.resolve(delivery).catch(() => {
+            // The frame is gone or never had our content script.
+        });
+        return { ok: true };
     };
 
     const offlineApi = () => ext.background.offlineTranslation;
@@ -225,6 +301,7 @@
         handleFetchImageDataUrl,
         handleCaptureVisibleTab,
         handlePerformOcr,
+        handleFvpRelay,
         handleOfflineStatus,
         handleOfflineDownload,
         handleOfflineRemove

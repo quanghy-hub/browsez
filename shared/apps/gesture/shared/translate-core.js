@@ -30,7 +30,7 @@
 
     const sendRuntimeMessage = (type, payload = {}) => ext.shared.messaging.sendRuntimeMessage(type, payload, { unwrapResult: true });
 
-    const translateDetailed = async (text, { cache, provider, targetLanguage, cleanResult = false } = {}) => {
+    const translateDetailed = async (text, { cache, provider, targetLanguage, cleanResult = false, offlineBudgetMs } = {}) => {
         const key = String(text || '').trim();
         if (!key) {
             return {
@@ -62,14 +62,16 @@
         const payload = await sendRuntimeMessage('gesture-ext/translate-text', {
             text: key,
             ...(provider ? { provider } : {}),
-            ...(targetLanguage ? { targetLanguage } : {})
+            ...(targetLanguage ? { targetLanguage } : {}),
+            ...(Number.isFinite(offlineBudgetMs) ? { offlineBudgetMs } : {})
         });
 
         let result = payload?.translatedText ?? '';
 
+        // Chỉ bỏ khoảng trắng và ký tự vô hình ở hai đầu; dấu câu và ký hiệu (?, %, C#) giữ nguyên
         if (cleanResult && result) {
             result = String(result)
-                .replace(/^[\s\p{P}\p{S}]+|[\s\p{P}\p{S}]+$/gmu, '')
+                .replace(/^[\s\p{Cc}\p{Cf}]+|[\s\p{Cc}\p{Cf}]+$/gu, '')
                 .replace(/\n{3,}/g, '\n\n')
                 .trim();
         }
@@ -92,7 +94,7 @@
             sourceLanguage: payload?.sourceLanguage || 'auto',
             targetLanguage: payload?.targetLanguage || targetLanguage || '',
             fallbackReason: payload?.fallbackReason || '',
-            error: result ? '' : 'Khong co noi dung dich tra ve'
+            error: result ? '' : 'Không có nội dung dịch trả về'
         };
     };
 

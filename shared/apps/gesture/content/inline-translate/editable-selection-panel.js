@@ -7,7 +7,8 @@
     let editableSelectionPanel = null;
     let editableSelectionPanelMeta = null;
     let editableSelectionPanelText = null;
-    let editableSelectionApplyHandler = null;
+    // What a click / Enter does in the current mode (offer: translate, result: apply, error: retry).
+    let editableSelectionActionHandler = null;
 
     const applyEditableSelectionPanelPosition = (anchor) => {
         if (!editableSelectionPanel || !anchor) {
@@ -37,14 +38,23 @@
         editableSelectionPanel.style.top = `${next.top}px`;
     };
 
+    const runAction = (event) => {
+        if (typeof editableSelectionActionHandler !== 'function') return;
+        event.preventDefault();
+        event.stopPropagation();
+        editableSelectionActionHandler();
+    };
+
     const ensureEditableSelectionPanel = () => {
         if (editableSelectionPanel?.isConnected) {
             return editableSelectionPanel;
         }
 
+        inlineTranslate.dom?.ensureStyles?.();
         editableSelectionPanel = document.createElement('div');
         editableSelectionPanel.className = 'gesture-inline-translate-selection-panel';
         editableSelectionPanel.setAttribute('role', 'button');
+        editableSelectionPanel.setAttribute('aria-live', 'polite');
         editableSelectionPanel.tabIndex = -1;
 
         editableSelectionPanelMeta = document.createElement('div');
@@ -53,6 +63,7 @@
         editableSelectionPanelText.className = 'gesture-inline-translate-selection-text';
         editableSelectionPanel.append(editableSelectionPanelMeta, editableSelectionPanelText);
 
+        // Keep the user's selection in the field while they press the panel.
         const keepSelectionStable = (event) => {
             event.preventDefault();
         };
@@ -62,32 +73,24 @@
         editableSelectionPanel.addEventListener('click', (event) => {
             event.preventDefault();
             event.stopPropagation();
-            if (editableSelectionPanel.dataset.mode === 'result' && typeof editableSelectionApplyHandler === 'function') {
-                editableSelectionApplyHandler();
-            }
+            runAction(event);
         });
         editableSelectionPanel.addEventListener('keydown', (event) => {
-            if (editableSelectionPanel.dataset.mode !== 'result') {
-                return;
-            }
-            if (event.key !== 'Enter' && event.key !== ' ') {
-                return;
-            }
-            event.preventDefault();
-            event.stopPropagation();
-            editableSelectionApplyHandler?.();
+            if (event.key === 'Enter' || event.key === ' ') runAction(event);
         });
 
         document.documentElement.appendChild(editableSelectionPanel);
         return editableSelectionPanel;
     };
 
-    const setEditableSelectionPanelState = ({ mode, anchor, meta, text, onApply }) => {
+    const setEditableSelectionPanelState = ({ mode, anchor, meta, text, title = '', onAction }) => {
         const panel = ensureEditableSelectionPanel();
-        editableSelectionApplyHandler = typeof onApply === 'function' ? onApply : null;
+        editableSelectionActionHandler = typeof onAction === 'function' ? onAction : null;
+        const actionable = !!editableSelectionActionHandler;
         panel.dataset.mode = mode;
-        panel.tabIndex = mode === 'result' ? 0 : -1;
-        panel.setAttribute('aria-disabled', mode === 'result' ? 'false' : 'true');
+        panel.title = title;
+        panel.tabIndex = actionable ? 0 : -1;
+        panel.setAttribute('aria-disabled', actionable ? 'false' : 'true');
         editableSelectionPanelMeta.textContent = meta;
         editableSelectionPanelMeta.style.display = meta ? 'block' : 'none';
         editableSelectionPanelText.textContent = text;
@@ -96,6 +99,17 @@
     };
 
     inlineTranslate.editableSelectionPanel = {
+        // Nothing has been sent yet: the selection only leaves the page if the user activates this.
+        showEditableSelectionOffer({ anchor, onTranslate }) {
+            setEditableSelectionPanelState({
+                mode: 'offer',
+                anchor,
+                meta: 'Tiếng Việt → English',
+                text: 'Bấm để dịch đoạn đã chọn',
+                title: 'Đoạn đã chọn sẽ được gửi tới dịch vụ dịch trực tuyến khi bấm',
+                onAction: onTranslate
+            });
+        },
         showEditableSelectionLoading(anchor) {
             setEditableSelectionPanelState({
                 mode: 'loading',
@@ -110,15 +124,17 @@
                 anchor,
                 meta: '',
                 text,
-                onApply
+                title: 'Bấm để thay đoạn đã chọn bằng bản dịch',
+                onAction: onApply
             });
         },
-        showEditableSelectionError({ anchor, message }) {
+        showEditableSelectionError({ anchor, message, onRetry }) {
             setEditableSelectionPanelState({
                 mode: 'error',
                 anchor,
-                meta: 'Không dịch được',
-                text: String(message || 'Lỗi dịch tạm thời').slice(0, 140)
+                meta: onRetry ? 'Không dịch được · bấm để thử lại' : 'Không dịch được',
+                text: String(message || 'Lỗi dịch tạm thời').slice(0, 140),
+                onAction: onRetry
             });
         },
         repositionEditableSelectionPanel(anchor) {
@@ -127,7 +143,7 @@
             }
         },
         hideEditableSelectionPanel() {
-            editableSelectionApplyHandler = null;
+            editableSelectionActionHandler = null;
             if (editableSelectionPanel) {
                 editableSelectionPanel.style.display = 'none';
                 editableSelectionPanel.dataset.mode = '';

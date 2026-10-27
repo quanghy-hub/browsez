@@ -8,6 +8,16 @@
         const safeText = String(nextText || '');
         const nextValue = `${target.value.slice(0, start)}${safeText}${target.value.slice(end)}`;
         target.focus({ preventScroll: true });
+        if (typeof target.setSelectionRange === 'function') {
+            target.setSelectionRange(start, end);
+        }
+
+        // Gán value trực tiếp xoá undo stack (Ctrl+Z không hoàn tác được); insertText thì giữ lại.
+        // execCommand tự bắn event input nên nhánh này không dispatch thêm.
+        if (document.execCommand && document.execCommand('insertText', false, safeText) && target.value === nextValue) {
+            return true;
+        }
+
         target.value = nextValue;
         const caret = start + safeText.length;
         if (typeof target.setSelectionRange === 'function') {

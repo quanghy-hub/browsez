@@ -8,7 +8,6 @@
     const floating = ext?.shared?.floatingCore;
 
     const CONFIG_STORAGE_KEY = configUtils?.STORAGE_KEY || 'gesture_extension_config_v1';
-    const LAYOUT_KEY = 'fvp_layout';
 
     let cfgCache = null;
     let layoutCache = null;
@@ -18,35 +17,22 @@
     const isFeatureEnabled = () => getFeatureConfig().enabled !== false;
     const isBackgroundSeekExcluded = () => configUtils?.isVideoFloatingBackgroundSeekExcluded?.(cfgCache, location.hostname) === true;
 
-    const loadLayout = () => {
-        if (layoutCache) return layoutCache;
-        if (cfgCache?.videoFloating?.layout) return cfgCache.videoFloating.layout;
-        try {
-            return JSON.parse(localStorage.getItem(LAYOUT_KEY));
-        } catch {
-            /* ignore */
-        }
-        return null;
-    };
+    // The box layout lives only in extension storage: the page's localStorage would hand every site a
+    // persistent marker of this extension.
+    const loadLayout = () => layoutCache || cfgCache?.videoFloating?.layout || null;
 
     const saveLayout = (layout) => {
         layoutCache = layout;
         if (cfgCache?.videoFloating) cfgCache.videoFloating.layout = layout;
-        try {
-            localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout));
-        } catch {
-            /* ignore */
-        }
-        if (storage?.saveVideoLayout) storage.saveVideoLayout(layout);
+        storage?.saveVideoLayout?.(layout);
     };
 
+    const DEFAULT_ICON_POS = { left: 56, top: 200 };
     const iconPosStorage = floating?.createPositionStorage
-        ? floating.createPositionStorage('fvp_icon_pos', { left: 56, top: 200 })
+        ? floating.createPositionStorage('fvp_icon_pos', DEFAULT_ICON_POS)
         : {
-              get() {
-                  return { left: 56, top: 200 };
-              },
-              set() {}
+              load: () => Promise.resolve(DEFAULT_ICON_POS),
+              save: () => Promise.resolve()
           };
 
     const loadCfgAsync = async () => {
@@ -74,9 +60,7 @@
                     /* ignore */
                 }
             }
-            const fallback = loadLayout();
-            if (fallback) layoutCache = fallback;
-            return fallback;
+            return loadLayout();
         })();
         return layoutReadyPromise;
     };

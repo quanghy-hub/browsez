@@ -3,6 +3,9 @@
     const { STORAGE_KEY, normalizeConfig } = ext.shared.config;
 
     const controllers = [];
+    // Feature đã init (kể cả khi init trả về rỗng). Feature chưa chạy vì shouldRun=false (vd. đang tắt)
+    // được thử lại ở mỗi lần đổi config, nên bật trong popup có tác dụng ngay, không cần tải lại trang.
+    const startedFeatures = new Set();
     const state = {
         config: null,
         active: false
@@ -25,6 +28,7 @@
     };
 
     const destroyControllers = () => {
+        startedFeatures.clear();
         while (controllers.length) {
             const controller = controllers.pop();
             try {
@@ -36,10 +40,7 @@
         state.active = false;
     };
 
-    const activateFeatures = () => {
-        if (state.active || isCurrentHostExcluded()) {
-            return;
-        }
+    const startPendingFeatures = () => {
         const features = [
             ext.features.googleSearch,
             ext.features.quickSearch,
@@ -54,6 +55,7 @@
         ].filter(Boolean);
 
         features.forEach((feature, index) => {
+            if (startedFeatures.has(feature)) return;
             const featureName = getFeatureName(feature, index);
             try {
                 const shouldRun = typeof feature.shouldRun === 'function' ? feature.shouldRun(context) : true;
@@ -64,12 +66,20 @@
                     return;
                 }
 
+                startedFeatures.add(feature);
                 const controller = feature.init(context);
                 if (controller) controllers.push(controller);
             } catch (error) {
                 console.error(`[GestureExtension] Failed to initialize feature: ${featureName}`, error);
             }
         });
+    };
+
+    const activateFeatures = () => {
+        if (state.active || isCurrentHostExcluded()) {
+            return;
+        }
+        startPendingFeatures();
         state.active = true;
     };
 
@@ -89,6 +99,7 @@
                 console.error('[GestureExtension] Failed to refresh feature config', error);
             }
         }
+        startPendingFeatures();
     };
 
     ext.shared.storage

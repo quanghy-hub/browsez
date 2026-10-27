@@ -2,6 +2,24 @@
     const ext = globalThis.GestureExtension;
     const quickSearch = (ext.quickSearch = ext.quickSearch || {});
 
+    const INLINE_DISPLAYS = new Set(['inline', 'inline-block', 'contents']);
+
+    // Khối đoạn văn chứa vùng chọn: box chèn sau thẻ inline (<a>, <b>, <span>) sẽ làm vỡ đoạn.
+    const findTranslateBlock = (targetNode) => {
+        const detected = ext.inlineTranslate?.textBlockDetector?.getTextBlock?.(targetNode)?.node;
+        if (detected) {
+            return detected;
+        }
+        let current = targetNode;
+        while (current && current !== document.body && current !== document.documentElement) {
+            if (!INLINE_DISPLAYS.has(window.getComputedStyle(current).display)) {
+                return current;
+            }
+            current = current.parentElement;
+        }
+        return targetNode;
+    };
+
     quickSearch.createActions = ({
         tabActions,
         hideAllBubbles,
@@ -93,6 +111,7 @@
             if (!targetNode) {
                 return;
             }
+            const blockNode = findTranslateBlock(targetNode);
 
             try {
                 const result = await translate(text, { cleanResult: true });
@@ -101,9 +120,9 @@
                 }
 
                 const existing =
-                    targetNode.querySelector('.gesture-inline-translate-box') ||
-                    (targetNode.nextElementSibling?.classList.contains('gesture-inline-translate-box')
-                        ? targetNode.nextElementSibling
+                    blockNode.querySelector('.gesture-inline-translate-box') ||
+                    (blockNode.nextElementSibling?.classList.contains('gesture-inline-translate-box')
+                        ? blockNode.nextElementSibling
                         : null);
                 existing?.remove();
 
@@ -113,15 +132,17 @@
                 box.addEventListener('click', () => box.remove(), { once: true });
                 // Đánh dấu node nguồn để orphan observer của Inline Translate
                 // (nếu đang chạy) dọn box khi node gốc bị SPA remove.
-                box.__gestureSourceNode = targetNode;
+                box.__gestureSourceNode = blockNode;
 
                 const content = document.createElement('div');
                 content.className = 'gesture-inline-translate-text';
                 content.textContent = result;
                 box.appendChild(content);
-                targetNode.insertAdjacentElement('afterend', box);
+                blockNode.insertAdjacentElement('afterend', box);
+                // The orphan observer only runs while boxes exist; tell it about this one.
+                ext.inlineTranslate?.dom?.watchOrphanBoxes?.();
             } catch {
-                // Ignore translation failures and keep the selection flow uninterrupted.
+                ext.shared.toastCore.createToast('Dịch lỗi, thử lại sau', session.x, session.y, 1800);
             }
         },
         async copyText(value) {

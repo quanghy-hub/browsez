@@ -12,12 +12,14 @@
 
     const translateWithMyMemoryChunk = async (text, sourceLanguage, targetLanguage, providerSettings) => {
         const url = new URL(buildMyMemoryEndpoint(providerSettings.endpoint));
+        // MyMemory không nhận 'auto' trong langpair
+        const langpairSource = !sourceLanguage || sourceLanguage === 'auto' ? 'en' : sourceLanguage;
         // MyMemory chặn q > 500 bytes server-side → tự chia nhỏ theo byte
         const chunks = utils.splitTranslateTextByBytes(text, utils.MYMEMORY_CHUNK_LIMIT_BYTES);
         const translated = [];
         for (const chunk of chunks) {
             url.searchParams.set('q', chunk);
-            url.searchParams.set('langpair', `${sourceLanguage}|${targetLanguage}`);
+            url.searchParams.set('langpair', `${langpairSource}|${targetLanguage}`);
             const response = await utils.fetchWithTimeout(
                 url.toString(),
                 {
@@ -58,7 +60,8 @@
                 },
                 body: JSON.stringify({
                     text: [text],
-                    source_lang: sourceLanguage.toUpperCase(),
+                    // Bỏ source_lang khi chưa biết nguồn: DeepL tự nhận diện
+                    ...(sourceLanguage && sourceLanguage !== 'auto' ? { source_lang: sourceLanguage.toUpperCase() } : {}),
                     target_lang: targetLanguage.toUpperCase()
                 })
             },

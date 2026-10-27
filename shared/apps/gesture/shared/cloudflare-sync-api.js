@@ -60,6 +60,36 @@
         return !!(state?.profiles?.[activeProfile]?.settings?.config || state?.config);
     };
 
+    const isPlainObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
+    const sameValue = (left, right) => JSON.stringify(left) === JSON.stringify(right);
+
+    // Merge 3 chiều theo từng khoá: khoá máy này đã sửa so với gốc chung (base) thì giữ bản máy này,
+    // còn lại lấy bản trên cloud (máy kia có thể đã sửa). Mảng coi là một giá trị nguyên khối.
+    const mergeConfigs = (base, local, remote) => {
+        if (!isPlainObject(local) || !isPlainObject(remote)) {
+            return sameValue(local, base) ? remote : local;
+        }
+        const merged = {};
+        for (const key of new Set([...Object.keys(remote), ...Object.keys(local)])) {
+            const baseValue = isPlainObject(base) ? base[key] : undefined;
+            if (!(key in local)) {
+                if (baseValue === undefined) merged[key] = remote[key];
+                continue;
+            }
+            if (!(key in remote)) {
+                if (!sameValue(local[key], baseValue)) merged[key] = local[key];
+                continue;
+            }
+            merged[key] =
+                isPlainObject(local[key]) && isPlainObject(remote[key])
+                    ? mergeConfigs(baseValue, local[key], remote[key])
+                    : sameValue(local[key], baseValue)
+                      ? remote[key]
+                      : local[key];
+        }
+        return merged;
+    };
+
     const requestState = async (method, body, overrideSettings = {}) => {
         const settings = {
             ...(await stateManager.loadSettings()),
@@ -107,6 +137,7 @@
         await stateManager.setLocal({ [stateManager.KEYS.skipNextConfigChange]: true });
         await ext.shared.storage.saveConfig(config);
         await stateManager.markReady(state.revision, settings.profile);
+        await stateManager.saveBaseConfig(settings.profile, config);
         return { config, state };
     };
 
@@ -122,6 +153,7 @@
             await stateManager.setLocal({ [stateManager.KEYS.skipNextConfigChange]: true });
             await ext.shared.storage.saveConfig(config);
             await stateManager.markReady(state.revision, settings.profile);
+            await stateManager.saveBaseConfig(settings.profile, config);
             return { action: 'pulled', config, state };
         }
 
@@ -134,18 +166,30 @@
             ...(await stateManager.loadSettings()),
             ...overrideSettings
         };
+        const localConfig = normalizeConfig(config);
+        let pushed = localConfig;
         let state;
         try {
-            state = await requestState('PUT', buildPayload(config, settings.revision, settings.profile), settings);
+            state = await requestState('PUT', buildPayload(localConfig, settings.revision, settings.profile), settings);
         } catch (error) {
             if (error.status !== 409) throw error;
+            // Máy khác đã đẩy bản mới hơn: merge thay vì ghi đè mất thay đổi của máy đó.
             const latest = await requestState('GET', null, settings);
-            state = await requestState('PUT', buildPayload(config, latest.revision, settings.profile), {
+            const base = await stateManager.loadBaseConfig(settings.profile);
+            if (base && hasProfileConfig(latest, settings.profile)) {
+                pushed = normalizeConfig(mergeConfigs(base, localConfig, extractConfig(latest, settings.profile)));
+            }
+            state = await requestState('PUT', buildPayload(pushed, latest.revision, settings.profile), {
                 ...settings,
                 revision: latest.revision
             });
+            if (!sameValue(pushed, localConfig)) {
+                await stateManager.setLocal({ [stateManager.KEYS.skipNextConfigChange]: true });
+                await ext.shared.storage.saveConfig(pushed);
+            }
         }
         await stateManager.markReady(state.revision, settings.profile);
+        await stateManager.saveBaseConfig(settings.profile, pushed);
         return state;
     };
 
@@ -153,6 +197,7 @@
         verify,
         pullConfig,
         bootstrapProfile,
-        pushConfig
+        pushConfig,
+        mergeConfigs
     };
 })();

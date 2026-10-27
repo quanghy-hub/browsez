@@ -1,67 +1,64 @@
 (() => {
     const ext = globalThis.GestureExtension;
     const inlineTranslate = (ext.inlineTranslate = ext.inlineTranslate || {});
-    const { TRANSLATION_PENDING } = inlineTranslate;
-    const { createMemoryCache, translate: coreTranslate } = ext.shared.translateCore;
+    const { createMemoryCache, translateDetailed } = ext.shared.translateCore;
 
-    const cache = createMemoryCache({ maxSize: 1000 });
-    const pending = new Map();
+    // Inline translation is a user action, so the offline model gets time to answer before the request
+    // falls back online (the background default is tuned for live subtitles).
+    const OFFLINE_BUDGET_MS = 8000;
+    const CACHE_TTL_MS = 30 * 60 * 1000;
 
-    inlineTranslate.createActions = ({ getSettings }) => ({
-        async translateText(text) {
-            const settings = getSettings();
-            const key = String(text || '').trim();
-            if (!key) throw new Error('Không có nội dung để dịch');
-            const cached = cache.get(key);
-            const now = Date.now();
+    // Concurrent requests for the same text share one round trip, and results are reused for ttlMs.
+    // Keys include provider and target language, so switching either never serves a stale translation.
+    inlineTranslate.createTranslator = ({ maxSize = 500, ttlMs = CACHE_TTL_MS } = {}) => {
+        const cache = createMemoryCache({ maxSize });
+        const inFlight = new Map();
+        const keyOf = (source, { provider = '', targetLanguage = '' }) => `${provider}|${targetLanguage}|${source}`;
 
-            if (cached?.result) {
-                if (now - cached.ts < settings.dedupeSeconds * 1000) {
-                    return cached.result;
-                }
-                cache.set(key, { result: cached.result, ts: now });
-                return cached.result;
+        const peek = (text, options = {}) => {
+            const cached = cache.get(keyOf(String(text || '').trim(), options));
+            return cached?.result && Date.now() - cached.ts < ttlMs ? cached.result : '';
+        };
+
+        const translate = (text, options = {}) => {
+            const source = String(text || '').trim();
+            if (!source) return Promise.reject(new Error('Không có nội dung để dịch'));
+            const cached = peek(source, options);
+            if (cached) return Promise.resolve(cached);
+            const key = keyOf(source, options);
+            if (inFlight.has(key)) return inFlight.get(key);
+            const request = translateDetailed(source, {
+                provider: options.provider || '',
+                targetLanguage: options.targetLanguage || '',
+                cleanResult: true,
+                offlineBudgetMs: OFFLINE_BUDGET_MS
+            })
+                .then((result) => {
+                    const translated = String(result?.translatedText || '').trim();
+                    if (!translated) throw new Error(result?.error || 'Không có nội dung dịch trả về');
+                    cache.set(key, { result: translated, ts: Date.now() });
+                    return translated;
+                })
+                .finally(() => inFlight.delete(key));
+            inFlight.set(key, request);
+            return request;
+        };
+
+        return {
+            peek,
+            translate,
+            clear() {
+                cache.clear();
+                inFlight.clear();
             }
+        };
+    };
 
-            if (pending.has(key)) {
-                const existing = pending.get(key);
-                if (now - (cached?.ts || 0) < settings.dedupeSeconds * 1000) {
-                    return existing;
-                }
-            }
-
-            if (cached && now - cached.ts < settings.dedupeSeconds * 1000) {
-                return TRANSLATION_PENDING;
-            }
-
-            const promise = (async () => {
-                const translatedText = await coreTranslate(key, {
-                    cache: null,
-                    provider: settings.provider,
-                    cleanResult: true
-                });
-                if (!translatedText) {
-                    throw new Error('Không có nội dung dịch trả về');
-                }
-                cache.set(key, { result: translatedText, ts: Date.now() });
-                return translatedText;
-            })();
-
-            pending.set(key, promise);
-            cache.set(key, { result: null, ts: now });
-            try {
-                const result = await promise;
-                return result;
-            } catch (error) {
-                cache.delete(key);
-                throw error;
-            } finally {
-                pending.delete(key);
-            }
-        },
-        clearCache() {
-            cache.clear();
-            pending.clear();
-        }
-    });
+    inlineTranslate.createActions = ({ getSettings }) => {
+        const translator = inlineTranslate.createTranslator({ maxSize: 1000 });
+        return {
+            translateText: (text) => translator.translate(text, { provider: getSettings().provider }),
+            clearCache: () => translator.clear()
+        };
+    };
 })();

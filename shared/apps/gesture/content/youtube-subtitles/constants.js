@@ -13,6 +13,9 @@
     youtubeSubtitles.EARLY_VISIBLE_CAPTION_WORDS = 5;
     youtubeSubtitles.MIN_VISIBLE_CAPTION_WORDS = 6;
     youtubeSubtitles.MAX_VISIBLE_CAPTION_WORDS = 18;
+    // Từ còn lại chưa đủ ngưỡng (câu ngắn không dấu câu, đuôi câu ASR, phần sau 18 từ) được hiện
+    // nếu caption đứng yên quá khoảng này — không từ nào bị bỏ.
+    youtubeSubtitles.CAPTION_FLUSH_MS = 700;
     // Độ trễ gom mutation của player trước khi render lại phụ đề — giảm storm
     // sự kiện khi YouTube thay đổi DOM liên tục (buffering, hover, tua).
     youtubeSubtitles.CAPTION_MUTATION_DEBOUNCE_MS = 100;

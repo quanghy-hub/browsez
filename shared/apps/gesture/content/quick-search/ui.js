@@ -19,18 +19,15 @@
             return createFallbackIcon(item.glyph);
         }
 
-        if (item.icon) {
-            const image = document.createElement('img');
-            image.src = item.icon;
-            image.alt = '';
-            image.addEventListener(
-                'error',
-                () => {
-                    image.replaceWith(createFallbackIcon(item.label));
-                },
-                { once: true }
-            );
-            return image;
+        // Provider không tải favicon từ xa (lộ origin trang, bị CSP chặn): hiện badge chữ trên nền màu.
+        if (item.badge) {
+            const badge = document.createElement('span');
+            badge.className = 'gesture-quick-search-badge';
+            badge.textContent = item.badge;
+            if (item.color) {
+                badge.style.background = item.color;
+            }
+            return badge;
         }
 
         return createFallbackIcon(item.label);
@@ -97,17 +94,6 @@
         .gesture-quick-search-item:hover {
             background: rgba(255, 255, 255, 0.15);
         }
-        .gesture-quick-search-item img {
-            width: 18px;
-            height: 18px;
-            display: block;
-            flex: 0 0 auto;
-            object-fit: contain;
-            margin: 0;
-            padding: 0;
-            border: 0;
-            vertical-align: middle;
-        }
         .gesture-quick-search-glyph {
             display: flex;
             align-items: center;
@@ -121,6 +107,24 @@
             font-weight: 400;
             line-height: 1;
             text-align: center;
+            letter-spacing: 0;
+        }
+        .gesture-quick-search-badge {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 18px;
+            height: 18px;
+            flex: 0 0 auto;
+            overflow: hidden;
+            border-radius: 4px;
+            color: #fff;
+            font-family: Inter, Arial, sans-serif;
+            font-size: 10px;
+            font-weight: 700;
+            line-height: 1;
+            text-align: center;
+            white-space: nowrap;
             letter-spacing: 0;
         }
     `;

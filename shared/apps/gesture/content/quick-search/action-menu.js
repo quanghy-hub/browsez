@@ -59,7 +59,8 @@
                 ...getEnabledTextProviders().map((provider) => ({
                     label: provider.name,
                     title: provider.name,
-                    icon: provider.icon,
+                    badge: provider.badge,
+                    color: provider.color,
                     onClick: () => {
                         actions.openSearchTab(buildProviderUrl(provider.url, { text: session.text }));
                     }
@@ -112,7 +113,8 @@
                 ...getImageProviders().map((provider) => ({
                     label: provider.name,
                     title: provider.name,
-                    icon: provider.icon,
+                    badge: provider.badge,
+                    color: provider.color,
                     onClick: () => {
                         actions.openSearchTab(buildProviderUrl(provider.url, { imageUrl: session.url }));
                     }

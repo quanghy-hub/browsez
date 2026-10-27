@@ -23,12 +23,28 @@
         return 0;
     };
 
+    const SCROLLABLE_OVERFLOW = ['auto', 'scroll', 'overlay'];
+    const canScrollY = (element) => element.scrollHeight > element.clientHeight + 1;
+
+    // Đi từ node chạm ra ngoài theo composed path, lấy phần tử cuộn dọc được đầu tiên.
+    // Không có thì dùng trang, nhưng chỉ khi trang thật sự cuộn được.
+    const findScrollTarget = (path) => {
+        for (const node of path) {
+            if (node?.nodeType !== 1) continue;
+            if (SCROLLABLE_OVERFLOW.includes(getComputedStyle(node).overflowY) && canScrollY(node)) return node;
+        }
+        const root = document.scrollingElement || document.documentElement;
+        return canScrollY(root) ? root : null;
+    };
+
     const createScrollManager = (state) => {
+        const getEdgeElement = () => state.edge.element || document.scrollingElement || document.documentElement;
+
         const requestEdgeRender = () => {
             if (state.edge.renderRAF) return;
 
             const step = (time) => {
-                const element = document.scrollingElement || document.documentElement;
+                const element = getEdgeElement();
                 const target = clampScrollTop(state.edge.targetScrollTop, element);
                 const current = element.scrollTop;
                 const delta = target - current;
@@ -70,7 +86,7 @@
         const startMomentum = (velocity) => {
             stopMomentum();
             stopEdgeRender();
-            const element = document.scrollingElement || document.documentElement;
+            const element = getEdgeElement();
             const decayPerFrame = 0.94;
             const minVelocity = 8;
 
@@ -108,6 +124,7 @@
     ext.gestures.mobileScroll = {
         clampScrollTop,
         getEdgeStrength,
+        findScrollTarget,
         createScrollManager
     };
 })();

@@ -116,6 +116,7 @@
             showOriginal: true,
             containerPosition: { x: '5%', y: '70px' },
             containerAlignment: 'left',
+            containerPinned: false,
             enabled: true
         },
         apiServices: DEFAULT_API_SERVICES,

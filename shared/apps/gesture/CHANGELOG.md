@@ -4,6 +4,53 @@ Tất cả những thay đổi quan trọng của dự án **Gesture Suite Exten
 
 ---
 
+## [Unreleased]
+
+### 🐛 Fix — các tính năng còn lại (review 6.2)
+
+- **Forum**: bài XenForo chèn sau khi trang đã tải (trả lời nhanh, "tin nhắn mới") rơi vào container gốc đang ẩn nên không hiện; giờ được xếp vào cột thấp hơn. Dời bài bằng `moveBefore` nên YouTube/tweet nhúng trong bài không tải lại; resize chỉ cân lại cột thay vì dựng lại toàn bộ; bài trang đã xoá không bị trả lại khi tắt layout.
+- **Pager ←/→**: lắng nghe ở bubble phase và bỏ qua khi trang đã `preventDefault` hoặc đang mở lightbox/dialog, nên phím mũi tên trong lightbox ảnh không còn lật trang. Từ khoá tìm link khớp nguyên từ (`prev` không khớp "Preview").
+- **Gestures**: chuột phải/long-press trên `<a href="#">`, link về chính trang hiện tại, `role="button"` hay link không phải http(s) không mở tab nữa. Edge scroll (mobile) cuộn đúng phần tử cuộn được gần nhất (không còn "vùng chết" trên trang cuộn bằng div), khoá hướng sau 8px nên vuốt cong không làm khựng; `touchmove` chỉ non-passive khi bật edge scroll.
+- **Unblock copy**: content script không thấy handler trang gán bằng JS (`document.oncontextmenu = …`, `addEventListener('copy', …)`), nên giờ phát hiện theo kết quả: copy/Ctrl+C bị huỷ mà trang không tự đặt dữ liệu clipboard thì tự copy vùng chọn và mở khoá; chuột phải bị huỷ mà DOM không đổi trong 300 ms (không phải menu tự vẽ) thì mở khoá cho lần sau. Loại chặn đã phát hiện được giữ khi đổi config.
+- **Quick search**: lỗi OCR hiện đúng lý do (vd. thiếu API key) thay cho câu chung chung; bubble ảnh chỉ hiện khi chuột dừng 600 ms trên ảnh; bản dịch chèn sau khối đoạn văn thay vì sau thẻ inline, lỗi dịch có thông báo; icon provider vẽ bằng CSS, không còn tải favicon từ Google/Bing/Yandex (lộ trang đang đọc).
+- **Chụp/quay video**: tìm video bằng light DOM trước, quét shadow DOM tối đa 1 lần/2s; observer chỉ phản ứng khi thêm/bớt `<video>`; phím `s` nhận đúng ô nhập trong shadow DOM; F8 xin quyền ghi màn hình ngay khi bấm phím rồi mới chọn vùng (không mất user activation, toạ độ khớp sau khi thanh chia sẻ hiện).
+- **Google search**: nút 🔍 chỉ hiện ở trang `/search`; bỏ ô "OCR" giả; lọc thời gian giữ các phần khác của `tbs`.
+- **Nền tảng**: `queryAllDeep` dùng chung chạy một `querySelectorAll` mỗi tree scope (đo trên Helium: 2,68 ms → 0,36 ms trên trang 11,6k phần tử). Bật tính năng trong popup có tác dụng ngay, không cần tải lại trang. Popup theo dõi config đổi từ nơi khác nên không ghi đè. Cloud sync gặp xung đột revision thì merge 3 chiều theo khoá thay vì ghi đè. Background chỉ mở tab http(s), chỉ tải data URL, chỉ frame chính được chụp tab.
+
+### 🐛 Fix + ♻️ Refactor — video floating (review 6.5 → mục tiêu 9)
+
+- **Wheel/phím tua nhầm video**: `getVideoAtPoint` gọi `querySelector('video')` trên cả `<main>/<body>/<html>` trong `elementsFromPoint`, nên cuộn ngang hay bấm ←/→ ở bất kỳ đâu trên trang có video đều tua video đó và nuốt sự kiện. Giờ ứng viên phải chứa đúng điểm con trỏ; audio nền chỉ nhận khi đang phát.
+- **Float iframe không còn tải lại player**: dùng `Element.moveBefore` (Chromium 133+) nên player giữ nguyên vị trí đang xem cả lúc float lẫn lúc trả về; trình duyệt không có thì vẫn chèn như cũ và chờ key mới sau `load`. Hack tự bấm nút play chỉ chạy khi player thật sự tải lại.
+- **Kênh lệnh iframe qua extension messaging**: bỏ token gửi qua `postMessage` (script của player đọc được). Lệnh và state đi qua `chrome.runtime` → background (`gesture-ext/fvp-relay`) → đúng frame trong cùng tab; `postMessage` chỉ còn mang số video và routing key ngẫu nhiên. State nhận về được lọc theo frame đang float và theo kiểu dữ liệu.
+- **Agent trong iframe không sửa style video khi chưa float**; thôi float thì trả lại `object-fit/object-position` gốc.
+- **Auto-sync** chỉ đổi video đang nổi khi người dùng tự bấm phát (`navigator.userActivation`), không theo clip tự phát khi cuộn feed.
+- **Xoay 90°/270°** đổi chiều khung bằng container units nên không bị cắt hình; **Fit cover/fill cho iframe** tính từ kích thước video agent báo (object-fit không tác dụng lên iframe).
+- **Hiệu năng**: sort ưu tiên tính điểm một lần; bỏ poll 180ms (agent tự đẩy state theo sự kiện, heartbeat 1s); vòng rAF chỉ chạy khi video đang phát.
+- **Privacy**: layout khung chỉ lưu trong extension storage, không ghi `localStorage` của trang.
+- Dọn HLS đúng instance (giữ trong page world), đổi nguồn chất lượng chờ `loadedmetadata`, giới hạn `set-speed`, thông báo tua không đổi `position` của phần tử trang, giờ hiển thị `m:ss`/`h:mm:ss`, nút có `aria-label`, Esc đóng player, icon dùng chung `bindDragBehavior` (sửa kéo trên Firefox).
+- Gộp code trùng: state phẳng (bỏ lớp alias), wheel gesture dùng chung, bộ lọc iframe và `floatFirstAvailableMedia` một bản, agent iframe dùng chung detector.
+
+### 🐛 Fix + 🔒 Privacy — inline translate (review 5.5)
+
+- **Bôi đen trong ô soạn thảo không còn tự gửi đi**: trước đây cứ bôi đen tiếng Việt trong input/textarea/contenteditable là văn bản được gửi ngay lên Google (rồi MyMemory nếu lỗi). Giờ panel chỉ mời "Bấm để dịch"; văn bản rời trang khi người dùng bấm (hoặc Enter), lỗi thì bấm để thử lại.
+- **Đoán ngôn ngữ đích theo tỉ lệ**: tiếng Anh có "Hà Nội", "Nguyễn" hay "Café" không còn bị coi là tiếng Việt (trước đây gửi `tl=en` và nhận lại nguyên văn). Nếu bản dịch tự động trùng văn bản gốc thì thử lại một lần với chiều ngược lại.
+- **`cleanResult` không còn làm sai nghĩa**: chỉ cắt khoảng trắng/ký tự vô hình ở hai đầu cả chuỗi; giữ "?", "%", "C#", ngoặc kép, gạch đầu dòng.
+- **Ô dịch hiện "đang dịch…"** thay vì lặp lại bản gốc trong lúc chờ; lỗi hiển thị bằng class, tự đóng sau 5s.
+- **Không để lại dấu vết trên trang chưa dùng**: style, biến CSS (giờ gắn trên ô dịch, không trên `<html>`) và orphan observer chỉ tạo khi có ô dịch/panel đầu tiên; bỏ `data-*` trên `<body>`. `touchstart` passive; theo dõi scroll mỗi frame một lần.
+- **Offline**: model en→vi chỉ nhận văn bản tiếng Anh (tiếng Pháp/Nhật… không còn ra kết quả vô nghĩa); dịch khối chờ model tới 8s trước khi đi online (trước là 1,2s cố định do đọc nhầm hằng số của phụ đề).
+- Giữ xuống dòng khi gửi dịch; bỏ cắt cụt âm thầm ở 2.000 ký tự; thay chữ trong input/textarea có Undo (`insertText`); giữ phím tắt không bật/tắt liên tục; chạy cả trong iframe.
+- Translator dùng chung (gộp request trùng, cache 30 phút theo provider + ngôn ngữ), bỏ nhánh `TRANSLATION_PENDING` chết; DeepL tự nhận diện nguồn khi không chắc.
+
+### 🐛 Fix — dịch phụ đề YouTube (review 5)
+
+- **Không còn mất chữ**: câu ngắn không dấu câu ("Hi guys", "No way") giờ được hiện; cue dài hơn 18 từ hiện nốt phần đuôi; ASR cuộn khung (rơi từ đầu) được nhận diện bằng phần trùng đuôi/đầu, từ chưa hiện được mang sang chunk sau; từ còn chờ được hiện sau 700ms đứng yên hoặc khi caption biến mất. Cue trước chỉ 1-2 từ không còn bị coi nhầm là "nối tiếp" của câu sau.
+- **Transcript đầy đủ chạy thật**: bắt đúng URL `/api/timedtext` (có token `pot`) mà player đã gọi qua Resource Timing, tải lại dạng json3. Bỏ đường đọc `ytInitialPlayerResponse` (biến của page world, content script không thấy; `baseUrl` không có `pot` nên body rỗng). Khi có transcript: hiện nguyên cue, prefetch dịch trước nguyên cue trong 90s tới (YouTube desktop không có `video.textTracks` nên trước đây prefetch không có nguồn).
+- **Câu gốc không còn chờ bản dịch**: hiển thị tách khỏi dịch; mỗi chunk có token riêng nên bản dịch về muộn không ghi đè câu mới; bản dịch cũ được làm mờ cho tới khi bản mới về; bản dịch đã prefetch hiện ngay cùng câu gốc.
+- **Fullscreen**: khung phụ đề chuyển vào phần tử fullscreen (trước đây nằm ngoài nên không thấy, trong khi phụ đề gốc bị ẩn).
+- **Vị trí**: khung chưa kéo tay bám theo player (giữa ngang, trên thanh điều khiển, theo cuộn/đổi cỡ); kéo tay thì ghim (`containerPinned`), người dùng cũ đã kéo vẫn giữ vị trí. Sửa kéo lệch nửa khung ở vùng giữa và vị trí bị lật khi kéo sang phải.
+- **Hiệu năng**: đọc phụ đề, nút CC, video bằng light DOM; truy vấn sâu chỉ còn là dự phòng tối đa 1 lần/2s (trước đây 2 lượt `queryAllDeep` ~1-2ms mỗi lần render); biến CSS chỉ ghi khi đổi.
+- Thông báo lỗi có dấu; bỏ `data-*` trên `<body>`.
+
 ## [1.5.1] - 2026-10-23
 
 ### 🐛 Fix — postMessage tới player nhúng và kéo/resize khung float

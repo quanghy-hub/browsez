@@ -12,9 +12,26 @@
     const getTextKey = (text) => normalizeBlockText(text).slice(0, 240);
     const getElementText = (element) => normalizeBlockText(element?.innerText || '');
 
+    // Bản dịch giữ xuống dòng (list, thơ, block nhiều dòng). Heuristic vẫn dùng normalizeBlockText.
+    const normalizeTranslatableText = (text) =>
+        String(text || '')
+            .replace(/\r\n?/g, '\n')
+            .replace(/[^\S\n]/g, ' ')
+            .replace(/ {2,}/g, ' ')
+            .split('\n')
+            .map((line) => line.trim())
+            .join('\n')
+            .replace(/\n{3,}/g, '\n\n')
+            .trim();
+
     const SKIP_TAGS =
         /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|SVG|CANVAS|IFRAME|VIDEO|AUDIO|BUTTON|INPUT|SELECT|TEXTAREA|IMG|PICTURE|SOURCE|MAP|AREA|FORM|LABEL|TABLE|UL|OL|DL)$/;
     const MAX_WALK_DEPTH = 14;
+    // Block dài hơn thì bỏ, không cắt: cắt giữa câu sẽ làm bản dịch hỏng.
+    const MAX_BLOCK_CHARS = 2200;
+    // Reddit post bodies and comments are picked by explicit selectors, not by the size heuristic, so
+    // long ones stay translatable (the background splits long text into chunks).
+    const MAX_REDDIT_BLOCK_CHARS = 10000;
 
     const isHiddenElement = (element) => {
         // checkVisibility rẻ hơn nhiều so với getComputedStyle (không ép full recalc)
@@ -45,7 +62,7 @@
 
     const isParagraphLikeCandidate = (element, text) => {
         if (!(element instanceof HTMLElement) || !VALID_TAGS.test(element.tagName)) return false;
-        if (!hasMeaningfulText(text) || text.length > 2200) return false;
+        if (!hasMeaningfulText(text) || text.length > MAX_BLOCK_CHARS) return false;
         if (PARAGRAPH_TAGS.test(element.tagName)) return text.length >= 20;
         if (HEADING_TAGS.test(element.tagName)) return text.length >= 60;
         if (!CONTAINER_FALLBACK_TAGS.test(element.tagName)) return false;
@@ -65,25 +82,24 @@
     };
 
     const pickBetterBlock = (currentBest, candidate, candidateText, depth) => {
-        const normalizedText = candidateText.slice(0, 2000);
         if (!currentBest) {
-            return { text: normalizedText, node: candidate, depth };
+            return { text: candidateText, node: candidate, depth };
         }
 
         const bestIsParagraph = PARAGRAPH_TAGS.test(currentBest.node.tagName) || HEADING_TAGS.test(currentBest.node.tagName);
         const nextIsParagraph = PARAGRAPH_TAGS.test(candidate.tagName) || HEADING_TAGS.test(candidate.tagName);
 
         if (nextIsParagraph && !bestIsParagraph) {
-            return { text: normalizedText, node: candidate, depth };
+            return { text: candidateText, node: candidate, depth };
         }
         if (nextIsParagraph === bestIsParagraph) {
             const depthDelta = currentBest.depth - depth;
             if (Math.abs(depthDelta) <= 1) {
-                if (Math.abs(normalizedText.length - 280) < Math.abs(currentBest.text.length - 280)) {
-                    return { text: normalizedText, node: candidate, depth };
+                if (Math.abs(candidateText.length - 280) < Math.abs(currentBest.text.length - 280)) {
+                    return { text: candidateText, node: candidate, depth };
                 }
             } else if (depth < currentBest.depth) {
-                return { text: normalizedText, node: candidate, depth };
+                return { text: candidateText, node: candidate, depth };
             }
         }
 
@@ -122,6 +138,12 @@
         return !!element.matches?.(FLAIR_SELECTOR) || !!element.closest?.(FLAIR_SELECTOR);
     };
 
+    // Text trả về lấy từ đúng node đã chọn, giữ xuống dòng. Quá dài thì không có block (không cắt).
+    const toTextBlock = (node, maxChars = MAX_BLOCK_CHARS) => {
+        const text = normalizeTranslatableText(node.innerText || node.textContent || '');
+        return hasMeaningfulText(text) && text.length <= maxChars ? { text, node } : null;
+    };
+
     const getRedditCommentBlock = (comment, originElement, x, y) => {
         if (!(comment instanceof Element)) return null;
         const selectors = [
@@ -150,20 +172,25 @@
             }
         }
         if (candidates.length) {
-            for (const candidate of candidates) {
-                if (pointInElement(candidate.el, x, y)) {
-                    return { text: candidate.text, node: candidate.el };
+            const inside = candidates.filter((candidate) => pointInElement(candidate.el, x, y));
+            const ordered = inside.length ? inside : candidates.sort((a, b) => b.text.length - a.text.length);
+            for (const candidate of ordered) {
+                const block = toTextBlock(candidate.el, MAX_REDDIT_BLOCK_CHARS);
+                if (block) {
+                    return block;
                 }
             }
-            candidates.sort((a, b) => b.text.length - a.text.length);
-            return { text: candidates[0].text, node: candidates[0].el };
+            return null;
         }
         let current = originElement;
         while (current && current !== comment) {
             if (current instanceof HTMLElement && !isFlairElement(current)) {
                 const t = normalizeBlockText(current.innerText || current.textContent || '');
                 if (hasMeaningfulText(t) && t.length >= 30 && isParagraphLikeCandidate(current, t)) {
-                    return { text: t, node: current };
+                    const block = toTextBlock(current);
+                    if (block) {
+                        return block;
+                    }
                 }
             }
             current = current.parentElement;
@@ -183,9 +210,9 @@
                     for (const candidate of post.querySelectorAll(selector)) {
                         if (isFlairElement(candidate)) continue;
                         if (!pointInElement(candidate, x, y)) continue;
-                        const titleText = normalizeBlockText(candidate.innerText || candidate.textContent || '');
-                        if (hasMeaningfulText(titleText)) {
-                            return { text: titleText, node: candidate };
+                        const block = toTextBlock(candidate, MAX_REDDIT_BLOCK_CHARS);
+                        if (block) {
+                            return block;
                         }
                     }
                 }
@@ -203,9 +230,9 @@
                     for (const selector of REDDIT_SELECTORS) {
                         const candidate = body.querySelector(selector);
                         if (!candidate || isFlairElement(candidate)) continue;
-                        const bodyText = normalizeBlockText(candidate.innerText || candidate.textContent || '');
-                        if (hasMeaningfulText(bodyText)) {
-                            return { text: bodyText, node: candidate };
+                        const block = toTextBlock(candidate, MAX_REDDIT_BLOCK_CHARS);
+                        if (block) {
+                            return block;
                         }
                     }
                 }
@@ -250,7 +277,7 @@
             depth += 1;
             current = current.parentElement;
         }
-        return best ? { text: best.text, node: best.node } : null;
+        return best ? toTextBlock(best.node) : null;
     };
 
     const hitTestTextBlock = (x, y) => {
@@ -308,6 +335,7 @@
     inlineTranslate.textBlockDetector = {
         hasMeaningfulText,
         normalizeBlockText,
+        normalizeTranslatableText,
         getTextKey,
         getElementText,
         getMeaningfulChildBlocks,

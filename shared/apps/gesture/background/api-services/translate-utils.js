@@ -55,20 +55,39 @@
         return chunks.length ? chunks : [normalized];
     };
 
-    const detectTargetLanguage = (text) =>
-        /[àáảãạăằắẳẵặâầấẩẫậđèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵ]/i.test(text) ? 'en' : 'vi';
+    // Chữ có dấu tiếng Việt (fr/es/pt cũng có é, à, â…) và chữ chỉ có trong tiếng Việt (đ, ơ, ư, ạ…)
+    const VI_ACCENTED_WORD = /[àáảãạăằắẳẵặâầấẩẫậđèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵ]/iu;
+    const VI_DISTINCT_WORD = /[đăơưạảặẳẵằắậẩẫầấẹẻẽệểễềếịỉĩọỏộổỗồốợởỡờớụủũựửữừứỳỵỷỹ]/iu;
+    const ENGLISH_STOPWORDS = new Set(
+        'the and of to is in that it for with on are this you be was as at by from have not or an a'.split(' ')
+    );
 
-    const detectSourceLanguage = (text, targetLanguage = '') => {
-        const normalizedTarget = String(targetLanguage || '')
-            .trim()
-            .toLowerCase();
-        if (normalizedTarget === 'vi') {
-            return 'en';
+    // Tiếng Việt khi ≥30% từ có dấu và có ít nhất một từ mang dấu riêng của tiếng Việt
+    const isMostlyVietnamese = (text) => {
+        const words = String(text || '').match(/\p{L}+/gu) || [];
+        if (!words.length) {
+            return false;
         }
-        if (normalizedTarget === 'en') {
+        const accentedCount = words.filter((word) => VI_ACCENTED_WORD.test(word)).length;
+        return accentedCount / words.length >= 0.3 && words.some((word) => VI_DISTINCT_WORD.test(word));
+    };
+
+    const detectTargetLanguage = (text) => (isMostlyVietnamese(text) ? 'en' : 'vi');
+
+    // Chỉ trả 'en' khi văn bản thật sự là tiếng Anh; ngôn ngữ khác để 'auto' cho provider tự nhận diện
+    const detectSourceLanguage = (text, targetLanguage = '') => {
+        const value = String(text || '');
+        if (isMostlyVietnamese(value)) {
             return 'vi';
         }
-        return /[àáảãạăằắẳẵặâầấẩẫậđèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵ]/i.test(text) ? 'vi' : 'en';
+        const letters = value.match(/\p{L}/gu) || [];
+        const asciiLetters = value.match(/[A-Za-z]/g) || [];
+        if (!letters.length || asciiLetters.length < letters.length * 0.9) {
+            return 'auto';
+        }
+        const words = value.match(/\p{L}+/gu) || [];
+        const looksEnglish = words.length < 5 || words.some((word) => ENGLISH_STOPWORDS.has(word.toLowerCase()));
+        return looksEnglish ? 'en' : 'auto';
     };
 
     const normalizeTranslateText = (text) =>
@@ -159,6 +178,7 @@
         parseMyMemoryResponse,
         detectTargetLanguage,
         detectSourceLanguage,
+        isMostlyVietnamese,
         normalizeTranslateText,
         splitTranslateText,
         splitTranslateTextByBytes,

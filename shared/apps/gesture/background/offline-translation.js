@@ -233,11 +233,11 @@
             .toLowerCase();
     }
 
+    // Chỉ en→vi có model offline. Nguồn chưa rõ ('auto') hoặc cặp khác → online.
     function resolvePair(sourceLanguage, targetLanguage) {
+        const src = normalizeLang(sourceLanguage);
         const trg = normalizeLang(targetLanguage);
-        // Ưu tiên en→vi: mọi request dịch sang tiếng Việt đều dùng model en→vi
-        // offline (kể cả khi nguồn không nhận diện được). Các chiều khác → online.
-        if (trg === 'vi' && PAIRS['en-vi']) {
+        if (src === 'en' && trg === 'vi' && PAIRS['en-vi']) {
             return 'en-vi';
         }
         return null;
@@ -328,7 +328,7 @@
         return { ok: true };
     }
 
-    async function tryTranslate({ text, sourceLanguage, targetLanguage }) {
+    async function tryTranslate({ text, sourceLanguage, targetLanguage, budgetMs }) {
         try {
             const pairKey = resolvePair(sourceLanguage, targetLanguage);
             if (!text || !pairKey || !(await isReady())) {
@@ -344,7 +344,7 @@
                     const response = await sendToEngine('offline-engine/translate', { text, pair: pairKey }, 10000);
                     return String(response?.text || '').trim() || null;
                 })();
-                const budget = ext.youtubeSubtitles?.OFFLINE_TRANSLATE_FAST_BUDGET_MS ?? 1200;
+                const budget = Math.min(15000, Math.max(300, Number.isFinite(budgetMs) ? budgetMs : 1200));
                 const guarded = translatePromise.catch(() => null);
                 const winner = await Promise.race([guarded, new Promise((resolve) => setTimeout(() => resolve(undefined), budget))]);
                 return winner ?? null;

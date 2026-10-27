@@ -11,11 +11,17 @@
         el instanceof Element &&
         !!el.closest('a[href], button, input, textarea, select, summary, video, audio, [role="button"], [role="link"]');
 
+    // Chỉ coi là link thật: http(s), href không rỗng và không phải neo '#', không trỏ về trang hiện tại,
+    // và không phải nút giả lập bằng role="button". Thiếu các điều kiện này thì right-click sẽ mở trang hiện tại.
     const getValidLink = (event) => {
         for (const node of event.composedPath?.() || []) {
-            if (node?.tagName === 'A' && node.href && !/^(javascript|mailto|tel|sms|#):/i.test(node.href)) {
-                return node;
-            }
+            if (node?.tagName !== 'A' || !node.href) continue;
+            const rawHref = (node.getAttribute('href') || '').trim();
+            if (!rawHref || rawHref.startsWith('#')) continue;
+            if (!/^https?:/i.test(node.href)) continue;
+            if (node.href.split('#')[0] === location.href.split('#')[0]) continue;
+            if (node.getAttribute('role') === 'button') continue;
+            return node;
         }
         return null;
     };

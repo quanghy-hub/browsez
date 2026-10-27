@@ -13,24 +13,39 @@
             ext.shared.toastCore?.createToast?.(message, x, y, 2200);
         };
 
-        const isEligibleVideo = (video) =>
-            Boolean(
-                video &&
-                video.isConnected &&
-                video.videoWidth &&
-                video.videoHeight &&
-                video.getBoundingClientRect &&
-                video.getBoundingClientRect().width >= CONFIG.minVideoWidth &&
-                video.getBoundingClientRect().height >= CONFIG.minVideoHeight
-            );
+        // Hàm này chạy mỗi lần DOM có video đổi hoặc khi cuộn: chỉ đo layout một lần mỗi video.
+        const pickLargestVisible = (videos) => {
+            let best = null;
+            let bestArea = 0;
+            for (const video of videos) {
+                if (!video?.isConnected || !video.videoWidth || !video.videoHeight) continue;
+                const rect = video.getBoundingClientRect();
+                if (rect.width < CONFIG.minVideoWidth || rect.height < CONFIG.minVideoHeight) continue;
+                if (rect.top >= window.innerHeight || rect.bottom <= 0 || rect.left >= window.innerWidth || rect.right <= 0) continue;
+                const area = rect.width * rect.height;
+                if (area > bestArea) {
+                    best = video;
+                    bestArea = area;
+                }
+            }
+            return best;
+        };
+
+        // Video trong light DOM tìm bằng một querySelectorAll; đi qua shadow root (tốn hơn nhiều) chỉ
+        // là dự phòng khi light DOM không có video phù hợp, tối đa một lần mỗi DEEP_LOOKUP_INTERVAL_MS.
+        const DEEP_LOOKUP_INTERVAL_MS = 2000;
+        let lastDeepLookupAt = 0;
+        let lastDeepVideos = [];
 
         const findActiveVideo = () => {
-            const candidates = queryAllDeep('video')
-                .filter((video) => isEligibleVideo(video))
-                .map((video) => ({ video, rect: video.getBoundingClientRect() }))
-                .filter(({ rect }) => rect.top < window.innerHeight && rect.bottom > 0 && rect.left < window.innerWidth && rect.right > 0)
-                .sort((left, right) => right.rect.width * right.rect.height - left.rect.width * left.rect.height);
-            return candidates[0]?.video || null;
+            const light = pickLargestVisible(document.querySelectorAll('video'));
+            if (light) return light;
+            const now = Date.now();
+            if (now - lastDeepLookupAt >= DEEP_LOOKUP_INTERVAL_MS) {
+                lastDeepLookupAt = now;
+                lastDeepVideos = queryAllDeep('video');
+            }
+            return pickLargestVisible(lastDeepVideos);
         };
 
         const captureVideoFrame = async (video) => {

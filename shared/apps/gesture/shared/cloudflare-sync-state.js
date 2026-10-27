@@ -17,7 +17,8 @@
         revision: 'gestureSyncRevision',
         status: 'gestureSyncStatus',
         statusType: 'gestureSyncStatusType',
-        skipNextConfigChange: 'gestureSyncSkipNextConfigChange'
+        skipNextConfigChange: 'gestureSyncSkipNextConfigChange',
+        baseConfigs: 'gestureSyncBaseConfigs'
     };
 
     const getLocal = (keys) => ext.shared.storage.getLocal(keys);
@@ -151,6 +152,21 @@
         await setLocal(payload);
     };
 
+    // Bản config gần nhất đã khớp với cloud (sau pull/push thành công), theo profile. Là "gốc chung"
+    // để merge 3 chiều khi push bị xung đột revision.
+    const loadBaseConfig = async (profileId) => {
+        const result = await getLocal([KEYS.baseConfigs]);
+        const bases = result[KEYS.baseConfigs];
+        const base = bases && typeof bases === 'object' ? bases[normalizeProfileId(profileId)] : null;
+        return base && typeof base === 'object' ? base : null;
+    };
+
+    const saveBaseConfig = async (profileId, config) => {
+        const result = await getLocal([KEYS.baseConfigs]);
+        const bases = result[KEYS.baseConfigs] && typeof result[KEYS.baseConfigs] === 'object' ? result[KEYS.baseConfigs] : {};
+        await setLocal({ [KEYS.baseConfigs]: { ...bases, [normalizeProfileId(profileId)]: config } });
+    };
+
     const consumeSkipNextConfigChange = async () => {
         const result = await getLocal([KEYS.skipNextConfigChange]);
         if (result[KEYS.skipNextConfigChange] !== true) return false;
@@ -169,6 +185,8 @@
         saveRevision,
         markReady,
         consumeSkipNextConfigChange,
+        loadBaseConfig,
+        saveBaseConfig,
         normalizeWorkerUrl,
         setLocal
     };

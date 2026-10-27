@@ -44,13 +44,12 @@
         const runSelectionCleanup = () => {
             try {
                 const activeElement = document.activeElement;
+                // Chỉ ô nhập mới được thu gọn selection và blur; focus ở nút/link khác của trang thì giữ nguyên.
                 if (activeElement instanceof HTMLInputElement || activeElement instanceof HTMLTextAreaElement) {
                     const hasRange = typeof activeElement.selectionStart === 'number' && typeof activeElement.selectionEnd === 'number';
                     if (hasRange && activeElement.selectionStart !== activeElement.selectionEnd) {
                         activeElement.setSelectionRange(activeElement.selectionEnd, activeElement.selectionEnd);
                     }
-                }
-                if (activeElement instanceof HTMLElement && typeof activeElement.blur === 'function' && !activeElement.isContentEditable) {
                     activeElement.blur();
                 }
                 window.getSelection?.()?.removeAllRanges();

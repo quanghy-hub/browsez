@@ -18,12 +18,6 @@
             const TAP_MOVE_THRESHOLD = 10;
             const POINTER_SWITCH_THRESHOLD = 28;
             const POINTER_SWITCH_DIAGONAL_RATIO = 1.3;
-            const wheelGestureConfig = videoFloating.WHEEL_GESTURE || {
-                idleMs: 300,
-                seekSecondsPerPixel: 0.1,
-                switchThreshold: 120,
-                switchCooldownMs: 500
-            };
 
             let wrapperPointerId = null;
             let wrapperStartX = 0;
@@ -31,13 +25,6 @@
             let wrapperPointerType = '';
             let wrapperMoved = false;
             let wrapperSwitchDir = 0;
-
-            let wheelDeltaY = 0;
-            let wheelGestureResetTimer = 0;
-            let wheelSeekBaseTime = null;
-            let wheelSeekDeltaX = 0;
-            let lastWheelSwitchAt = 0;
-            let hasSwitchedInCurrentGesture = false;
 
             const resetWrapperTap = () => {
                 wrapperPointerId = null;
@@ -56,53 +43,21 @@
                 }
             };
 
-            const scheduleWheelGestureReset = () => {
-                clearTimeout(wheelGestureResetTimer);
-                wheelGestureResetTimer = window.setTimeout(() => {
-                    wheelDeltaY = 0;
-                    wheelSeekBaseTime = null;
-                    wheelSeekDeltaX = 0;
-                    wheelGestureResetTimer = 0;
-                    hasSwitchedInCurrentGesture = false;
-                }, wheelGestureConfig.idleMs);
-            };
-
-            const getWheelDeltaPixels = (event) => {
-                const delta = Number(event?.deltaY) || 0;
-                if (event?.deltaMode === WheelEvent.DOM_DELTA_LINE) return delta * 16;
-                if (event?.deltaMode === WheelEvent.DOM_DELTA_PAGE) return delta * Math.max(1, innerHeight);
-                return delta;
-            };
-
-            const seekFromWheel = (deltaX) => {
-                if (ctx.floatedIframe) {
-                    const duration = ctx.iframePlaybackState.duration || 0;
-                    if (!duration) return false;
-                    if (wheelSeekBaseTime === null) {
-                        wheelSeekBaseTime = ctx.iframePlaybackState.currentTime || 0;
-                        wheelSeekDeltaX = 0;
-                    }
-                    wheelSeekDeltaX -= deltaX;
-                    const nextTime = clamp(wheelSeekBaseTime + wheelSeekDeltaX * wheelGestureConfig.seekSecondsPerPixel, 0, duration);
-                    postToFloatedIframe?.({ command: 'seek-to-ratio', ratio: nextTime / duration });
+            let wheelSeekBase = null;
+            const wheel = videoFloating.interactions.createWheelGesture({
+                onSeek: (offset, isStart) => {
+                    if (isStart) wheelSeekBase = null;
+                    const iframeState = ctx.floatedIframe ? ctx.iframePlaybackState : null;
+                    const duration = iframeState ? iframeState.duration || 0 : ctx.curVid?.duration || 0;
+                    if (!duration) return;
+                    if (wheelSeekBase === null) wheelSeekBase = (iframeState ? iframeState.currentTime : ctx.curVid.currentTime) || 0;
+                    const nextTime = clamp(wheelSeekBase + offset, 0, duration);
+                    if (iframeState) postToFloatedIframe?.({ command: 'seek-to-ratio', ratio: nextTime / duration });
+                    else ctx.curVid.currentTime = nextTime;
                     seekController.renderSeekPreview(nextTime / duration);
-                    return true;
-                }
-                if (!ctx.curVid?.duration) return false;
-                if (wheelSeekBaseTime === null) {
-                    wheelSeekBaseTime = ctx.curVid.currentTime || 0;
-                    wheelSeekDeltaX = 0;
-                }
-                wheelSeekDeltaX -= deltaX;
-                const nextTime = clamp(
-                    wheelSeekBaseTime + wheelSeekDeltaX * wheelGestureConfig.seekSecondsPerPixel,
-                    0,
-                    ctx.curVid.duration
-                );
-                ctx.curVid.currentTime = nextTime;
-                seekController.renderSeekPreview(nextTime / ctx.curVid.duration);
-                return true;
-            };
+                },
+                onSwitch: (dir) => switchFromWrapper(dir)
+            });
 
             const handleWrapperPointerDown = (event) => {
                 if (event.button !== undefined && event.button !== 0) return;
@@ -167,29 +122,7 @@
                 if (event.cancelable) event.preventDefault();
                 event.stopPropagation();
                 event.stopImmediatePropagation?.();
-                scheduleWheelGestureReset();
-
-                const absX = Math.abs(event.deltaX || 0);
-                const absY = Math.abs(event.deltaY || 0);
-                if (absX > 0 && absX >= absY * 0.8) {
-                    seekFromWheel(event.deltaX || 0);
-                    return;
-                }
-
-                if (hasSwitchedInCurrentGesture) return;
-
-                wheelDeltaY += getWheelDeltaPixels(event);
-                if (Math.abs(wheelDeltaY) < wheelGestureConfig.switchThreshold) return;
-
-                const now = performance.now();
-                if (now - lastWheelSwitchAt < wheelGestureConfig.switchCooldownMs) return;
-
-                const dir = wheelDeltaY > 0 ? 1 : -1;
-                hasSwitchedInCurrentGesture = true;
-                wheelDeltaY -= dir * wheelGestureConfig.switchThreshold;
-                if (Math.sign(wheelDeltaY) !== dir) wheelDeltaY = 0;
-                lastWheelSwitchAt = now;
-                switchFromWrapper(dir);
+                wheel.handle(event);
             };
 
             const wrapperEl = $('fvp-wrapper');
@@ -204,7 +137,7 @@
                 wrapperEl.removeEventListener('pointerup', handleWrapperPointerEnd, true);
                 wrapperEl.removeEventListener('pointercancel', handleWrapperPointerCancel, true);
                 wrapperEl.removeEventListener('wheel', handleWrapperWheel, { capture: true, passive: false });
-                clearTimeout(wheelGestureResetTimer);
+                wheel.destroy();
             });
         };
 

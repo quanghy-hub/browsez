@@ -146,6 +146,24 @@
             }
         });
         pageEvents.bindPageEvents();
+        const unbindOverlayHost = youtubeSubtitles.dom.bindOverlayHost(() => settings);
+
+        // Player tự gọi /api/timedtext (kèm token pot) khi bật CC: bắt lấy URL đó để tải transcript đầy
+        // đủ, rồi hiện cue nguyên vẹn và dịch trước cả đoạn phía trước.
+        const timedtext = youtubeSubtitles.timedtextSource;
+        timedtext?.startCapture?.();
+        const unsubscribeCapture =
+            timedtext?.onCaptureChange?.((videoId) => {
+                const video = state.video;
+                if (!state.enabled || !video || timedtext.getVideoId(video) !== videoId) return;
+                Promise.resolve(timedtext.ensureCuesForVideo(video, { videoId }))
+                    .then((cues) => {
+                        if (!state.enabled || !cues?.length) return;
+                        captionManager.renderCurrentCaption().catch(() => {});
+                        prefetcher.pump({ force: true });
+                    })
+                    .catch(() => {});
+            }) || (() => {});
 
         return {
             state,
@@ -175,6 +193,9 @@
                 stopTranslationMode();
                 observer?.stop();
                 pageEvents.destroy();
+                unbindOverlayHost();
+                unsubscribeCapture();
+                timedtext?.stopCapture?.();
             }
         };
     };

@@ -186,12 +186,19 @@
                 const t = video.currentTime;
                 const playing = !video.paused;
                 video.src = item.value;
-                video.currentTime = t;
-                if (playing) {
-                    video.play().catch(() => {
-                        // Autoplay policy may block resuming after source changes.
-                    });
-                }
+                // A new source resets the position; it can only be restored once its metadata is in.
+                video.addEventListener?.(
+                    'loadedmetadata',
+                    () => {
+                        video.currentTime = t;
+                        if (playing) {
+                            video.play().catch(() => {
+                                // Autoplay policy may block resuming after source changes.
+                            });
+                        }
+                    },
+                    { once: true }
+                );
             }
         };
     };
@@ -231,20 +238,32 @@
         setTimeout(handleGetQuality, 120);
     };
 
+    // The hls.js instance this bridge attached. Kept here (this world) rather than as an expando on the
+    // video, which the content script could not see, so destroy always hits the right instance even
+    // after the video has gone back into the page.
+    let attachedHls = null;
+
+    const handleDestroyHls = () => {
+        if (!attachedHls) return;
+        try {
+            attachedHls.destroy();
+        } catch {
+            /* ignore */
+        }
+        attachedHls = null;
+    };
+
     const handleAttachHls = (source) => {
         if (!source || typeof source !== 'string' || !/^https?:\/\//i.test(source)) return;
         const video = getFloatingVideo();
         if (!video) return;
+        handleDestroyHls();
         if (window.Hls && window.Hls.isSupported()) {
             try {
-                if (video._fvp_hls) {
-                    video._fvp_hls.destroy();
-                    video._fvp_hls = null;
-                }
                 const hls = new window.Hls();
                 hls.loadSource(source);
                 hls.attachMedia(video);
-                video._fvp_hls = hls;
+                attachedHls = hls;
                 hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
                     video.play().catch(() => {});
                 });
@@ -253,18 +272,6 @@
             }
         } else {
             video.src = source;
-        }
-    };
-
-    const handleDestroyHls = () => {
-        const video = getFloatingVideo();
-        if (video?._fvp_hls) {
-            try {
-                video._fvp_hls.destroy();
-            } catch {
-                /* ignore */
-            }
-            video._fvp_hls = null;
         }
     };
 

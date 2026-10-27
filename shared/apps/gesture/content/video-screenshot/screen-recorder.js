@@ -217,22 +217,25 @@
             syncRecorderPauseButton();
         };
 
-        const startScreenRecording = async (region) => {
+        const stopStream = (stream) => {
+            stream?.getTracks?.().forEach((track) => {
+                try {
+                    track.stop();
+                } catch {
+                    // Track may already be stopped by the browser UI.
+                }
+            });
+        };
+
+        const startScreenRecording = async (region, stream) => {
             if (!ctx.isFeatureEnabled() || !canUseScreenRecorder() || recorder) {
+                stopStream(stream);
                 return;
             }
             if (region.width < CONFIG.minRecordWidth || region.height < CONFIG.minRecordHeight) {
+                stopStream(stream);
                 return;
             }
-
-            const stream = await navigator.mediaDevices.getDisplayMedia({
-                video: {
-                    displaySurface: 'browser',
-                    frameRate: 30
-                },
-                preferCurrentTab: true,
-                audio: false
-            });
             const mimeType = getRecorderMimeType();
             const options = mimeType ? { mimeType } : undefined;
             recorderStream = stream;
@@ -299,23 +302,52 @@
             showRecorderControl(region);
         };
 
-        const startRecordRegionMode = () => {
-            if (!ctx.isFeatureEnabled() || !canUseScreenRecorder() || recorder || regionCapture.isRegionModeActive()) {
+        const reportStartError = (error) => {
+            // Người dùng hủy chọn nguồn thì không báo lỗi.
+            if (error?.name !== 'NotAllowedError' && error?.name !== 'AbortError') {
+                showRecorderToast('Không thể bắt đầu ghi hình màn hình');
+            }
+            console.error('[GestureExtension] Screen recording failed', error);
+        };
+
+        let requestingStream = false;
+
+        // Xin quyền ghi màn hình NGAY trong lượt phím F8 (getDisplayMedia cần user activation, kéo vùng
+        // lâu hơn ~5s sẽ mất). Thanh "đang chia sẻ" của trình duyệt cũng hiện trước khi chọn vùng, nên toạ
+        // độ vùng khớp với khung hình ghi được.
+        const startRecordRegionMode = async () => {
+            if (!ctx.isFeatureEnabled() || !canUseScreenRecorder() || recorder || requestingStream || regionCapture.isRegionModeActive()) {
                 return;
             }
-            regionCapture.startRegionMode({
+            requestingStream = true;
+            let stream;
+            try {
+                stream = await navigator.mediaDevices.getDisplayMedia({
+                    video: {
+                        displaySurface: 'browser',
+                        frameRate: 30
+                    },
+                    preferCurrentTab: true,
+                    audio: false
+                });
+            } catch (error) {
+                reportStartError(error);
+                return;
+            } finally {
+                requestingStream = false;
+            }
+            const started = regionCapture.startRegionMode({
                 hintText: 'Giữ chuột trái và kéo để chọn vùng ghi hình',
                 onComplete: (region) => {
-                    startScreenRecording(region).catch((error) => {
+                    startScreenRecording(region, stream).catch((error) => {
+                        stopStream(stream);
                         cleanupRecorder();
-                        // Người dùng hủy chọn nguồn thì không báo lỗi.
-                        if (error?.name !== 'NotAllowedError' && error?.name !== 'AbortError') {
-                            showRecorderToast('Không thể bắt đầu ghi hình màn hình');
-                        }
-                        console.error('[GestureExtension] Screen recording failed', error);
+                        reportStartError(error);
                     });
-                }
+                },
+                onCancel: () => stopStream(stream)
             });
+            if (!started) stopStream(stream);
         };
 
         const toggleScreenRecording = () => {

@@ -4,6 +4,11 @@
 
     videoFloating.createIframeLifecycle = (ctx, deps, videoLifecycle, videoCollection) => {
         const { $, isFeatureEnabled, updatePlaybackOverlayUI, postToFloatedIframe } = deps;
+        const { moveNode, restoreNode } = videoFloating.presentationHelper;
+        // The agent pushes state on every media event; this heartbeat only catches what events miss.
+        const STATE_HEARTBEAT_MS = 1000;
+        let detachLoadListener = () => {};
+        let floatedFrameReloaded = false;
 
         const resetIframePlaybackState = () => {
             Object.assign(ctx.iframePlaybackState, {
@@ -11,22 +16,49 @@
                 paused: true,
                 muted: false,
                 volume: 1,
+                playbackRate: 1,
                 currentTime: 0,
                 duration: 0,
                 bufferedEnd: 0,
+                videoWidth: 0,
+                videoHeight: 0,
                 fitIdx: 0,
                 zoomIdx: 0,
                 rotationAngle: 0
             });
         };
 
+        // Asks the player's agent for its routing key; the answer arrives as `fvp-iframe-videos` and is
+        // handed to adoptFrameKey by the controller. The request carries nothing secret, so '*' is fine.
+        const requestFrameKey = (iframe) => {
+            try {
+                iframe.contentWindow?.postMessage({ type: 'fvp-iframe-hello' }, '*');
+            } catch {
+                // The frame may be navigating.
+            }
+        };
+
+        // A key for the floated frame: the first one, or a new document after the player navigated.
+        const adoptFrameKey = (iframe, key) => {
+            if (ctx.floatedIframe !== iframe || !videoFloating.isFrameKey(key) || key === ctx.floatedIframeKey) return;
+            ctx.floatedIframeKey = key;
+            postToFloatedIframe({ command: 'set-floating-active', active: true, reloaded: floatedFrameReloaded });
+            postToFloatedIframe({ command: 'get-state' });
+        };
+
         const restoreFloatedIframe = ({ clearRefs = false } = {}) => {
-            if (!ctx.floatedIframe) return;
+            const iframe = ctx.floatedIframe;
+            if (!iframe) return;
             clearInterval(ctx.iframeStatePollTimer);
             ctx.iframeStatePollTimer = 0;
+            detachLoadListener();
             postToFloatedIframe({ command: 'set-floating-active', active: false });
-            ctx.floatedIframe.setAttribute('style', ctx.iframeOrigStyle);
-            ctx.iframeOrigPar?.replaceChild(ctx.floatedIframe, ctx.iframePh);
+            iframe.classList?.remove('fvp-rotated-side');
+            if (ctx.iframeOrigStyle === null) iframe.removeAttribute('style');
+            else iframe.setAttribute('style', ctx.iframeOrigStyle);
+            // Without moveBefore the frame reloads on the way back, so its agent (and key) is replaced.
+            if (!restoreNode(iframe, ctx.iframeOrigPar, ctx.iframePh)) ctx.iframeFrameKeys.delete(iframe);
+            ctx.floatedIframeKey = '';
             if (!clearRefs) return;
             ctx.floatedIframe = null;
             ctx.iframeOrigPar = null;
@@ -35,7 +67,7 @@
         };
 
         const floatIframe = (iframe, restoreFunc) => {
-            if (!isFeatureEnabled()) return;
+            if (!isFeatureEnabled() || !iframe?.parentNode) return;
             const shouldApplyLayout = !videoLifecycle.isFloatingShellOpen();
             if (ctx.floatedIframe) {
                 restoreFloatedIframe();
@@ -44,28 +76,39 @@
                 restoreFunc?.(false, true); // Partial restore to clear curVid
             }
             deps.ensureInitialized();
+            const wrapper = $('fvp-wrapper');
+            if (!wrapper) return;
             ctx.floatedIframe = iframe;
+            ctx.floatedIframeKey = '';
             ctx.iframeOrigPar = iframe.parentNode;
-            ctx.iframeOrigStyle = iframe.getAttribute('style') || '';
+            ctx.iframeOrigStyle = iframe.getAttribute('style');
             resetIframePlaybackState();
             ctx.iframePh = videoFloating.core.utils.createPlaceholder();
             ctx.iframePh.style.cssText = `width:${iframe.offsetWidth || 300}px;height:${iframe.offsetHeight || 200}px`;
-            ctx.iframeOrigPar?.replaceChild(ctx.iframePh, iframe);
-            const wrapper = $('fvp-wrapper');
+            ctx.iframeOrigPar.insertBefore(ctx.iframePh, iframe);
             videoLifecycle.clearWrapper(wrapper);
             iframe.style.cssText = 'width:100%;height:100%;border:none;position:absolute;top:0;left:0;transform-origin:center center;';
-            // Moving the element reloads the player, so commands wait for its load event (see postToFloatedIframe).
-            ctx.floatedIframeLoaded = false;
-            const onFloatedIframeLoad = () => {
+
+            // With moveBefore the player keeps playing and its agent keeps its key; otherwise it reloads
+            // and a fresh agent announces itself after the load event.
+            const kept = moveNode(wrapper, iframe);
+            floatedFrameReloaded = !kept;
+            if (!kept) ctx.iframeFrameKeys.delete(iframe);
+            const onLoad = () => {
                 if (ctx.floatedIframe !== iframe) return;
-                ctx.floatedIframeLoaded = true;
-                postToFloatedIframe({ command: 'set-floating-active', active: true });
-                postToFloatedIframe({ command: 'get-state' });
+                // Any load after the float is a fresh document (reload, or the player navigated).
+                floatedFrameReloaded = true;
+                requestFrameKey(iframe);
             };
-            iframe.addEventListener('load', onFloatedIframeLoad, { once: true });
-            wrapper.appendChild(iframe);
-            iframe.style.transform = '';
-            iframe.style.objectFit = '';
+            iframe.addEventListener('load', onLoad);
+            detachLoadListener = () => {
+                iframe.removeEventListener('load', onLoad);
+                detachLoadListener = () => {};
+            };
+            const knownKey = ctx.iframeFrameKeys.get(iframe);
+            if (knownKey) adoptFrameKey(iframe, knownKey);
+            requestFrameKey(iframe);
+
             videoLifecycle.showFloatingShell({
                 applySavedLayout: shouldApplyLayout,
                 isCurrent: () => ctx.floatedIframe === iframe
@@ -73,16 +116,16 @@
             ctx.menuRef?.hide();
             videoCollection.updateVideoOrderUI(null);
             updatePlaybackOverlayUI?.();
-            // Cross-origin players can't be observed directly, so state is polled while visible only.
             ctx.iframeStatePollTimer = setInterval(() => {
                 if (!document.hidden) postToFloatedIframe({ command: 'get-state' });
-            }, 180);
+            }, STATE_HEARTBEAT_MS);
         };
 
         return {
             resetIframePlaybackState,
             restoreFloatedIframe,
-            floatIframe
+            floatIframe,
+            adoptFrameKey
         };
     };
 })();

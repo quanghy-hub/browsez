@@ -51,6 +51,14 @@
             floatingSession.float(preferredVideo);
         };
 
+        // Only follow playback the user started. Feeds autoplay (muted) clips as they scroll into view, and
+        // those must not replace what the user floated. Scrolling grants no user activation; a click or key
+        // press on another player does. Without the API, an audible start is the best signal.
+        const isUserStartedPlayback = (video) => {
+            const activation = globalThis.navigator?.userActivation;
+            return activation ? activation.isActive === true : !video.muted;
+        };
+
         const getPlaybackEventVideo = (event) => {
             const directTarget = event.target instanceof HTMLVideoElement ? event.target : null;
             if (directTarget) return directTarget;
@@ -62,6 +70,7 @@
             if (!videoFloating.core.config.isFeatureEnabled()) return;
             const video = getPlaybackEventVideo(event);
             if (!video || !video.isConnected || video.closest('#fvp-wrapper')) return;
+            if (!ctx.curVid || !isUserStartedPlayback(video)) return;
             window.setTimeout(() => syncFloatingWithPlayingDirectVideo(video), 80);
         };
 
@@ -72,12 +81,8 @@
                 window.addEventListener(eventName, onDirectVideoPlayback, true);
                 ctx.cleanup.push(() => window.removeEventListener(eventName, onDirectVideoPlayback, true));
             });
-
-            return {
-                syncFloatingWithPlayingDirectVideo
-            };
         };
 
-        return { bindEvents, syncFloatingWithPlayingDirectVideo, setFloatingSession };
+        return { bindEvents, setFloatingSession };
     };
 })();

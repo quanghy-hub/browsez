@@ -1,23 +1,20 @@
 (() => {
     const ext = globalThis.GestureExtension;
     const videoFloating = (ext.videoFloating = ext.videoFloating || {});
-    const { FIT_MODES } = videoFloating;
 
     videoFloating.createVideoSwitcher = (ctx, deps, videoCollection, videoLifecycle) => {
         const { el, $, updatePlaybackOverlayUI } = deps;
-        const { restoreVideoNode, restoreVideoPresentation, captureVideoPresentation, createTransitionLayer } =
+        const { restoreNode, restoreVideoPresentation, captureVideoPresentation, createTransitionLayer, moveNode } =
             videoFloating.presentationHelper;
 
         const cleanupSwitchTransition = () => {
             const transition = ctx.state.switchTransition;
             if (!transition) return false;
             const { currentVideo, previousPlaceholder, previousParent, nextVideo, nextPlaceholder, nextParent } = transition;
-            restoreVideoNode(currentVideo, previousParent, previousPlaceholder);
-            restoreVideoNode(nextVideo, nextParent, nextPlaceholder);
+            restoreNode(currentVideo, previousParent, previousPlaceholder);
+            restoreNode(nextVideo, nextParent, nextPlaceholder);
             restoreVideoPresentation(currentVideo);
             restoreVideoPresentation(nextVideo);
-            currentVideo.onplay = currentVideo.onpause = currentVideo.onended = null;
-            nextVideo.onplay = nextVideo.onpause = nextVideo.onended = null;
             currentVideo.pause?.();
             nextVideo.pause?.();
             ctx.state.switchTransition = null;
@@ -55,14 +52,14 @@
             }
 
             videoLifecycle.stopProgressLoop();
+            videoLifecycle.unbindCurrentVideo();
             ctx.state.isSwitchingVideo = true;
-            currentVideo.onplay = currentVideo.onpause = currentVideo.onended = null;
             currentVideo.pause?.();
 
             captureVideoPresentation(nextVideo);
             const nextPlaceholder = videoFloating.core.utils.createPlaceholder();
             nextPlaceholder.style.cssText = `width:${nextVideo.offsetWidth || 300}px;height:${nextVideo.offsetHeight || 200}px`;
-            nextParent.replaceChild(nextPlaceholder, nextVideo);
+            nextParent.insertBefore(nextPlaceholder, nextVideo);
             ctx.state.switchTransition = {
                 currentVideo,
                 previousPlaceholder,
@@ -73,20 +70,23 @@
             };
 
             videoLifecycle.clearWrapper(wrapper, [currentVideo]);
-            const outgoingLayer = createTransitionLayer(currentVideo, dir > 0 ? 'is-outgoing-up' : 'is-outgoing-down', el);
-            const incomingLayer = createTransitionLayer(nextVideo, dir > 0 ? 'is-incoming-from-bottom' : 'is-incoming-from-top', el);
+            const outgoingLayer = createTransitionLayer(currentVideo, dir > 0 ? 'is-outgoing-up' : 'is-outgoing-down', el, wrapper);
+            const incomingLayer = createTransitionLayer(
+                nextVideo,
+                dir > 0 ? 'is-incoming-from-bottom' : 'is-incoming-from-top',
+                el,
+                wrapper
+            );
             if (!outgoingLayer || !incomingLayer) {
                 ctx.state.switchTransition = null;
-                restoreVideoNode(nextVideo, nextParent, nextPlaceholder);
+                restoreNode(nextVideo, nextParent, nextPlaceholder);
                 restoreVideoPresentation(nextVideo);
                 ctx.state.isSwitchingVideo = false;
                 floatFunc?.(nextVideo);
                 return;
             }
 
-            wrapper.appendChild(outgoingLayer);
-            wrapper.appendChild(incomingLayer);
-            nextVideo.style.objectFit = FIT_MODES[0];
+            nextVideo.style.objectFit = videoFloating.FIT_MODES[ctx.fitIdx];
             nextVideo.play().catch(() => {
                 updatePlaybackOverlayUI?.();
             });
@@ -102,13 +102,13 @@
                 clearTimeout(ctx.state.transitionTimer);
                 ctx.state.transitionTimer = 0;
                 ctx.state.isSwitchingVideo = false;
-                restoreVideoNode(currentVideo, previousParent, previousPlaceholder);
+                restoreNode(currentVideo, previousParent, previousPlaceholder);
                 restoreVideoPresentation(currentVideo);
                 currentVideo.pause?.();
                 ctx.state.switchTransition = null;
                 ctx.origPar = nextParent;
                 ctx.ph = nextPlaceholder;
-                wrapper.appendChild(nextVideo);
+                moveNode(wrapper, nextVideo);
                 outgoingLayer.remove();
                 incomingLayer.remove();
                 videoLifecycle.clearWrapper(wrapper, [nextVideo]);

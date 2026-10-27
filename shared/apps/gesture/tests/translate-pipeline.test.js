@@ -1,0 +1,295 @@
+// Behaviour tests for the translation pipeline (language detection, providers, offline budget,
+// message handler retry, translate-core cleanup). Each group loads the real source files into a
+// fresh vm sandbox with a tiny fake GestureExtension, so no browser is needed.
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const ROOT = path.resolve(__dirname, '..');
+
+// Hash pin của engine Bergamot (khớp background/offline-translation.js)
+const GLUE_SHA256 = 'c119d3af0995aae1747c904f8db8e49447144330e4c7bf0ace410a6a0e22edf0';
+const WASM_SHA256 = '492c78592c29362ba27c22e5bf1a6a1e70af46341af4089dcffdf99cee1527dc';
+
+const loadScripts = (relativePaths, { globals = {}, shared = {} } = {}) => {
+    const ext = { background: {}, shared };
+    const sandbox = vm.createContext({
+        GestureExtension: ext,
+        console,
+        URL,
+        TextEncoder,
+        TextDecoder,
+        AbortController,
+        setTimeout,
+        clearTimeout,
+        ...globals
+    });
+    relativePaths.forEach((relativePath) => {
+        vm.runInContext(fs.readFileSync(path.join(ROOT, relativePath), 'utf8'), sandbox, { filename: relativePath });
+    });
+    return { ext, sandbox };
+};
+
+const loadOfflineTranslation = ({ store = {}, offscreen = null } = {}) => {
+    const offlineStore = {
+        MODEL_CONFIG: {},
+        idbGet: async () => null,
+        idbPut: async () => {},
+        idbDelete: async () => {},
+        sha256Hex: async () => '',
+        gunzipIfNeeded: async (buffer) => buffer,
+        fetchBuffer: async () => new ArrayBuffer(0),
+        prepareAligned: () => null,
+        ensureOffscreen: async () => {},
+        sendToEngine: async () => ({ ok: false }),
+        ...store
+    };
+    const { ext } = loadScripts(['background/offline-translation.js'], {
+        shared: { offlineStore },
+        globals: {
+            chrome: {
+                storage: { local: { get: async () => ({}), set: async () => {} } },
+                runtime: { sendMessage: () => Promise.resolve() },
+                offscreen
+            }
+        }
+    });
+    return ext.background.offlineTranslation;
+};
+
+module.exports = async ({ runTest, assert }) => {
+    // ============================================================================
+    // 1. Nhận diện ngôn ngữ (translate-utils)
+    // ============================================================================
+    const { ext: utilsExt } = loadScripts(['background/api-services/translate-utils.js']);
+    const utils = utilsExt.background.translateUtils;
+
+    await runTest('detectTargetLanguage: câu tiếng Anh có tên riêng tiếng Việt vẫn dịch sang tiếng Việt', () => {
+        assert.equal(utils.detectTargetLanguage('The capital Hà Nội has about eight million people.'), 'vi');
+        assert.equal(utils.detectTargetLanguage('Café culture in Paris'), 'vi');
+        assert.equal(utils.detectTargetLanguage('Pokémon'), 'vi');
+    });
+
+    await runTest('detectTargetLanguage: văn bản tiếng Việt được dịch sang tiếng Anh', () => {
+        assert.equal(utils.detectTargetLanguage('Xin chào bác sĩ'), 'en');
+        assert.equal(utils.detectTargetLanguage('Bệnh nhân giảm 50% triệu chứng'), 'en');
+        assert.equal(utils.detectTargetLanguage('Tôi đi học'), 'en');
+        assert.equal(utils.detectTargetLanguage('anh ơi'), 'en');
+        assert.equal(utils.detectTargetLanguage('Hà Nội'), 'en');
+    });
+
+    await runTest('isMostlyVietnamese: tiếng Pháp có dấu không bị coi là tiếng Việt', () => {
+        assert.equal(utils.isMostlyVietnamese('Crème brûlée à la française'), false);
+        assert.equal(utils.isMostlyVietnamese(''), false);
+        assert.equal(utils.isMostlyVietnamese('Bệnh nhân giảm 50% triệu chứng'), true);
+    });
+
+    await runTest('detectSourceLanguage: tiếng Pháp và tiếng Nhật trả về auto, không gán en', () => {
+        assert.equal(utils.detectSourceLanguage("Bonjour, comment ça va aujourd'hui mon ami ?", 'vi'), 'auto');
+        assert.equal(utils.detectSourceLanguage('東京は日本の首都です', 'vi'), 'auto');
+    });
+
+    await runTest('detectSourceLanguage: nhận diện đúng tiếng Anh và tiếng Việt', () => {
+        assert.equal(utils.detectSourceLanguage('The weather is nice today', 'vi'), 'en');
+        assert.equal(utils.detectSourceLanguage('Hello', 'vi'), 'en');
+        assert.equal(utils.detectSourceLanguage('Xin chào bác sĩ', 'en'), 'vi');
+    });
+
+    // ============================================================================
+    // 2. Provider: DeepL và MyMemory với nguồn 'auto'
+    // ============================================================================
+    const { ext: providersExt, sandbox: providersSandbox } = loadScripts([
+        'background/api-services/translate-utils.js',
+        'background/api-services/translate-providers.js'
+    ]);
+    const providers = providersExt.background.translateProviders;
+    let sentRequest = null;
+    const stubFetch = (responseBody) => {
+        providersSandbox.fetch = async (url, options = {}) => {
+            sentRequest = { url: String(url), body: options.body ? JSON.parse(options.body) : null };
+            return { ok: true, status: 200, json: async () => responseBody };
+        };
+    };
+
+    await runTest('DeepL: nguồn auto thì bỏ source_lang khỏi body để DeepL tự nhận diện', async () => {
+        stubFetch({ translations: [{ text: 'Xin chào' }] });
+        const translated = await providers.translateWithDeepL('Hello', 'auto', 'vi', { apiKey: 'test-key' });
+        assert.equal(translated, 'Xin chào');
+        assert.equal(sentRequest.body.target_lang, 'VI');
+        assert.equal('source_lang' in sentRequest.body, false);
+    });
+
+    await runTest('DeepL: nguồn đã biết thì gửi source_lang viết hoa', async () => {
+        stubFetch({ translations: [{ text: 'Hello' }] });
+        await providers.translateWithDeepL('Xin chào', 'vi', 'en', { apiKey: 'test-key' });
+        assert.equal(sentRequest.body.source_lang, 'VI');
+        assert.equal(sentRequest.body.target_lang, 'EN');
+    });
+
+    await runTest('MyMemory: nguồn auto dùng langpair en|vi', async () => {
+        stubFetch({ responseData: { translatedText: 'Xin chào' } });
+        const translated = await providers.translateWithMyMemoryChunk('Hello', 'auto', 'vi', {});
+        assert.equal(translated, 'Xin chào');
+        assert.equal(new URL(sentRequest.url).searchParams.get('langpair'), 'en|vi');
+    });
+
+    // ============================================================================
+    // 3. translate-core: cleanResult, offlineBudgetMs, thông báo lỗi
+    // ============================================================================
+    const { ext: coreExt } = loadScripts(['shared/translate-core.js']);
+    const core = coreExt.shared.translateCore;
+    let lastPayload = null;
+    let reply = {};
+    coreExt.shared.messaging = {
+        sendRuntimeMessage: async (type, payload) => {
+            lastPayload = payload;
+            return reply;
+        }
+    };
+
+    await runTest('cleanResult: giữ nguyên dấu câu, %, C# và ngoặc kép', async () => {
+        reply = { translatedText: '- Bạn có khỏe không?' };
+        const question = await core.translateDetailed('Are you well?', { cleanResult: true });
+        assert.equal(question.translatedText, '- Bạn có khỏe không?');
+
+        reply = { translatedText: '  "Giá tăng 50%" và C# ' };
+        const mixed = await core.translateDetailed('Price up 50% and C#', { cleanResult: true });
+        assert.equal(mixed.translatedText, '"Giá tăng 50%" và C#');
+    });
+
+    await runTest('cleanResult: vẫn cắt khoảng trắng và ký tự vô hình ở hai đầu, gộp dòng trống thừa', async () => {
+        reply = { translatedText: '\u200B\uFEFF Xin chào? \u200D' };
+        const edges = await core.translateDetailed('Hi?', { cleanResult: true });
+        assert.equal(edges.translatedText, 'Xin chào?');
+
+        reply = { translatedText: 'Dòng một\n\n\n\n- Dòng hai?\n' };
+        const lines = await core.translateDetailed('Line one\n\n\n\n- Line two?', { cleanResult: true });
+        assert.equal(lines.translatedText, 'Dòng một\n\n- Dòng hai?');
+    });
+
+    await runTest('translateDetailed: offlineBudgetMs đi kèm payload gửi xuống background', async () => {
+        reply = { translatedText: 'Xin chào' };
+        await core.translateDetailed('Hello', { targetLanguage: 'vi', offlineBudgetMs: 800 });
+        assert.equal(lastPayload.offlineBudgetMs, 800);
+
+        await core.translateDetailed('Hello', { targetLanguage: 'vi' });
+        assert.equal('offlineBudgetMs' in lastPayload, false);
+    });
+
+    await runTest('translateDetailed: báo lỗi tiếng Việt có dấu khi không có bản dịch', async () => {
+        reply = {};
+        const result = await core.translateDetailed('Hello', {});
+        assert.equal(result.error, 'Không có nội dung dịch trả về');
+    });
+
+    // ============================================================================
+    // 4. Offline: chỉ en→vi có model, budget được kẹp
+    // ============================================================================
+    await runTest('offline: chỉ cặp en→vi có model, auto hoặc vi→en đi online', () => {
+        const offline = loadOfflineTranslation();
+        assert.equal(offline.isPairSupported('en', 'vi'), true);
+        assert.equal(offline.isPairSupported('auto', 'vi'), false);
+        assert.equal(offline.isPairSupported('vi', 'en'), false);
+    });
+
+    await runTest('offline: tryTranslate dùng budgetMs (kẹp tối thiểu 300ms), không truyền thì mặc định 1200ms', async () => {
+        const offline = loadOfflineTranslation({
+            store: {
+                // Engine pass kiểm hash pin: glue (chuỗi 4 byte) và wasm (1 byte)
+                idbGet: async (key) => (key === 'engine.glue' ? 'glue' : new Uint8Array([1])),
+                sha256Hex: async (bytes) => (bytes.length === 1 ? WASM_SHA256 : GLUE_SHA256),
+                sendToEngine: async (type) => {
+                    if (type === 'offline-engine/load') {
+                        return { ok: true };
+                    }
+                    await new Promise((resolve) => setTimeout(resolve, 600));
+                    return { text: 'Xin chào' };
+                }
+            },
+            offscreen: { createDocument: async () => {} }
+        });
+        const params = { text: 'Hello', sourceLanguage: 'en', targetLanguage: 'vi' };
+        assert.equal(await offline.tryTranslate({ ...params, budgetMs: 1 }), null, 'budget 1ms bị kẹp lên 300ms nên engine 600ms hết giờ');
+        assert.equal(await offline.tryTranslate(params), 'Xin chào', 'không truyền budget thì dùng 1200ms');
+    });
+
+    // ============================================================================
+    // 5. handleTranslateText: budget tới offline và thử lại chiều ngược lại
+    // ============================================================================
+    const { ext: handlerExt } = loadScripts(['background/message-handlers.js']);
+    const { handleTranslateText } = handlerExt.background.messageHandlers;
+
+    await runTest('handleTranslateText: offlineBudgetMs được truyền tới tryTranslate', async () => {
+        let budgetSeen = null;
+        handlerExt.background.apiServiceRegistry = {
+            detectTargetLanguage: () => 'vi',
+            executeTranslate: async () => {
+                throw new Error('không được gọi khi offline đã có kết quả');
+            }
+        };
+        handlerExt.background.offlineTranslation = {
+            isPairSupported: () => true,
+            isEnabled: async () => true,
+            tryTranslate: async ({ budgetMs }) => {
+                budgetSeen = budgetMs;
+                return 'Xin chào';
+            }
+        };
+        const res = await handleTranslateText({ text: 'Hello', sourceLanguage: 'en', offlineBudgetMs: 2500 });
+        assert.equal(budgetSeen, 2500);
+        assert.equal(res.result.provider, 'bergamot-offline');
+        assert.equal(res.result.translatedText, 'Xin chào');
+    });
+
+    await runTest('handleTranslateText: kết quả giống input khi tự chọn chiều thì thử chiều ngược lại đúng một lần', async () => {
+        const calls = [];
+        handlerExt.background.apiServiceRegistry = {
+            detectTargetLanguage: () => 'vi',
+            executeTranslate: async ({ targetLanguage }) => {
+                calls.push(targetLanguage);
+                return targetLanguage === 'en'
+                    ? { provider: 'mymemory', translatedText: 'Hello', sourceLanguage: 'fr' }
+                    : { provider: 'google', translatedText: 'Bonjour' };
+            }
+        };
+        delete handlerExt.background.offlineTranslation;
+        const res = await handleTranslateText({ text: 'Bonjour' });
+        assert.deepEqual(calls, ['vi', 'en']);
+        assert.equal(res.ok, true);
+        assert.equal(res.result.translatedText, 'Hello');
+        assert.equal(res.result.targetLanguage, 'en');
+        assert.equal(res.result.provider, 'mymemory');
+        assert.equal(res.result.sourceLanguage, 'fr');
+    });
+
+    await runTest('handleTranslateText: có targetLanguage truyền vào thì không tự thử lại', async () => {
+        const calls = [];
+        handlerExt.background.apiServiceRegistry = {
+            detectTargetLanguage: () => 'en',
+            executeTranslate: async ({ targetLanguage }) => {
+                calls.push(targetLanguage);
+                return { provider: 'google', translatedText: 'Bonjour' };
+            }
+        };
+        const res = await handleTranslateText({ text: 'Bonjour', targetLanguage: 'vi' });
+        assert.deepEqual(calls, ['vi']);
+        assert.equal(res.result.translatedText, 'Bonjour');
+        assert.equal(res.result.targetLanguage, 'vi');
+    });
+
+    await runTest('handleTranslateText: lỗi khi thử lại thì giữ kết quả lần đầu', async () => {
+        handlerExt.background.apiServiceRegistry = {
+            detectTargetLanguage: () => 'vi',
+            executeTranslate: async ({ targetLanguage }) => {
+                if (targetLanguage === 'en') {
+                    throw new Error('provider down');
+                }
+                return { provider: 'google', translatedText: 'Bonjour' };
+            }
+        };
+        const res = await handleTranslateText({ text: 'Bonjour' });
+        assert.equal(res.ok, true);
+        assert.equal(res.result.translatedText, 'Bonjour');
+        assert.equal(res.result.targetLanguage, 'vi');
+    });
+};

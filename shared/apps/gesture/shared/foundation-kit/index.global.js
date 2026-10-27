@@ -147,43 +147,26 @@
   }
 
   function queryAllDeep(selector, root = (typeof document !== 'undefined' ? document : null), maxDepth = 10) {
-    if (!root || typeof selector !== 'string') return [];
-    const resultSet = new Set();
-    const visited = new Set();
-
-    function visit(node, depth) {
-      if (!node || depth > maxDepth || visited.has(node)) return;
-      visited.add(node);
-
-      if (typeof node.querySelectorAll === 'function') {
-        try {
-          const matches = node.querySelectorAll(selector);
-          for (let i = 0; i < matches.length; i++) {
-            resultSet.add(matches[i]);
-          }
-        } catch (_) {}
+    if (!root || typeof selector !== 'string' || typeof root.querySelectorAll !== 'function') return [];
+    // One native querySelectorAll per tree scope (document + each shadow root), plus one '*' scan
+    // per scope to find shadow hosts. The old walk ran querySelectorAll on every element.
+    // maxDepth bounds shadow-root nesting.
+    const results = [];
+    const visit = (scope, depth) => {
+      try {
+        const matches = scope.querySelectorAll(selector);
+        for (let i = 0; i < matches.length; i++) results.push(matches[i]);
+      } catch (_) {
+        return;
       }
-
-      const isDoc = typeof Document !== 'undefined' && node instanceof Document;
-      const isShadow = typeof ShadowRoot !== 'undefined' && node instanceof ShadowRoot;
-
-      const children = isDoc
-        ? (node.documentElement ? [node.documentElement] : [])
-        : isShadow
-          ? Array.from(node.children || [])
-          : Array.from(node.children || []);
-
-      for (const child of children) {
-        if (!child) continue;
-        if (child.shadowRoot) {
-          visit(child.shadowRoot, depth + 1);
-        }
-        visit(child, depth + 1);
+      if (depth >= maxDepth) return;
+      const all = scope.querySelectorAll('*');
+      for (let i = 0; i < all.length; i++) {
+        if (all[i].shadowRoot) visit(all[i].shadowRoot, depth + 1);
       }
-    }
-
+    };
     visit(root, 0);
-    return Array.from(resultSet);
+    return results;
   }
 
   function queryDeep(selector, root) {

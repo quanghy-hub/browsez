@@ -114,9 +114,12 @@
                 const cfg = getConfig();
                 if (!cfg.enabled || !cfg.pager.enabled) return;
                 if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+                if (event.defaultPrevented || pager.isOverlayOpen()) return;
                 if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
                 if (!shouldRunPagerForForum()) return;
-                if (touch.isExtensionUiTarget(event) || isEditable(event.target)) return;
+                // Trong shadow DOM event.target là host, nên lấy phần tử thật ở đầu composed path.
+                const realTarget = event.composedPath?.()[0] || event.target;
+                if (touch.isExtensionUiTarget(event) || isEditable(realTarget)) return;
                 if (event.target instanceof Element && event.target.closest('#fvp-container')) return;
                 if (isVideoAtPointer()) return;
 
@@ -142,7 +145,8 @@
 
                 pager.goPage(dir, Math.min(currentHops, maxHops), currentHops > maxHops);
             },
-            true
+            // Bubble: trang đã tự xử lý phím (preventDefault) thì pager không can thiệp.
+            false
         );
 
         addListener(

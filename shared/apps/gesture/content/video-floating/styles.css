@@ -174,6 +174,8 @@
     width: 100%;
     height: 100%;
     position: relative;
+    /* Lets rotated media size itself with cqw/cqh (see .fvp-rotated-side). */
+    container-type: size;
     background: #000;
     display: flex;
     align-items: center;
@@ -231,14 +233,26 @@
 /* Cross-origin players need native interaction (play button, quality menu).
    Wrapper gestures never receive events from inside an OOPIF anyway, while our
    per-frame agent (iframe-gestures.js) handles wheel/touch inside the frame.
-   Geometry (size + centering) is computed in ui-controls.js from the inner
-   video's reported dimensions — CSS only provides static defaults. */
+   Fit/zoom/rotate are a transform computed in ui-controls.js from the inner
+   video's reported size; CSS only provides static defaults. */
 #fvp-wrapper iframe {
     position: absolute;
     border: none !important;
     transform-origin: center center;
     transition: transform 0.3s ease;
     pointer-events: auto;
+}
+
+/* A quarter turn swaps the media box's width and height, so the rotated picture fits the
+   frame instead of being cropped (video-lifecycle.js, ui-controls.js). Without container
+   query units the declarations are dropped and the box keeps the frame's size. */
+#fvp-wrapper video.fvp-rotated-side,
+#fvp-wrapper iframe.fvp-rotated-side {
+    width: 100cqh !important;
+    height: 100cqw !important;
+    top: 50% !important;
+    left: 50% !important;
+    translate: -50% -50%;
 }
 
 /* While the box is dragged or resized the player must not take the pointer (drag-resize.js). */
@@ -678,7 +692,8 @@
    VIDEO CONTROLS - SEEK NOTICE
    ============================================ */
 .vf-notice {
-    position: absolute;
+    /* top/right are set from the media's rect (seek-notice-ui.js) */
+    position: fixed;
     top: 12px;
     right: 12px;
     background: rgba(0, 0, 0, 0.65);

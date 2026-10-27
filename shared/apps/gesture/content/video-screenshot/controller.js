@@ -50,12 +50,21 @@
             }, 80);
         };
 
+        // Chỉ thay đổi DOM có thêm/bớt <video> mới cần đồng bộ nút chụp; mọi mutation khác (feed,
+        // quảng cáo, đồng hồ) bỏ qua để không quét lại video liên tục.
+        const touchesVideo = (node) =>
+            node?.nodeType === 1 && (node.nodeName === 'VIDEO' || (!!node.firstElementChild && !!node.querySelector?.('video')));
+        const hasVideoMutation = (records) =>
+            records.some((record) => [...record.addedNodes].some(touchesVideo) || [...record.removedNodes].some(touchesVideo));
+
         const startObserver = () => {
             if (observer || !document.body) {
                 return;
             }
-            observer = new MutationObserver(() => {
-                queueSyncTrigger();
+            observer = new MutationObserver((records) => {
+                if (hasVideoMutation(records)) {
+                    queueSyncTrigger();
+                }
             });
             observer.observe(document.body, {
                 childList: true,
@@ -84,6 +93,9 @@
         removeShortcutListener = interactions.bindKeyboardShortcut();
         window.addEventListener('resize', queueSyncTrigger);
         window.addEventListener('scroll', queueSyncTrigger, true);
+        // Video có kích thước/khung hình muộn (lazy, autoplay) không tạo mutation: đồng bộ khi nó có metadata hoặc phát.
+        document.addEventListener('loadedmetadata', queueSyncTrigger, true);
+        document.addEventListener('play', queueSyncTrigger, true);
 
         if (document.body) {
             syncObserverLifecycle();
@@ -101,7 +113,7 @@
         return {
             onConfigChange() {
                 if (!isFeatureEnabled()) {
-                    captureRegion.removeRegionOverlay();
+                    captureRegion.cancelRegionMode();
                     screenRecorder.stopScreenRecording();
                     stopObserver();
                     trigger.syncTrigger();
@@ -114,10 +126,12 @@
             destroy() {
                 stopObserver();
                 removeShortcutListener();
-                captureRegion.removeRegionOverlay();
+                captureRegion.cancelRegionMode();
                 screenRecorder.stopScreenRecording();
                 window.removeEventListener('resize', queueSyncTrigger);
                 window.removeEventListener('scroll', queueSyncTrigger, true);
+                document.removeEventListener('loadedmetadata', queueSyncTrigger, true);
+                document.removeEventListener('play', queueSyncTrigger, true);
                 window.clearTimeout(syncTimer);
                 trigger.destroy();
             }

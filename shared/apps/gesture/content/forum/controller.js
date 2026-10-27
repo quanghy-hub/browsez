@@ -166,13 +166,35 @@
             return applied;
         };
 
-        const debouncedRefresh = debounce(refresh, 180);
+        // Resize khi layout vẫn bật chỉ cân lại cột; đổi trạng thái bật/tắt thì dựng lại như cũ.
+        const onResize = debounce(() => {
+            if (shouldActivate() && activeWrappers.length) {
+                activeWrappers.forEach((instance) => {
+                    if (instance.wrapper.isConnected) instance.rebalance();
+                });
+                return;
+            }
+            refresh();
+        }, 180);
+
+        // Số bài vừa được xếp vào cột từ các container đang ẩn.
+        const absorbNewPosts = () => {
+            let absorbed = 0;
+            activeWrappers.forEach((instance) => {
+                if (instance.container.isConnected) absorbed += instance.absorbNewItems();
+            });
+            return absorbed;
+        };
+
         const debouncedApply = debounce(() => {
             if (!shouldActivate()) {
                 setObserverActive(false);
                 showContent();
                 return;
             }
+
+            // Bài XenForo chèn vào container đang ẩn (trả lời nhanh, tin mới) phải được xếp cột trước khi áp layout.
+            if (absorbNewPosts() > 0) showContent();
 
             const applied = applyMasonry();
             setObserverActive(true);
@@ -187,10 +209,9 @@
             if (observer || !document.body) return;
             observer = new MutationObserver((mutations) => {
                 if (!shouldActivate()) return;
-                const hasRelevantMutation = mutations.some((mutation) => {
-                    if (canMutationAffectForumLayout(mutation.target)) return true;
-                    return [...mutation.addedNodes, ...mutation.removedNodes].some((node) => canMutationAffectForumLayout(node));
-                });
+                const hasRelevantMutation = mutations.some((mutation) =>
+                    [...mutation.addedNodes, ...mutation.removedNodes].some((node) => canMutationAffectForumLayout(node))
+                );
                 if (hasRelevantMutation) {
                     debouncedApply();
                 }
@@ -208,7 +229,7 @@
                 loadHandler = null;
             }
             if (resizeBound) {
-                window.removeEventListener('resize', debouncedRefresh);
+                window.removeEventListener('resize', onResize);
                 resizeBound = false;
             }
         };
@@ -241,7 +262,7 @@
             }, currentConfig.initDelay);
 
             if (!resizeBound) {
-                window.addEventListener('resize', debouncedRefresh, { passive: true });
+                window.addEventListener('resize', onResize, { passive: true });
                 resizeBound = true;
             }
         };

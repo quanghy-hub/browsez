@@ -17,7 +17,8 @@
             updatePlaybackOverlayUI
         } = deps;
 
-        const { captureVideoPresentation, restoreVideoPresentation, restoreVideoNode } = videoFloating.presentationHelper;
+        const { captureVideoPresentation, restoreVideoPresentation, restoreNode, moveNode } = videoFloating.presentationHelper;
+        const { buildMediaTransform, isSidewaysAngle } = videoFloating.core.utils;
 
         const isFloatingShellOpen = () => !!(ctx.box && ctx.box.style.display !== 'none');
 
@@ -35,13 +36,27 @@
         };
 
         const applyTransform = () => {
-            if (!ctx.curVid) return;
-            const zoom = ZOOM_LEVELS[ctx.zoomIdx];
-            const transforms = [];
-            if (ctx.rotationAngle) transforms.push(`rotate(${ctx.rotationAngle}deg)`);
-            if (zoom !== 1) transforms.push(`scale(${zoom})`);
-            ctx.curVid.style.transform = transforms.join(' ');
-            ctx.curVid.style.objectFit = ctx.rotationAngle === 90 || ctx.rotationAngle === 270 ? 'contain' : FIT_MODES[ctx.fitIdx];
+            const video = ctx.curVid;
+            if (!video) return;
+            const sideways = isSidewaysAngle(ctx.rotationAngle);
+            video.style.transform = buildMediaTransform({ angle: ctx.rotationAngle, zoom: ZOOM_LEVELS[ctx.zoomIdx] });
+            video.style.objectFit = sideways ? 'contain' : FIT_MODES[ctx.fitIdx];
+            video.classList?.toggle('fvp-rotated-side', sideways);
+        };
+
+        const renderProgress = () => {
+            const video = ctx.curVid;
+            if (!video?.duration) return;
+            if (!ctx.state.isSeeking) {
+                const seek = $('fvp-seek');
+                if (seek) seek.value = (video.currentTime / video.duration) * 10000;
+                const td = $('fvp-time-display');
+                if (td) td.textContent = `${formatTime(video.currentTime)}/${formatTime(video.duration)}`;
+            }
+            if (video.buffered?.length) {
+                const buffer = $('fvp-buffer');
+                if (buffer) buffer.style.width = `${(video.buffered.end(video.buffered.length - 1) / video.duration) * 100}%`;
+            }
         };
 
         const stopProgressLoop = () => {
@@ -51,24 +66,17 @@
             }
         };
 
+        // Animation frames only while playing (a smooth seek bar); paused media is redrawn by its
+        // timeupdate/seeked/progress events, so an idle floating box costs nothing per frame.
         const startProgressLoop = () => {
             stopProgressLoop();
-            const updateLoop = () => {
+            const tick = () => {
+                ctx.state.rafId = null;
                 if (!ctx.curVid) return;
-                if (!ctx.state.isSeeking && ctx.curVid.duration) {
-                    const seek = $('fvp-seek');
-                    if (seek) seek.value = (ctx.curVid.currentTime / ctx.curVid.duration) * 10000;
-                    const td = $('fvp-time-display');
-                    if (td) td.textContent = `${formatTime(ctx.curVid.currentTime)}/${formatTime(ctx.curVid.duration)}`;
-                }
-                if (ctx.curVid.buffered?.length && ctx.curVid.duration) {
-                    const buffer = $('fvp-buffer');
-                    if (buffer)
-                        buffer.style.width = `${(ctx.curVid.buffered.end(ctx.curVid.buffered.length - 1) / ctx.curVid.duration) * 100}%`;
-                }
-                ctx.state.rafId = requestAnimationFrame(updateLoop);
+                renderProgress();
+                if (!ctx.curVid.paused) ctx.state.rafId = requestAnimationFrame(tick);
             };
-            ctx.state.rafId = requestAnimationFrame(updateLoop);
+            ctx.state.rafId = requestAnimationFrame(tick);
         };
 
         const clearWrapper = (wrapper, keepNodes = []) => {
@@ -79,13 +87,42 @@
             });
         };
 
+        // Listeners, not on* properties: the page keeps its own onplay/onended handlers.
+        let unbindCurrentVideo = () => {};
         const bindCurrentVideo = (video, onEnded) => {
+            unbindCurrentVideo();
             if (!video) return;
-            video.onplay = () => updatePlaybackOverlayUI?.();
-            video.onpause = () => updatePlaybackOverlayUI?.();
-            video.onended = () => {
-                updatePlaybackOverlayUI?.();
-                onEnded?.();
+            const onRedraw = () => {
+                if (video.paused) renderProgress();
+            };
+            const listeners = [
+                [
+                    'play',
+                    () => {
+                        updatePlaybackOverlayUI?.();
+                        startProgressLoop();
+                    }
+                ],
+                [
+                    'pause',
+                    () => {
+                        updatePlaybackOverlayUI?.();
+                        renderProgress();
+                    }
+                ],
+                [
+                    'ended',
+                    () => {
+                        updatePlaybackOverlayUI?.();
+                        onEnded?.();
+                    }
+                ],
+                ...['timeupdate', 'seeked', 'durationchange', 'progress', 'loadedmetadata'].map((type) => [type, onRedraw])
+            ];
+            listeners.forEach(([type, fn]) => video.addEventListener(type, fn));
+            unbindCurrentVideo = () => {
+                listeners.forEach(([type, fn]) => video.removeEventListener(type, fn));
+                unbindCurrentVideo = () => {};
             };
         };
 
@@ -99,14 +136,15 @@
             updateSpeedUI?.();
             videoCollection.updateVideoOrderUI(video);
             updatePlaybackOverlayUI?.();
-            startProgressLoop();
             bindCurrentVideo(video, onEnded);
+            renderProgress();
+            startProgressLoop();
 
             if (!video.src && !video.currentSrc && !video.srcObject) {
                 const detector = videoFloating.media?.detector;
                 const candidate = detector?.getVideoSourceCandidate?.(video);
                 if (candidate && typeof candidate === 'string') {
-                    const isM3u8 = candidate.includes('.m3u8') || candidate.includes('m3u8') || video.dataset?.type === 'm3u8';
+                    const isM3u8 = candidate.includes('m3u8') || video.dataset?.type === 'm3u8';
                     if (isM3u8) {
                         try {
                             videoFloating.core.utils.postToPageWorld({
@@ -129,6 +167,7 @@
 
         const restore = (cleanupSwitchTransition, restoreFloatedIframe) => {
             stopProgressLoop();
+            unbindCurrentVideo();
             if (ctx.state.seekApplyRaf) {
                 cancelAnimationFrame(ctx.state.seekApplyRaf);
                 ctx.state.seekApplyRaf = 0;
@@ -143,22 +182,14 @@
             ctx.state.isSeeking = false;
             ctx.state.seekDragActive = false;
 
+            // page-api keeps its own handle on the HLS instance it attached, whichever video it is on now.
             videoFloating.core.utils.postToPageWorld({ type: 'fvp-page-destroy-hls' });
 
             if (ctx.floatedIframe) {
                 restoreFloatedIframe?.({ clearRefs: true });
             } else if (!transitionRestored && ctx.curVid) {
-                if (ctx.curVid._fvp_hls) {
-                    try {
-                        ctx.curVid._fvp_hls.destroy();
-                    } catch {
-                        /* ignore */
-                    }
-                    ctx.curVid._fvp_hls = null;
-                }
-                restoreVideoNode(ctx.curVid, ctx.origPar, ctx.ph);
+                restoreNode(ctx.curVid, ctx.origPar, ctx.ph);
                 restoreVideoPresentation(ctx.curVid);
-                ctx.curVid.onplay = ctx.curVid.onpause = ctx.curVid.onended = null;
                 ctx.curVid = null;
             }
 
@@ -182,9 +213,11 @@
             if (ctx.curVid && ctx.curVid !== video) {
                 restoreFunc?.();
             }
-            if (ctx.curVid === video) return;
+            if (ctx.curVid === video || !video?.parentNode) return;
 
             deps.ensureInitialized();
+            const wrapper = $('fvp-wrapper');
+            if (!wrapper) return;
             ctx.videoSequence = videoCollection.getSwitchVideos();
             ctx.origPar = video.parentNode;
             ctx.curVid = video;
@@ -192,11 +225,10 @@
             captureVideoPresentation(video);
             ctx.ph = videoFloating.core.utils.createPlaceholder();
             ctx.ph.style.cssText = `width:${video.offsetWidth || 300}px;height:${video.offsetHeight || 200}px`;
-            ctx.origPar?.replaceChild(ctx.ph, video);
+            ctx.origPar.insertBefore(ctx.ph, video);
 
-            const wrapper = $('fvp-wrapper');
             clearWrapper(wrapper);
-            wrapper.appendChild(video);
+            moveNode(wrapper, video);
             video.style.objectFit = FIT_MODES[ctx.fitIdx];
 
             showFloatingShell({
@@ -216,6 +248,7 @@
             startProgressLoop,
             clearWrapper,
             activateCurrentVideo,
+            unbindCurrentVideo: () => unbindCurrentVideo(),
             restore,
             float
         };

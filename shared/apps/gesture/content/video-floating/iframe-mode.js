@@ -3,8 +3,10 @@
     const videoFloating = (ext.videoFloating = ext.videoFloating || {});
 
     videoFloating.createIframeController = () => {
-        const iframeUiState = { fitIdx: 0, zoomIdx: 0, rotationAngle: 0 };
         let isFloatingActive = false;
+        // Inline object-fit/object-position overridden while floated, restored when the frame is put back
+        // (with Element.moveBefore the document survives the round trip, so nothing may leak).
+        const forcedVideoStyles = new Map();
 
         const ensureCenterStyle = () => {
             if (document.getElementById('fvp-iframe-center-style')) return;
@@ -20,62 +22,83 @@
             `;
             (document.head || document.documentElement).appendChild(style);
         };
-        const removeCenterStyle = () => {
-            document.getElementById('fvp-iframe-center-style')?.remove();
+
+        const FORCED_PROPS = [
+            ['object-fit', 'contain'],
+            ['object-position', 'center center']
+        ];
+        const forceContainOnVideos = () => {
             try {
-                document.documentElement.classList.remove('fvp-iframe-floating');
+                document.querySelectorAll('video').forEach((video) => {
+                    if (!forcedVideoStyles.has(video)) {
+                        forcedVideoStyles.set(
+                            video,
+                            FORCED_PROPS.map(([prop]) => [prop, video.style.getPropertyValue(prop), video.style.getPropertyPriority(prop)])
+                        );
+                    }
+                    FORCED_PROPS.forEach(([prop, value]) => video.style.setProperty(prop, value, 'important'));
+                });
             } catch {
                 void 0;
             }
         };
-        // If the embed shows its own big play button after reload, auto-click it
-        // so the user doesn't have to click twice (once to float, once to play).
+        const releaseForcedVideoStyles = () => {
+            forcedVideoStyles.forEach((saved, video) => {
+                try {
+                    saved.forEach(([prop, value, priority]) => {
+                        if (value) video.style.setProperty(prop, value, priority);
+                        else video.style.removeProperty(prop);
+                    });
+                } catch {
+                    void 0;
+                }
+            });
+            forcedVideoStyles.clear();
+        };
+
+        // A reloaded embed (moved without Element.moveBefore) may show its own big play button; click it
+        // so the user does not have to start playback twice. Never done for a frame that kept its state.
         const tryAutoPlayEmbed = () => {
             try {
-                const playBtn = document.getElementById('jsReadyPlay') || document.querySelector('.video-icon__play, #jsReadyPlay');
+                const playBtn = document.getElementById('jsReadyPlay') || document.querySelector('.video-icon__play');
                 if (playBtn && playBtn.offsetParent !== null) playBtn.click();
             } catch {
                 void 0;
             }
         };
-        const setFloatingActive = (active) => {
+        const autoPlayTimers = [];
+
+        const setFloatingActive = (active, { reloaded = false } = {}) => {
             isFloatingActive = active;
-            // Created on first activation only, so embedded frames on ordinary pages carry no extension DOM.
-            if (active) ensureCenterStyle();
-            try {
-                document.documentElement.classList.toggle('fvp-iframe-floating', !!active);
-            } catch {
-                void 0;
+            autoPlayTimers.splice(0).forEach(clearTimeout);
+            if (!active) {
+                document.documentElement?.classList?.remove('fvp-iframe-floating');
+                document.getElementById('fvp-iframe-center-style')?.remove();
+                releaseForcedVideoStyles();
+                return;
             }
-            if (active) {
-                // The move into #fvp-wrapper reloads the iframe document; the new
-                // document's video starts in "loading" state and needs a click on
-                // its big play button to init HLS. Try now and again shortly after.
+            // Created on first activation only, so embedded frames on ordinary pages carry no extension DOM.
+            ensureCenterStyle();
+            document.documentElement?.classList?.add('fvp-iframe-floating');
+            forceContainOnVideos();
+            if (reloaded) {
                 tryAutoPlayEmbed();
-                setTimeout(tryAutoPlayEmbed, 800);
-                setTimeout(tryAutoPlayEmbed, 1800);
-                try {
-                    document.querySelectorAll('video').forEach((v) => {
-                        v.style.setProperty('object-fit', 'contain', 'important');
-                        v.style.setProperty('object-position', 'center center', 'important');
-                    });
-                } catch {
-                    void 0;
-                }
+                autoPlayTimers.push(setTimeout(tryAutoPlayEmbed, 800), setTimeout(tryAutoPlayEmbed, 1800));
             }
         };
 
         const getFloatingActive = () => isFloatingActive;
 
+        const channel = videoFloating.createFrameChannel();
+
         const videoManager = videoFloating.createIframeVideoManager({
-            iframeUiState,
             onStateChange: () => messageBridge.postIframeState()
         });
 
         const messageBridge = videoFloating.createIframeMessageBridge({
             videoManager,
-            iframeUiState,
-            setFloatingActive
+            setFloatingActive,
+            channel
         });
 
         const gestures = videoFloating.createIframeGestures({
@@ -89,7 +112,7 @@
 
         const onVideoPlay = (event) => {
             const video = event.target;
-            if (!(video instanceof HTMLVideoElement) || !video.isConnected) return;
+            if (!(video instanceof HTMLMediaElement) || !video.isConnected) return;
             videoManager.setActiveIframeVideo(video);
             messageBridge.postIframeState();
         };
@@ -98,15 +121,15 @@
         // Event-driven (DOM/media changes) plus a slow heartbeat; paused while the tab is hidden.
         const detection = videoFloating.core.utils.createDetectionScheduler(() => messageBridge.reportVideos({ force: true }));
         messageBridge.reportVideos();
-        messageBridge.postIframeState();
 
         return {
             onConfigChange() {},
             destroy() {
-                removeCenterStyle();
+                setFloatingActive(false);
                 videoManager.unbindActiveIframeState();
                 uninstallMessageBridge();
                 uninstallGestures();
+                channel.destroy();
                 window.removeEventListener('play', onVideoPlay, true);
                 detection.destroy();
             }

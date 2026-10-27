@@ -16,6 +16,10 @@
             tap: { start: null, last: null },
             edge: {
                 active: false,
+                element: null,
+                strength: 0,
+                start: null,
+                lock: null,
                 lastY: 0,
                 lastTime: 0,
                 velocity: 0,
@@ -105,13 +109,18 @@
                     cancelled: false
                 };
                 const edgeStrength = cfg.edge.enabled ? scroll.getEdgeStrength(touchPoint.clientX, cfg.edge.width, cfg.edge.side) : 0;
-                if (edgeStrength > 0) {
-                    const element = document.scrollingElement || document.documentElement;
+                // Không tìm được phần tử cuộn thì không bật edge scroll, để cuộn gốc của trình duyệt hoạt động.
+                const edgeElement = edgeStrength > 0 ? scroll.findScrollTarget(event.composedPath?.() || []) : null;
+                if (edgeElement) {
                     state.edge.active = true;
+                    state.edge.element = edgeElement;
+                    state.edge.strength = edgeStrength;
+                    state.edge.start = { x: touchPoint.clientX, y: touchPoint.clientY };
+                    state.edge.lock = null;
                     state.edge.lastY = touchPoint.clientY;
                     state.edge.lastTime = Date.now();
                     state.edge.velocity = 0;
-                    state.edge.targetScrollTop = element.scrollTop;
+                    state.edge.targetScrollTop = edgeElement.scrollTop;
                 }
 
                 if (!cfg.lpress.enabled) return;
@@ -130,74 +139,87 @@
             { capture: true, passive: true }
         );
 
-        addListener(
-            window,
-            'touchmove',
-            (event) => {
-                if (touch.isExtensionUiTarget(event)) {
-                    cancelLongPress();
-                    state.edge.active = false;
-                    clearTapStart();
-                    return;
-                }
-                if (!event.touches) {
-                    clearTapStart();
-                    return;
-                }
+        const onTouchMove = (event) => {
+            if (touch.isExtensionUiTarget(event)) {
+                cancelLongPress();
+                state.edge.active = false;
+                clearTapStart();
+                return;
+            }
+            if (!event.touches) {
+                clearTapStart();
+                return;
+            }
 
-                if (state.lp.active && event.touches.length === 1) {
-                    const touchPoint = event.touches[0];
-                    if (dist(touchPoint.clientX, touchPoint.clientY, state.lp.x, state.lp.y) > TOLERANCE.move) {
-                        cancelLongPress();
-                    }
-                }
-
-                if (!state.edge.active || event.touches.length !== 1) {
-                    clearTapStart();
-                    return;
-                }
-
+            if (state.lp.active && event.touches.length === 1) {
                 const touchPoint = event.touches[0];
-                // Android navigation gesture safeguard: if swiping horizontally from screen edge, yield to OS back navigation
-                if (
-                    state.tap.start &&
-                    Math.abs(touchPoint.clientX - state.tap.start.x) > 18 &&
-                    Math.abs(touchPoint.clientX - state.tap.start.x) > Math.abs(state.edge.lastY - touchPoint.clientY) * 1.4
-                ) {
-                    state.edge.active = false;
-                    clearTapStart();
-                    return;
+                if (dist(touchPoint.clientX, touchPoint.clientY, state.lp.x, state.lp.y) > TOLERANCE.move) {
+                    cancelLongPress();
                 }
+            }
 
-                const deltaY = state.edge.lastY - touchPoint.clientY;
-                const now = Date.now();
-                const deltaTime = Math.max(1, now - state.edge.lastTime);
+            if (!state.edge.active || event.touches.length !== 1) {
+                clearTapStart();
+                return;
+            }
 
-                const cfg = getConfig();
-                const strength = scroll.getEdgeStrength(touchPoint.clientX, cfg.edge.width, cfg.edge.side);
-                if (strength <= 0) {
-                    state.edge.active = false;
-                    clearTapStart();
-                    return;
+            const touchPoint = event.touches[0];
+            const edge = state.edge;
+            // Khóa hướng khi đã đi đủ 8px: vuốt ngang thì nhả cho OS (back gesture), vuốt dọc thì giữ đến hết cử chỉ.
+            if (!edge.lock) {
+                const moveX = Math.abs(touchPoint.clientX - edge.start.x);
+                const moveY = Math.abs(touchPoint.clientY - edge.start.y);
+                if (moveX + moveY >= 8) {
+                    edge.lock = moveX > moveY * 1.4 ? 'x' : 'y';
                 }
+            }
+            if (edge.lock === 'x') {
+                edge.active = false;
+                clearTapStart();
+                return;
+            }
 
-                const speedMultiplier = Math.max(1, Number(cfg.edge.speed) || 3);
-                const scrollDelta = deltaY * strength * speedMultiplier;
-                state.edge.targetScrollTop += scrollDelta;
-                requestEdgeRender();
+            const deltaY = edge.lastY - touchPoint.clientY;
+            const now = Date.now();
+            const deltaTime = Math.max(1, now - edge.lastTime);
 
-                state.edge.velocity = (scrollDelta * 1000) / deltaTime;
-                state.edge.lastY = touchPoint.clientY;
-                state.edge.lastTime = now;
+            const cfg = getConfig();
+            const speedMultiplier = Math.max(1, Number(cfg.edge.speed) || 3);
+            // Độ mạnh lấy lúc touchstart: ngón tay trôi khỏi mép giữa chừng vẫn cuộn tiếp.
+            const scrollDelta = deltaY * edge.strength * speedMultiplier;
+            edge.targetScrollTop += scrollDelta;
+            requestEdgeRender();
 
-                if (state.tap.start && dist(touchPoint.clientX, touchPoint.clientY, state.tap.start.x, state.tap.start.y) > 12) {
-                    state.tap.start.cancelled = true;
-                }
+            edge.velocity = (scrollDelta * 1000) / deltaTime;
+            edge.lastY = touchPoint.clientY;
+            edge.lastTime = now;
 
-                preventDefaultIfCancelable(event);
-            },
-            { capture: true, passive: false }
-        );
+            if (state.tap.start && dist(touchPoint.clientX, touchPoint.clientY, state.tap.start.x, state.tap.start.y) > 12) {
+                state.tap.start.cancelled = true;
+            }
+
+            preventDefaultIfCancelable(event);
+        };
+
+        // Non-passive chỉ khi edge scroll bật. Tắt thì passive, để Android không phải chờ main thread ở mọi lần cuộn.
+        const touchMoveListeners = [];
+        let touchMoveActive = null;
+        const syncTouchMoveListener = () => {
+            const cfg = getConfig();
+            const active = !!(cfg.enabled && cfg.edge.enabled);
+            if (active === touchMoveActive) return;
+            touchMoveActive = active;
+            if (!active) state.edge.active = false;
+            touchMoveListeners.splice(0).forEach((remove) => remove());
+            addListenerHelper(
+                touchMoveListeners,
+                window,
+                'touchmove',
+                onTouchMove,
+                active ? { capture: true, passive: false } : { capture: true, passive: true }
+            );
+        };
+        syncTouchMoveListener();
 
         addListener(
             window,
@@ -253,11 +275,15 @@
         );
 
         return {
+            onConfigChange() {
+                syncTouchMoveListener();
+            },
             destroy() {
                 cancelLongPress();
                 stopMomentum();
                 stopEdgeRender();
                 clearTapStart();
+                touchMoveListeners.splice(0).forEach((remove) => remove());
                 listeners.splice(0).forEach((remove) => remove());
             }
         };

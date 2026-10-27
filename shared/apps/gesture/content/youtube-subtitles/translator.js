@@ -37,6 +37,11 @@
             const key = String(text || '').trim();
             return !!key && !!cache.get(key)?.result;
         },
+        // Bản dịch đã có (thường do prefetch) để hiện ngay cùng câu gốc, không chờ request.
+        getCached(text) {
+            const key = String(text || '').trim();
+            return (key && cache.get(key)?.result) || '';
+        },
         translateCaption(text, settings) {
             const key = String(text || '').trim();
             if (!key) {
@@ -58,9 +63,9 @@
                         if (translated) {
                             return { text: translated, error: '' };
                         }
-                        return { text: '', error: result?.error || 'Loi dich tam thoi. Thu lai sau.' };
+                        return { text: '', error: result?.error || 'Lỗi dịch tạm thời, thử lại sau.' };
                     } catch (error) {
-                        return { text: '', error: String(error?.message || 'Loi dich tam thoi. Thu lai sau.') };
+                        return { text: '', error: String(error?.message || 'Lỗi dịch tạm thời, thử lại sau.') };
                     } finally {
                         requestPending.delete(key);
                     }

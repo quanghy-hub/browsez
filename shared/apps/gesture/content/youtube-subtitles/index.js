@@ -4,8 +4,8 @@
     ext.features.youtubeSubtitles = {
         shouldRun: ({ runtime }) => runtime.isHttpPage() && /(^|\.)youtube\.com$/i.test(window.location.hostname),
         init: ({ getConfig, storage }) => {
-            const body = document.body;
-            if (window.top !== window || body?.dataset?.gestureYoutubeSubtitlesMounted === 'true') {
+            // Cờ nằm trong world của extension (không gắn data-* lên <body> của trang).
+            if (window.top !== window || ext.youtubeSubtitles.mounted) {
                 return {
                     onConfigChange() {},
                     destroy() {}
@@ -19,9 +19,7 @@
                 return controller;
             }
 
-            if (body?.dataset) {
-                body.dataset.gestureYoutubeSubtitlesMounted = 'true';
-            }
+            ext.youtubeSubtitles.mounted = true;
 
             ext.youtubeSubtitles.dom.mountControlButtons({ onToggleTranslate: controller.toggleTranslationMode });
             ext.youtubeSubtitles.dom.applySettingsStyles(settings);
@@ -35,9 +33,7 @@
             return {
                 ...controller,
                 destroy() {
-                    if (document.body?.dataset) {
-                        delete document.body.dataset.gestureYoutubeSubtitlesMounted;
-                    }
+                    ext.youtubeSubtitles.mounted = false;
                     ext.youtubeSubtitles.dom.removeTranslateButtons();
                     originalDestroy();
                 }

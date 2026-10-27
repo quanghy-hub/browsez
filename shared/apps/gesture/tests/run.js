@@ -1156,10 +1156,11 @@ async function runAllTests() {
     // ============================================================================
     // 9. Security Validation & postMessage Whitelist Tests
     // ============================================================================
-    runTest('security: top-frame xác thực source window trước khi gán iframe state', () => {
+    runTest('security: top-frame chỉ nhận iframe state qua kênh extension, đúng root của frame đang nổi', () => {
         const topFrameSource = fs.readFileSync(path.resolve(__dirname, '..', 'content/video-floating/core/controller.js'), 'utf8');
-        assert.match(topFrameSource, /ctx\.floatedIframe\?\.contentWindow\s*===\s*event\.source/);
-        assert.match(topFrameSource, /typeof\s*event\.data\.state\s*===\s*'object'/);
+        assert.match(topFrameSource, /data\.root\s*!==\s*ctx\.floatedIframeKey/);
+        assert.match(topFrameSource, /typeof\s*data\.state\s*===\s*'object'/);
+        assert.doesNotMatch(topFrameSource, /contentWindow\.postMessage/, 'commands never travel over window.postMessage');
     });
 
     // ============================================================================
@@ -1317,6 +1318,17 @@ async function runAllTests() {
     // Content hardening behaviour tests (fake DOM sandbox)
     // ============================================================================
     await require('./content-hardening.test.js')({ runTest, assert });
+    await require('./inline-translate.test.js')({ runTest, assert });
+    await require('./inline-text-block.test.js')({ runTest, assert });
+    await require('./translate-pipeline.test.js')({ runTest, assert });
+    await require('./youtube-caption-source.test.js')({ runTest, assert });
+    await require('./youtube-timedtext.test.js')({ runTest, assert });
+    await require('./youtube-subtitles.test.js')({ runTest, assert });
+    await require('./gestures-behavior.test.js')({ runTest, assert });
+    await require('./forum-layout.test.js')({ runTest, assert });
+    await require('./unblock-google.test.js')({ runTest, assert });
+    await require('./quick-search-behavior.test.js')({ runTest, assert });
+    await require('./platform-core.test.js')({ runTest, assert });
 
     // ============================================================================
     // Kết luận

@@ -96,13 +96,9 @@
             const absY = Math.abs(event.deltaY || 0);
             if (!absX || absX < absY * 0.8) return;
 
-            let video = targetFinder.getSeekableVideoAtPoint(event.clientX || 0, event.clientY || 0, { includeFloating: true });
-            if (!video) {
-                const activeMedia = targetFinder.getVideo();
-                if (activeMedia && (activeMedia.tagName === 'AUDIO' || location.hostname.includes('music.youtube.com'))) {
-                    video = activeMedia;
-                }
-            }
+            const video =
+                targetFinder.getSeekableVideoAtPoint(event.clientX || 0, event.clientY || 0, { includeFloating: true }) ||
+                targetFinder.getPlayingBackgroundAudio();
             if (!video) {
                 const bridge = targetFinder.getFloatedIframeSeekBridge?.();
                 if (!bridge || !targetFinder.isPointInFloatingUI(event.clientX || 0, event.clientY || 0)) return;
@@ -123,13 +119,9 @@
             if (event.altKey || event.ctrlKey || event.metaKey) return;
             if (!pointer.active || targetFinder.isVideoSeekEditableTarget(event.target)) return;
 
-            let video = targetFinder.getSeekableVideoAtPoint(pointer.x, pointer.y, { includeFloating: true });
-            if (!video) {
-                const activeMedia = targetFinder.getVideo();
-                if (activeMedia && (activeMedia.tagName === 'AUDIO' || location.hostname.includes('music.youtube.com'))) {
-                    video = activeMedia;
-                }
-            }
+            const video =
+                targetFinder.getSeekableVideoAtPoint(pointer.x, pointer.y, { includeFloating: true }) ||
+                targetFinder.getPlayingBackgroundAudio();
             if (!video) {
                 const bridge = targetFinder.getFloatedIframeSeekBridge?.();
                 if (!bridge || !targetFinder.isPointInFloatingUI(pointer.x, pointer.y)) return;

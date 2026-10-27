@@ -13,6 +13,7 @@
         let regionBox = null;
         let regionHint = null;
         let regionCompleteHandler = null;
+        let regionCancelHandler = null;
 
         const canUseRegionScreenshot = () => window.top === window;
 
@@ -63,6 +64,15 @@
             regionDragging = false;
             regionStart = null;
             regionCompleteHandler = null;
+            regionCancelHandler = null;
+        };
+
+        // Thoát chế độ chọn vùng mà không hoàn tất (Esc, pointercancel, tắt tính năng): báo cho người gọi
+        // để giải phóng tài nguyên đã xin trước (vd. luồng ghi màn hình).
+        const cancelRegionMode = () => {
+            const onCancel = regionModeActive ? regionCancelHandler : null;
+            removeRegionOverlay();
+            onCancel?.();
         };
 
         const downloadRegion = async (region) => {
@@ -114,13 +124,14 @@
             }
         };
 
-        const startRegionMode = ({ hintText, onComplete }) => {
+        const startRegionMode = ({ hintText, onComplete, onCancel }) => {
             if (!ctx.isFeatureEnabled() || !canUseRegionScreenshot() || regionModeActive) {
-                return;
+                return false;
             }
 
             regionModeActive = true;
             regionCompleteHandler = typeof onComplete === 'function' ? onComplete : null;
+            regionCancelHandler = typeof onCancel === 'function' ? onCancel : null;
             regionOverlay = document.createElement('div');
             regionOverlay.className = 'gesture-screen-screenshot-overlay';
             regionShade = document.createElement('div');
@@ -138,6 +149,7 @@
             regionOverlay.addEventListener('pointermove', onRegionPointerMove, true);
             regionOverlay.addEventListener('pointerup', onRegionPointerUp, true);
             regionOverlay.addEventListener('pointercancel', onRegionPointerCancel, true);
+            return true;
         };
 
         const onRegionPointerDown = (event) => {
@@ -178,7 +190,7 @@
         const onRegionPointerCancel = (event) => {
             event.preventDefault();
             event.stopPropagation();
-            removeRegionOverlay();
+            cancelRegionMode();
         };
 
         const isRegionModeActive = () => regionModeActive;
@@ -187,6 +199,7 @@
             startRegionMode,
             downloadRegion,
             removeRegionOverlay,
+            cancelRegionMode,
             canUseRegionScreenshot,
             isRegionModeActive
         };

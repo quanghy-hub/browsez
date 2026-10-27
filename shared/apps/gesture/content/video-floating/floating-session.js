@@ -4,36 +4,27 @@
 
     videoFloating.createFloatingSession = (ctx, deps) => {
         const videoCollection = videoFloating.createVideoCollection(ctx, deps);
+        const videoLifecycle = videoFloating.createVideoLifecycle(ctx, deps, videoCollection);
+        const iframeLifecycle = videoFloating.createIframeLifecycle(ctx, deps, videoLifecycle, videoCollection);
+        const videoSwitcher = videoFloating.createVideoSwitcher(ctx, deps, videoCollection, videoLifecycle);
 
-        let videoLifecycle;
-        let iframeLifecycle;
-        let videoSwitcher;
-
-        videoLifecycle = videoFloating.createVideoLifecycle(ctx, deps, videoCollection);
-
-        iframeLifecycle = videoFloating.createIframeLifecycle(ctx, deps, videoLifecycle, videoCollection);
-
-        videoSwitcher = videoFloating.createVideoSwitcher(ctx, deps, videoCollection, videoLifecycle);
-
-        // Bridge circular dependencies with arrow functions
-        const cleanupSwitchTransition = () => videoSwitcher.cleanupSwitchTransition();
-        const restoreFloatedIframe = (opts) => iframeLifecycle.restoreFloatedIframe(opts);
-        const floatFunc = (video) => videoLifecycle.float(video, restore, onVideoEnded);
-        const onVideoEnded = () => videoSwitcher.switchVid(1, floatFunc, onVideoEnded);
-
+        // The lifecycles call back into each other; these late-bound arrows close the loop.
         const restore = (skipSwitchCleanup, skipIframeRestore) => {
-            videoLifecycle.restore(skipSwitchCleanup ? null : cleanupSwitchTransition, skipIframeRestore ? null : restoreFloatedIframe);
+            videoLifecycle.restore(
+                skipSwitchCleanup ? null : () => videoSwitcher.cleanupSwitchTransition(),
+                skipIframeRestore ? null : (opts) => iframeLifecycle.restoreFloatedIframe(opts)
+            );
         };
-
         const float = (video) => videoLifecycle.float(video, restore, onVideoEnded);
+        const onVideoEnded = () => videoSwitcher.switchVid(1, float, onVideoEnded);
         const floatIframe = (iframe) => iframeLifecycle.floatIframe(iframe, restore);
         const switchVid = (dir) => videoSwitcher.switchVid(dir, float, onVideoEnded);
 
         return {
             getVideos: videoCollection.getVideos,
-            getOrderedVideoSequence: videoCollection.getOrderedVideoSequence,
             updateVideoDetectionUI: videoCollection.updateVideoDetectionUI,
             applyTransform: videoLifecycle.applyTransform,
+            adoptFrameKey: iframeLifecycle.adoptFrameKey,
             restore,
             switchVid,
             floatIframe,

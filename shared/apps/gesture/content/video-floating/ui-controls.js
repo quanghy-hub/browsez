@@ -5,7 +5,12 @@
 
     videoFloating.createUiControls = (ctx, deps) => {
         const { $, el, formatTime, getFullscreenEl, postToFloatedIframe } = deps;
-        const { sanitizeQualityLevels, postToPageWorld: postPageBridgeMessage } = videoFloating.core.utils;
+        const {
+            sanitizeQualityLevels,
+            postToPageWorld: postPageBridgeMessage,
+            buildMediaTransform,
+            isSidewaysAngle
+        } = videoFloating.core.utils;
         const getPausedState = () => (ctx.floatedIframe ? !!ctx.iframePlaybackState.paused : !!(ctx.curVid?.paused ?? true));
         const requestIframeState = () => {
             if (!ctx.floatedIframe) return;
@@ -62,25 +67,44 @@
             else ctx.curVid.pause();
         };
 
+        // The agent letterboxes the player's video inside the frame (contain); object-fit does nothing on
+        // an iframe. Cover and fill are reproduced from outside by scaling the whole frame, using the video
+        // size the agent reports. Returns [scaleX, scaleY] for a frame box of boxW x boxH.
+        const getIframeFitScale = (mode, boxW, boxH) => {
+            const { videoWidth, videoHeight } = ctx.iframePlaybackState;
+            if (mode === 'contain' || !(videoWidth > 0) || !(videoHeight > 0) || !(boxW > 0) || !(boxH > 0)) return [1, 1];
+            const ratio = videoWidth / videoHeight;
+            const shownW = Math.min(boxW, boxH * ratio);
+            const shownH = shownW / ratio;
+            const scaleX = boxW / shownW;
+            const scaleY = boxH / shownH;
+            if (mode === 'cover') {
+                const scale = Math.max(scaleX, scaleY);
+                return [scale, scale];
+            }
+            return [scaleX, scaleY];
+        };
+
         const applyFloatedIframeLayout = () => {
             const iframe = ctx.floatedIframe;
             if (!iframe) return;
             const zoom = ZOOM_LEVELS[ctx.iframePlaybackState.zoomIdx] || 1;
             const angle = (ctx.iframePlaybackState.rotationAngle || 0) % 360;
             const mode = FIT_MODES[ctx.iframePlaybackState.fitIdx] || FIT_MODES[0];
-            // Outer frame owns presentation; keep it filling wrapper and letterbox via object-fit.
+            const sideways = isSidewaysAngle(angle);
+            // Outer frame owns presentation: the frame fills the wrapper (sides swapped when sideways).
             iframe.style.position = 'absolute';
             iframe.style.width = '100%';
             iframe.style.height = '100%';
             iframe.style.left = '0';
             iframe.style.top = '0';
-            iframe.style.objectFit = mode;
-            iframe.style.objectPosition = 'center center';
             iframe.style.transformOrigin = 'center center';
-            const transforms = [];
-            if (angle) transforms.push(`rotate(${angle}deg)`);
-            if (zoom !== 1) transforms.push(`scale(${zoom})`);
-            iframe.style.transform = transforms.join(' ');
+            iframe.classList.toggle('fvp-rotated-side', sideways);
+            const wrapperRect = $('fvp-wrapper')?.getBoundingClientRect?.();
+            const boxW = sideways ? wrapperRect?.height : wrapperRect?.width;
+            const boxH = sideways ? wrapperRect?.width : wrapperRect?.height;
+            const [scaleX, scaleY] = getIframeFitScale(mode, boxW, boxH);
+            iframe.style.transform = buildMediaTransform({ angle, zoom, scaleX, scaleY });
         };
 
         const syncFloatedIframeUI = () => {
@@ -161,9 +185,12 @@
                 }
             };
             $('fvp-full').onclick = () => {
-                const fs = getFullscreenEl();
-                if (!fs) ctx.box.requestFullscreen?.() || ctx.box.webkitRequestFullscreen?.();
-                else document.exitFullscreen?.() || document.webkitExitFullscreen?.();
+                const request = getFullscreenEl()
+                    ? (document.exitFullscreen?.() ?? document.webkitExitFullscreen?.())
+                    : (ctx.box.requestFullscreen?.() ?? ctx.box.webkitRequestFullscreen?.());
+                request?.catch?.(() => {
+                    // Denied (no user activation, or blocked by the page's permissions policy).
+                });
             };
 
             $('fvp-speed').onclick = () => {
@@ -206,45 +233,42 @@
             };
         };
 
+        const closeQualityPopup = () => {
+            const popup = $('fvp-res-popup');
+            if (popup) popup.style.display = 'none';
+        };
+
+        const renderQualityLevels = (levels, fromIframe) => {
+            const popup = $('fvp-res-popup');
+            if (!popup) return;
+            const safeLevels = sanitizeQualityLevels(levels);
+            popup.replaceChildren();
+            safeLevels.forEach((level) => {
+                const item = el('div', `fvp-res-item${level.active ? ' active' : ''}`, level.label);
+                item.onclick = (ev) => {
+                    ev.stopPropagation();
+                    if (fromIframe && ctx.floatedIframe) postToFloatedIframe({ command: 'set-quality', item: level });
+                    else postPageBridgeMessage({ type: 'fvp-page-set-quality', item: level });
+                    closeQualityPopup();
+                };
+                popup.appendChild(item);
+            });
+            popup.style.display = 'flex';
+        };
+
+        // Levels from the floated player's agent, delivered over the extension channel by the controller.
+        const showIframeQuality = (levels) => {
+            if (ctx.floatedIframe) renderQualityLevels(levels, true);
+        };
+
         const bindQualityEvents = () => {
-            const closePopup = () => {
-                const popup = $('fvp-res-popup');
-                if (popup) popup.style.display = 'none';
-            };
-
-            const renderQualityLevels = (levels, fromIframe) => {
-                const popup = $('fvp-res-popup');
-                if (!popup) return;
-                const safeLevels = sanitizeQualityLevels(levels);
-                popup.replaceChildren();
-                safeLevels.forEach((level) => {
-                    const item = el('div', `fvp-res-item${level.active ? ' active' : ''}`, level.label);
-                    item.onclick = (ev) => {
-                        ev.stopPropagation();
-                        if (fromIframe && ctx.floatedIframe) postToFloatedIframe({ command: 'set-quality', item: level });
-                        else postPageBridgeMessage({ type: 'fvp-page-set-quality', item: level });
-                        closePopup();
-                    };
-                    popup.appendChild(item);
-                });
-                popup.style.display = 'flex';
-            };
-
             const onWindowMessage = (event) => {
                 const data = event?.data;
-                if (!data || typeof data !== 'object') return;
-                // Page-world results must come from this window AND carry the bridge marker;
-                // iframe results must come from the iframe we floated. Anything else (ads,
-                // openers, sibling frames) is ignored.
-                if (data.type === 'fvp-page-quality-result') {
-                    if (event.source !== window || data.source !== FVP_IFRAME_BRIDGE) return;
-                    if (ctx.floatedIframe) return;
-                    renderQualityLevels(data.detail, false);
-                    return;
-                }
-                if (data.type === 'fvp-iframe-quality-result' && ctx.floatedIframe?.contentWindow === event.source) {
-                    renderQualityLevels(data.detail, true);
-                }
+                if (!data || typeof data !== 'object' || data.type !== 'fvp-page-quality-result') return;
+                // Page-world results must come from this window AND carry the bridge marker; anything else
+                // (ads, openers, sibling frames) is ignored.
+                if (event.source !== window || data.source !== FVP_IFRAME_BRIDGE || ctx.floatedIframe) return;
+                renderQualityLevels(data.detail, false);
             };
             const onPointerDownOutside = (event) => {
                 const target = event.target instanceof Element ? event.target : null;
@@ -253,7 +277,7 @@
                 const resButton = $('fvp-res');
                 if (resPopup && resPopup.style.display === 'flex') {
                     if (!target || (!resPopup.contains(target) && !resButton?.contains(target))) {
-                        closePopup();
+                        closeQualityPopup();
                     }
                 }
 
@@ -273,14 +297,43 @@
             };
         };
 
+        // Escape closes the floating player while it has focus or the pointer (never a page's own dialog),
+        // and a resized box re-fits a floated iframe whose fit/rotation depends on the box size.
+        const bindKeyboardAndResize = () => {
+            const onKeyDown = (event) => {
+                if (event.key !== 'Escape' || !ctx.box || ctx.box.style.display === 'none' || getFullscreenEl()) return;
+                const active = document.activeElement;
+                if (!ctx.box.contains(active) && !ctx.box.matches?.(':hover')) return;
+                if (active?.closest?.('input, select, textarea, [contenteditable]') && active !== $('fvp-seek')) return;
+                event.preventDefault();
+                event.stopPropagation();
+                deps.restore();
+            };
+            document.addEventListener('keydown', onKeyDown, true);
+            let observer = null;
+            const wrapper = $('fvp-wrapper');
+            if (typeof ResizeObserver === 'function' && wrapper) {
+                observer = new ResizeObserver(() => {
+                    if (ctx.floatedIframe) applyFloatedIframeLayout();
+                });
+                observer.observe(wrapper);
+            }
+            return () => {
+                document.removeEventListener('keydown', onKeyDown, true);
+                observer?.disconnect();
+            };
+        };
+
         return {
             updateVolUI,
             updateSpeedUI,
             togglePlayback,
             updatePlaybackOverlayUI,
             syncFloatedIframeUI,
+            showIframeQuality,
             bindButtons,
-            bindQualityEvents
+            bindQualityEvents,
+            bindKeyboardAndResize
         };
     };
 })();

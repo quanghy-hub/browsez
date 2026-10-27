@@ -77,6 +77,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             case 'gesture-ext/perform-ocr':
                 sendResponse(await handlers.handlePerformOcr(message.payload));
                 break;
+            case 'gesture-ext/fvp-relay':
+                sendResponse(handlers.handleFvpRelay(message.payload, sender));
+                break;
             case 'gesture-ext/offline-status':
                 sendResponse(await handlers.handleOfflineStatus());
                 break;

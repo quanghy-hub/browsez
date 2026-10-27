@@ -2,19 +2,42 @@
     const ext = globalThis.GestureExtension;
     ext.gestures = ext.gestures || {};
 
+    const OVERLAY_SELECTOR =
+        'dialog[open], [aria-modal="true"], .fancybox-container, .fancybox-is-open, .lg-outer.lg-visible, .pswp--open, .lightbox--open';
+
+    const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+    // Từ khóa chữ Latin (kể cả tiếng Việt) chỉ khớp nguyên từ: 'prev' không khớp 'Preview'.
+    // Ký hiệu và CJK giữ includes.
+    const toMatcher = (keyword) => {
+        if (/^[\p{Script=Latin}\p{M}]+$/u.test(keyword)) {
+            const pattern = new RegExp('(^|[^\\p{L}\\p{N}])' + escapeRegExp(keyword) + '($|[^\\p{L}\\p{N}])', 'iu');
+            return (text) => pattern.test(text);
+        }
+        return (text) => text.includes(keyword);
+    };
+
     const findLink = (keywords, relType) => {
         if (relType) {
             const rel = document.querySelector(`a[rel="${relType}"], link[rel="${relType}"]`);
             if (rel?.href) return rel.href;
         }
 
+        const matchers = keywords.map(toMatcher);
         for (const anchor of document.querySelectorAll('a[href]')) {
-            const text = (anchor.innerText || anchor.getAttribute('aria-label') || '').toLowerCase();
-            if (keywords.some((keyword) => text.includes(keyword))) return anchor.href;
+            const text = (anchor.innerText || anchor.getAttribute('aria-label') || '').trim();
+            // Link dài (đoạn văn, tiêu đề bài) thường không phải nút điều hướng trang.
+            if (text.length > 40) continue;
+            const lower = text.toLowerCase();
+            if (matchers.some((matches) => matches(lower))) return anchor.href;
         }
 
         return null;
     };
+
+    // Lightbox/modal đang mở thì phím mũi tên thuộc về trang, không lật trang.
+    // Dùng querySelectorAll: dialog ẩn đứng trước không được che dialog đang mở phía sau.
+    const isOverlayOpen = () => [...document.querySelectorAll(OVERLAY_SELECTOR)].some((el) => el.getClientRects().length > 0);
 
     // Hàm thuần (string in / string out): suy diễn quy luật số của URL phân trang
     // rồi nhảy `hops` bước một lần. Ưu tiên param query số, sau đó đến segment
@@ -101,6 +124,7 @@
         findLink,
         buildHoppedHref,
         goPage,
-        ensurePagerStyles
+        ensurePagerStyles,
+        isOverlayOpen
     };
 })();

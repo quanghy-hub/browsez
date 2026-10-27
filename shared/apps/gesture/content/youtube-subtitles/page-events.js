@@ -15,9 +15,22 @@
                 return;
             }
             state.pageEventsBound = true;
+            // Khung bám player phải đi theo khi trang cuộn/đổi cỡ; khung đã ghim thì chỉ kéo về trong màn hình.
+            let repositionFrame = 0;
+            const followPlayer = () => {
+                if (repositionFrame || settings()?.containerPinned) return;
+                repositionFrame = window.requestAnimationFrame(() => {
+                    repositionFrame = 0;
+                    youtubeSubtitles.dom.repositionContainer(settings());
+                });
+            };
             const resizeContainerIntoViewport = () => {
                 const container = document.querySelector('#yt-bilingual-subtitles');
                 if (!container) {
+                    return;
+                }
+                if (!settings()?.containerPinned) {
+                    followPlayer();
                     return;
                 }
                 const rect = container.getBoundingClientRect();
@@ -56,14 +69,14 @@
                     () => {
                         state.navigateTimer = 0;
                         if (youtubeSubtitles.isWatchPage()) {
-                            document.body.dataset.gestureYoutubeSubtitlesMounted = 'true';
+                            youtubeSubtitles.mounted = true;
                             youtubeSubtitles.dom.mountControlButtons({ onToggleTranslate: toggleTranslationMode });
                             youtubeSubtitles.dom.applySettingsStyles(settings());
                             if (shouldResume && !startTranslationMode() && attempt < MAX_NAVIGATION_RETRY_ATTEMPTS) {
                                 scheduleNavigationResume(shouldResume, attempt + 1);
                             }
                         } else {
-                            delete document.body.dataset.gestureYoutubeSubtitlesMounted;
+                            youtubeSubtitles.mounted = false;
                             youtubeSubtitles.dom.removeTranslateButtons();
                         }
                     },
@@ -90,6 +103,7 @@
             document.addEventListener('keydown', onKeyDown);
             document.addEventListener('yt-navigate-finish', onNavigateFinish);
             window.addEventListener('resize', resizeContainerIntoViewport);
+            window.addEventListener('scroll', followPlayer, { passive: true });
             state.locationPollTimer = window.setInterval(onLocationMaybeChanged, 700);
 
             pageEventCleanup = () => {
@@ -100,6 +114,8 @@
                 document.removeEventListener('keydown', onKeyDown);
                 document.removeEventListener('yt-navigate-finish', onNavigateFinish);
                 window.removeEventListener('resize', resizeContainerIntoViewport);
+                window.removeEventListener('scroll', followPlayer, { passive: true });
+                window.cancelAnimationFrame(repositionFrame);
                 state.pageEventsBound = false;
                 pageEventCleanup = null;
             };

@@ -10,7 +10,7 @@
                 if (captureRegion.isRegionModeActive() && event.key === 'Escape') {
                     event.preventDefault();
                     event.stopImmediatePropagation();
-                    captureRegion.removeRegionOverlay();
+                    captureRegion.cancelRegionMode();
                     return;
                 }
                 if (screenRecorder.isRecording() && event.code === CONFIG.recordShortcutCode) {
@@ -20,7 +20,8 @@
                     return;
                 }
 
-                const target = event.target;
+                // Ô nhập trong shadow DOM: event.target bị retarget thành host, phải lấy node thật.
+                const target = event.composedPath?.()[0] || event.target;
                 if (
                     !(target instanceof HTMLElement) ||
                     target.tagName === 'INPUT' ||

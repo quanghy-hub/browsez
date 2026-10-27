@@ -2,6 +2,7 @@
     const ext = globalThis.GestureExtension;
     const { TRANSLATE_PROVIDER_OPTIONS, OCR_PROVIDER_OPTIONS } = ext.shared.apiServices;
     const storage = ext.shared.storage;
+    const { STORAGE_KEY, normalizeConfig } = ext.shared.config;
     const { fillProviderOptions, getHostFromUrl, safeGetElementById } = ext.ui.popupUtils;
     const { FIELD_MAP } = ext.ui.popupFieldMap;
     const { initSyncPanel } = ext.ui.popupSyncPanel;
@@ -104,4 +105,34 @@
         });
 
     eventsEngine.registerAll(els, appState, storage);
+
+    // Config có thể đổi khi popup đang mở (kéo khung phụ đề, layout video nổi, cloud sync kéo về).
+    // Cập nhật bản config của popup để lần lưu sau không ghi đè thay đổi đó. Form chỉ vẽ lại khi
+    // không có lần lưu đang chờ (lần lưu đó tự vẽ lại) và người dùng không đang gõ (vẽ lại khi rời ô).
+    let renderWhenIdle = false;
+    const isTyping = () => {
+        const active = document.activeElement;
+        if (active instanceof HTMLTextAreaElement) return true;
+        return active instanceof HTMLInputElement && !['checkbox', 'radio', 'button', 'range', 'color'].includes(active.type);
+    };
+    chrome.storage.onChanged.addListener((changes, areaName) => {
+        if (areaName !== 'local' || !changes[STORAGE_KEY] || !appState.isReady) return;
+        const next = normalizeConfig(changes[STORAGE_KEY].newValue);
+        if (JSON.stringify(next) === JSON.stringify(appState.config)) return;
+        appState.config = next;
+        if (appState.saveTimer || appState.pendingSave) return;
+        if (isTyping()) {
+            renderWhenIdle = true;
+            return;
+        }
+        appState.render();
+    });
+    document.addEventListener('focusout', () => {
+        if (!renderWhenIdle) return;
+        window.setTimeout(() => {
+            if (!renderWhenIdle || isTyping() || appState.saveTimer || appState.pendingSave) return;
+            renderWhenIdle = false;
+            appState.render();
+        }, 0);
+    });
 })();

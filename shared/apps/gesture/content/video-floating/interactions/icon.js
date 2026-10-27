@@ -10,121 +10,86 @@
         const setupIconGestures = () => {
             const DOUBLE_TAP_MS = 280;
             const DRAG_THRESHOLD = 6;
-            let pointerId = null;
-            let startX = 0;
-            let startY = 0;
-            let dragging = false;
-            let origin = { left: 0, top: 0 };
+            const icon = ctx.iconRef.element;
             let tapTimer = 0;
-            let mouseClickTimer = 0;
             let lastTapAt = 0;
+            let dragStarted = false;
 
             const clearTapTimer = () => {
                 clearTimeout(tapTimer);
                 tapTimer = 0;
             };
-            const clearMouseClickTimer = () => {
-                clearTimeout(mouseClickTimer);
-                mouseClickTimer = 0;
-            };
-            const resetIconPointer = () => {
-                pointerId = null;
-                dragging = false;
-            };
-            const handleIconPointerDown = (event) => {
-                if (event.button !== 0) return;
-                pointerId = event.pointerId;
-                startX = event.clientX;
-                startY = event.clientY;
-                origin = { left: ctx.iconRef.element.offsetLeft, top: ctx.iconRef.element.offsetTop };
-                dragging = false;
-                try {
-                    ctx.iconRef.element.setPointerCapture(event.pointerId);
-                } catch {
-                    /* ignore */
+
+            // Mouse: single click floats (after the double-click window), double click opens the menu
+            // (dblclick handler). Touch: one tap floats, a second tap within the window opens the menu.
+            const handleTap = (event) => {
+                clearTapTimer();
+                if (event.pointerType === 'mouse') {
+                    lastTapAt = 0;
+                    tapTimer = window.setTimeout(() => {
+                        tapTimer = 0;
+                        menu.floatFirstAvailableMedia();
+                    }, DOUBLE_TAP_MS);
+                    return;
                 }
-            };
-            const handleIconPointerMove = (event) => {
-                if (event.pointerId !== pointerId) return;
-                const deltaX = event.clientX - startX;
-                const deltaY = event.clientY - startY;
-                if (!dragging && Math.hypot(deltaX, deltaY) >= DRAG_THRESHOLD) {
-                    dragging = true;
-                    clearTapTimer();
-                    ctx.menuRef.hide();
+                const now = Date.now();
+                if (lastTapAt && now - lastTapAt <= DOUBLE_TAP_MS) {
+                    lastTapAt = 0;
+                    menu.openMenuAtAnchor(icon);
+                    return;
                 }
-                if (!dragging) return;
-                const next = floating.clampFixedPosition({
-                    left: origin.left + deltaX,
-                    top: origin.top + deltaY,
-                    width: 42,
-                    height: 42,
-                    margin: 10
-                });
-                ctx.iconRef.setPosition(next.left, next.top);
-                shell.resetIdle();
+                lastTapAt = now;
+                tapTimer = window.setTimeout(() => {
+                    tapTimer = 0;
+                    lastTapAt = 0;
+                    menu.floatFirstAvailableMedia();
+                }, DOUBLE_TAP_MS);
             };
-            const handleIconPointerUp = (event) => {
-                if (event.pointerId !== pointerId) return;
-                if (dragging) {
-                    config.iconPosStorage.save(ctx.iconRef.element.style.left, ctx.iconRef.element.style.top);
-                } else {
-                    if (event.pointerType === 'mouse') {
+
+            // Shared drag behaviour: window-level moves (a player iframe under the pointer cannot swallow
+            // them) and Firefox's stray buttons=0 moves ignored.
+            const unbindDrag = floating.bindDragBehavior({
+                target: icon,
+                threshold: DRAG_THRESHOLD,
+                getInitialPosition: () => ({ left: icon.offsetLeft, top: icon.offsetTop }),
+                onMove: ({ deltaX, deltaY, origin }) => {
+                    if (!dragStarted) {
+                        dragStarted = true;
                         clearTapTimer();
-                        clearMouseClickTimer();
-                        lastTapAt = 0;
-                        mouseClickTimer = window.setTimeout(() => {
-                            mouseClickTimer = 0;
-                            menu.floatFirstAvailableMedia();
-                        }, DOUBLE_TAP_MS);
-                        resetIconPointer();
-                        return;
+                        ctx.menuRef.hide();
                     }
-                    const now = Date.now();
-                    if (lastTapAt && now - lastTapAt <= DOUBLE_TAP_MS) {
-                        clearTapTimer();
-                        lastTapAt = 0;
-                        menu.openMenuAtAnchor(ctx.iconRef.element);
-                    } else {
-                        lastTapAt = now;
-                        clearTapTimer();
-                        tapTimer = window.setTimeout(() => {
-                            tapTimer = 0;
-                            lastTapAt = 0;
-                            menu.floatFirstAvailableMedia();
-                        }, DOUBLE_TAP_MS);
-                    }
-                }
-                resetIconPointer();
-            };
-            const handleIconPointerCancel = (event) => {
-                if (event.pointerId !== pointerId) return;
-                resetIconPointer();
-            };
+                    const next = floating.clampFixedPosition({
+                        left: origin.left + deltaX,
+                        top: origin.top + deltaY,
+                        width: 42,
+                        height: 42,
+                        margin: 10
+                    });
+                    ctx.iconRef.setPosition(next.left, next.top);
+                    shell.resetIdle();
+                },
+                onDragEnd: () => {
+                    dragStarted = false;
+                    config.iconPosStorage.save(icon.style.left, icon.style.top);
+                },
+                onClick: ({ event }) => handleTap(event)
+            });
+
             const handleIconDoubleClick = (event) => {
                 if (event.button !== 0) return;
                 clearTapTimer();
-                clearMouseClickTimer();
                 lastTapAt = 0;
                 ctx.menuRef.hide();
-                menu.openMenuAtAnchor(ctx.iconRef.element);
+                menu.openMenuAtAnchor(icon);
                 event.preventDefault();
                 event.stopPropagation();
             };
 
-            ctx.iconRef.element.addEventListener('pointerdown', handleIconPointerDown, true);
-            ctx.iconRef.element.addEventListener('pointermove', handleIconPointerMove, true);
-            ctx.iconRef.element.addEventListener('pointerup', handleIconPointerUp, true);
-            ctx.iconRef.element.addEventListener('pointercancel', handleIconPointerCancel, true);
-            ctx.iconRef.element.addEventListener('dblclick', handleIconDoubleClick, true);
+            icon.addEventListener('dblclick', handleIconDoubleClick, true);
             ctx.cleanup.push(() => {
                 clearTapTimer();
-                clearMouseClickTimer();
-                ctx.iconRef.element.removeEventListener('pointerdown', handleIconPointerDown, true);
-                ctx.iconRef.element.removeEventListener('pointermove', handleIconPointerMove, true);
-                ctx.iconRef.element.removeEventListener('pointerup', handleIconPointerUp, true);
-                ctx.iconRef.element.removeEventListener('pointercancel', handleIconPointerCancel, true);
-                ctx.iconRef.element.removeEventListener('dblclick', handleIconDoubleClick, true);
+                unbindDrag();
+                icon.removeEventListener('dblclick', handleIconDoubleClick, true);
             });
         };
 

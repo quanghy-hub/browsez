@@ -84,10 +84,6 @@
             updateLeftPanelLayout?.();
         };
 
-        const getOrderedVideoSequence = () => {
-            return getVideos();
-        };
-
         const updateVideoDetectionUI = () => {
             if (!isFeatureEnabled()) {
                 ctx.iconRef?.hide();
@@ -96,26 +92,15 @@
             }
             for (const frame of [...ctx.iframeVideoMap.keys()]) if (!frame?.isConnected) ctx.iframeVideoMap.delete(frame);
             const directVideos = getVideos();
-            const tracked = getTrackedIframeEntries(ctx.iframeVideoMap).length;
+            const tracked = getTrackedIframeEntries(ctx.iframeVideoMap, directVideos).length;
             let fallbackIframeCount = 0;
             try {
-                const detector = videoFloating.media.detector;
-                const utils = videoFloating.core.utils;
-                const allIframes = utils?.queryAllDeep ? utils.queryAllDeep('iframe') : [...document.querySelectorAll('iframe')];
-                const seen = new Set([...ctx.iframeVideoMap.keys()]);
-                for (const iframe of allIframes) {
-                    if (seen.has(iframe)) continue;
-                    if (iframe.closest?.('#fvp-wrapper')) continue;
-                    if (!detector.isLikelyVideoIframe?.(iframe)) continue;
-                    if (detector.isRedundantIframeCandidate?.(iframe, directVideos)) continue;
-                    const rect = iframe.getBoundingClientRect?.();
-                    const w = Math.max(iframe.offsetWidth || 0, rect?.width || 0);
-                    const h = Math.max(iframe.offsetHeight || 0, rect?.height || 0);
-                    if (w > 0 && h > 0 && (w < 32 || h < 32)) continue;
-                    fallbackIframeCount++;
-                }
+                fallbackIframeCount = videoFloating.media.detector.getUntrackedVideoIframes(
+                    new Set(ctx.iframeVideoMap.keys()),
+                    directVideos
+                ).length;
             } catch {
-                void 0;
+                // Detection is best-effort.
             }
             const count = directVideos.length + tracked + fallbackIframeCount;
             // Lazily build the floating UI the first time media shows up on the page.
@@ -135,7 +120,6 @@
         return {
             getSwitchVideos,
             getVideos,
-            getOrderedVideoSequence,
             updateVideoDetectionUI,
             updateVideoOrderUI
         };

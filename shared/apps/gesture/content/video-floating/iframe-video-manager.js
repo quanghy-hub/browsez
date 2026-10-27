@@ -1,15 +1,13 @@
 (() => {
     const ext = globalThis.GestureExtension;
     const videoFloating = (ext.videoFloating = ext.videoFloating || {});
-    const { FIT_MODES, ZOOM_LEVELS } = videoFloating;
-    const { getRect, queryAllDeep, getFullscreenEl } = videoFloating.core.utils;
-    const { isDetectableVideo, compareVideoPriority, isVideoActivelyPlaying, getDirectVideos } = videoFloating.media.detector;
+    const { getDirectVideos, getDirectVideoSequence, getFullscreenMedia, isVideoActivelyPlaying } = videoFloating.media.detector;
 
-    videoFloating.createIframeVideoManager = (deps) => {
-        const { onStateChange, iframeUiState } = deps;
-
+    // Tracks which video inside a player iframe the floating controls drive. Presentation (fit, zoom,
+    // rotation) is owned by the top frame, which transforms the whole iframe, so nothing here restyles
+    // the page's videos.
+    videoFloating.createIframeVideoManager = ({ onStateChange }) => {
         let activeIframeVideo = null;
-        let styledIframeVideo = null;
         let trackedStateVideo = null;
         const IFRAME_STATE_EVENTS = [
             'play',
@@ -19,84 +17,17 @@
             'durationchange',
             'loadedmetadata',
             'volumechange',
+            'ratechange',
             'progress',
             'seeking',
             'seeked'
         ];
 
-        const getVideo = () => {
-            const fs = getFullscreenEl();
-            if (fs) {
-                if (fs.tagName === 'VIDEO' || fs.tagName === 'AUDIO') return fs;
-                const video = fs.querySelector('video, audio');
-                if (video) return video;
-            }
-            return getDirectVideos()[0] || null;
-        };
-
-        const getIframeVideos = () => {
-            const unique = new Set();
-            for (const video of queryAllDeep('video, audio')) {
-                if (!video?.isConnected) continue;
-
-                if (!isDetectableVideo(video)) continue;
-
-                try {
-                    const style = window.getComputedStyle(video);
-                    if (style.display === 'none' || style.visibility === 'hidden') continue;
-                } catch {
-                    // Some cross-origin or detached nodes may not expose computed styles.
-                }
-
-                const isYouTube = location.hostname.includes('youtube.com') || location.hostname.includes('youtube-nocookie.com');
-                if (isYouTube) {
-                    const isMainPlayer = video.classList.contains('html5-main-video') || video.closest('#movie_player');
-                    if (!isMainPlayer) continue;
-                }
-
-                const isAudio = video.tagName === 'AUDIO';
-                const isYtMusic = location.hostname.includes('music.youtube.com');
-                const rect = getRect(video);
-                const hasMediaSource = Boolean(
-                    (video.currentSrc && video.currentSrc !== location.href && video.currentSrc !== 'about:blank') ||
-                        video.srcObject ||
-                        (video.getAttribute('src') && video.getAttribute('src') !== 'about:blank') ||
-                        video.querySelector('source[src]')
-                );
-                const hasPlaybackState =
-                    (Number.isFinite(video.duration) && video.duration > 0) ||
-                    video.readyState > 0 ||
-                    video.currentTime > 0 ||
-                    !video.paused ||
-                    (video.videoWidth > 0 && video.videoHeight > 0);
-                const w = Math.max(video.offsetWidth || 0, rect.width || 0);
-                const h = Math.max(video.offsetHeight || 0, rect.height || 0);
-                if (w > 0 && h > 0 && (w < 20 || h < 20)) continue;
-
-                if (!isAudio && !isYtMusic) {
-                    if (!hasMediaSource && !hasPlaybackState) continue;
-                }
-
-                unique.add(video);
-            }
-            return [...unique].sort(compareVideoPriority);
-        };
-
-        const getOwnVideoCount = () => getIframeVideos().length;
-
-        const onActiveIframeStateChange = (event) => {
-            const video = event.currentTarget;
-            if (video && video !== activeIframeVideo) {
-                activeIframeVideo = video;
-                applyIframePresentation(activeIframeVideo);
-                bindActiveIframeState(activeIframeVideo);
-            }
-            onStateChange();
-        };
+        const onTrackedStateChange = () => onStateChange();
 
         const unbindActiveIframeState = () => {
             if (!trackedStateVideo) return;
-            IFRAME_STATE_EVENTS.forEach((eventName) => trackedStateVideo.removeEventListener(eventName, onActiveIframeStateChange));
+            IFRAME_STATE_EVENTS.forEach((eventName) => trackedStateVideo.removeEventListener(eventName, onTrackedStateChange));
             trackedStateVideo = null;
         };
 
@@ -105,66 +36,44 @@
             unbindActiveIframeState();
             if (!video) return;
             trackedStateVideo = video;
-            IFRAME_STATE_EVENTS.forEach((eventName) => trackedStateVideo.addEventListener(eventName, onActiveIframeStateChange));
+            IFRAME_STATE_EVENTS.forEach((eventName) => video.addEventListener(eventName, onTrackedStateChange));
         };
 
-        const getCurrentIframeVideo = () => {
-            const preferredVideo = getIframeVideos()[0] || null;
-            if (
-                preferredVideo &&
-                (!activeIframeVideo?.isConnected || (preferredVideo !== activeIframeVideo && isVideoActivelyPlaying(preferredVideo)))
-            ) {
-                activeIframeVideo = preferredVideo;
-            }
-            if (activeIframeVideo?.isConnected) {
-                bindActiveIframeState(activeIframeVideo);
-                return activeIframeVideo;
-            }
-            activeIframeVideo = getVideo() || preferredVideo;
+        const setActiveIframeVideo = (video) => {
+            activeIframeVideo = video || null;
             bindActiveIframeState(activeIframeVideo);
             return activeIframeVideo;
         };
 
-        const applyIframePresentation = (video = getCurrentIframeVideo()) => {
-            if (!video) return;
-            if (styledIframeVideo && styledIframeVideo !== video) {
-                Object.assign(styledIframeVideo.style, { objectFit: '', transform: '' });
+        const getOwnVideoCount = () => getDirectVideoSequence().length;
+
+        // Full rescan: keeps the current video unless it is gone or another one has started playing.
+        const getCurrentIframeVideo = () => {
+            const preferred = getFullscreenMedia() || getDirectVideos()[0] || null;
+            if (!activeIframeVideo?.isConnected || (preferred && preferred !== activeIframeVideo && isVideoActivelyPlaying(preferred))) {
+                return setActiveIframeVideo(preferred);
             }
-            styledIframeVideo = video;
-            const zoom = ZOOM_LEVELS[iframeUiState.zoomIdx];
-            const transforms = [];
-            if (iframeUiState.rotationAngle) transforms.push(`rotate(${iframeUiState.rotationAngle}deg)`);
-            if (zoom !== 1) transforms.push(`scale(${zoom})`);
-            video.style.transform = transforms.join(' ');
-            video.style.objectFit =
-                iframeUiState.rotationAngle === 90 || iframeUiState.rotationAngle === 270 ? 'contain' : FIT_MODES[iframeUiState.fitIdx];
+            bindActiveIframeState(activeIframeVideo);
+            return activeIframeVideo;
         };
+
+        // Hot path for state pushes (timeupdate, progress...): no DOM scan while the video is alive.
+        const getActiveIframeVideo = () => (activeIframeVideo?.isConnected ? activeIframeVideo : getCurrentIframeVideo());
 
         const switchIframeVideo = (dir) => {
-            const list = getIframeVideos();
+            const list = getDirectVideoSequence();
             if (!list.length) return;
-            const current = getCurrentIframeVideo();
-            const index = Math.max(0, list.indexOf(current));
-            activeIframeVideo = list[(index + dir + list.length) % list.length];
-            bindActiveIframeState(activeIframeVideo);
-            Object.assign(iframeUiState, { fitIdx: 0, zoomIdx: 0, rotationAngle: 0 });
-            applyIframePresentation(activeIframeVideo);
-        };
-
-        const setActiveIframeVideo = (video) => {
-            activeIframeVideo = video;
-            bindActiveIframeState(activeIframeVideo);
-            applyIframePresentation(activeIframeVideo);
+            const index = Math.max(0, list.indexOf(getActiveIframeVideo()));
+            setActiveIframeVideo(list[(index + dir + list.length) % list.length]);
         };
 
         return {
             getOwnVideoCount,
-            getIframeVideos,
             getCurrentIframeVideo,
-            applyIframePresentation,
+            getActiveIframeVideo,
             switchIframeVideo,
-            unbindActiveIframeState,
-            setActiveIframeVideo
+            setActiveIframeVideo,
+            unbindActiveIframeState
         };
     };
 })();

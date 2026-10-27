@@ -11,22 +11,33 @@
         const autoSync = videoFloating.media.createAutoSync(ctx);
         const menu = videoFloating.ui.createMenu(ctx);
 
-        const { ensureFrameBridgeToken, getFrameBridgeToken, getOriginOf } = videoFloating.core.utils;
-        ensureFrameBridgeToken();
-        // Commands carry the extension-only bridge token; iframe agents drop anything without it.
-        // The token only ever goes to the floated player's own origin, and only after that player has
-        // loaded: before that the window is the parent-origin blank document, and the browser rejects the
-        // post asynchronously (it cannot be caught), so it is never sent.
+        // Commands to the floated player go over the extension channel (frame-channel.js), addressed to the
+        // routing key its agent announced; nothing is sent until that key is known.
+        const channel = videoFloating.createFrameChannel();
+        ctx.cleanup.push(() => channel.destroy());
         const postToFloatedIframe = (cmd) => {
-            const token = getFrameBridgeToken();
-            if (!token) {
-                ensureFrameBridgeToken();
-                return;
+            if (!ctx.floatedIframe || !ctx.floatedIframeKey) return;
+            channel.send(ctx.floatedIframeKey, { kind: 'command', ...cmd, replyTo: channel.key, root: ctx.floatedIframeKey });
+        };
+
+        // Playback fields the agent may report, with their types; anything else is dropped.
+        const IFRAME_STATE_FIELDS = {
+            hasVideo: 'boolean',
+            paused: 'boolean',
+            muted: 'boolean',
+            volume: 'number',
+            playbackRate: 'number',
+            currentTime: 'number',
+            duration: 'number',
+            bufferedEnd: 'number',
+            videoWidth: 'number',
+            videoHeight: 'number'
+        };
+        const applyIframeState = (state) => {
+            for (const [field, type] of Object.entries(IFRAME_STATE_FIELDS)) {
+                const value = state[field];
+                if (typeof value === type && (type !== 'number' || Number.isFinite(value))) ctx.iframePlaybackState[field] = value;
             }
-            const frame = ctx.floatedIframe;
-            const origin = getOriginOf(frame?.src);
-            if (!frame?.contentWindow || !origin || !ctx.floatedIframeLoaded) return;
-            frame.contentWindow.postMessage({ type: 'fvp-iframe-command', ...cmd, token }, origin);
         };
 
         videoFloating.interactions.floatedIframeSeek = {
@@ -58,21 +69,8 @@
         });
 
         // Wire up circular dependencies
-        menu.setFloatingSession?.(floatingSession);
-        autoSync.setFloatingSession?.(floatingSession);
-
-        const menuFloatFallback = menu.floatFirstAvailableMedia?.fallbackToMenuItems;
-        menu.floatFirstAvailableMedia = () => {
-            if (!videoFloating.core.config.isFeatureEnabled()) return;
-            const preferredVideo = videoFloating.media.detector.getDirectVideos()[0];
-            if (preferredVideo) {
-                ctx.menuRef?.hide();
-                floatingSession.float(preferredVideo);
-                return;
-            }
-            // No direct video — delegate to menu.js which falls back to tracked/generic iframes.
-            menuFloatFallback?.();
-        };
+        menu.setFloatingSession(floatingSession);
+        autoSync.setFloatingSession(floatingSession);
 
         const seekController = videoFloating.createSeekController(ctx, {
             $: videoFloating.core.utils.$,
@@ -116,36 +114,39 @@
         // Event-driven detection (DOM/media changes) with a slow fallback poll, paused while hidden.
         const detection = videoFloating.core.utils.createDetectionScheduler(() => floatingSession.updateVideoDetectionUI());
 
+        // Window messages carry only video counts and routing keys (no secrets, no commands).
         const onWindowMessage = (event) => {
-            if (!event.data) return;
-            if (event.data.type === 'fvp-iframe-videos') {
-                if (event.source === window) return;
-                const iframes = document.querySelectorAll('iframe');
-                const matched = Array.from(iframes).find((iframe) => iframe.contentWindow === event.source);
-                if (matched) {
-                    const count = Number(event.data.count) || 0;
-                    const previous = ctx.iframeVideoMap.get(matched);
-                    if (videoFloating.media.detector.isLikelyVideoIframe?.(matched)) ctx.iframeVideoMap.set(matched, count);
-                    else ctx.iframeVideoMap.delete(matched);
-                    // Child frames report periodically; only re-run detection when something changed.
-                    if (previous !== ctx.iframeVideoMap.get(matched)) detection.schedule();
-                }
+            if (event.data?.type !== 'fvp-iframe-videos' || event.source === window) return;
+            const matched = videoFloating.core.utils.findFrameElement(event.source);
+            if (!matched) return;
+            const { key } = event.data;
+            if (videoFloating.isFrameKey(key)) {
+                ctx.iframeFrameKeys.set(matched, key);
+                if (matched === ctx.floatedIframe) floatingSession.adoptFrameKey(matched, key);
             }
-            if (event.data.type === 'fvp-iframe-state' && ctx.floatedIframe?.contentWindow === event.source) {
-                if (event.data.state && typeof event.data.state === 'object') {
-                    // Presentation (fit/zoom/rotate) is owned by the top frame — strip those
-                    // fields so the inner agent can't overwrite them on every poll.
-                    const playback = { ...event.data.state };
-                    delete playback.fitIdx;
-                    delete playback.zoomIdx;
-                    delete playback.rotationAngle;
-                    Object.assign(ctx.iframePlaybackState, playback);
-                    uiControls.syncFloatedIframeUI?.();
-                }
-            }
+            const count = Math.max(0, Math.min(1000, Number(event.data.count) || 0));
+            const previous = ctx.iframeVideoMap.get(matched);
+            if (videoFloating.media.detector.isLikelyVideoIframe(matched)) ctx.iframeVideoMap.set(matched, count);
+            else ctx.iframeVideoMap.delete(matched);
+            // Child frames report periodically; only re-run detection when something changed.
+            if (previous !== ctx.iframeVideoMap.get(matched)) detection.schedule();
         };
         window.addEventListener('message', onWindowMessage);
         ctx.cleanup.push(() => window.removeEventListener('message', onWindowMessage));
+
+        // State and quality levels from the floated player's agent (or the nested frame playing for it).
+        ctx.cleanup.push(
+            channel.onMessage((data) => {
+                if (!ctx.floatedIframe || !ctx.floatedIframeKey || data.root !== ctx.floatedIframeKey) return;
+                if (data.kind === 'state' && data.state && typeof data.state === 'object') {
+                    // Presentation (fit/zoom/rotate) is owned by the top frame and never read from the agent.
+                    applyIframeState(data.state);
+                    uiControls.syncFloatedIframeUI();
+                } else if (data.kind === 'quality') {
+                    uiControls.showIframeQuality(data.detail);
+                }
+            })
+        );
 
         const onTouchSwitchVideo = (event) => {
             const dir = Number(event.detail) || 0;
@@ -162,8 +163,8 @@
         autoSync.bindEvents(floatingSession);
         ctx.cleanup.push(uiControls.bindQualityEvents());
 
-        // The floating UI (#fvp-container, icon, menu) is only created once the page actually
-        // has media, so ordinary pages carry no extension DOM that sites could fingerprint.
+        // The floating UI (#fvp-container, icon, menu) is only created once the page actually has media,
+        // so ordinary pages carry no extension DOM (the manifest still injects the stylesheet everywhere).
         let domReady = false;
         function initDom() {
             if (domReady || !document.body) return;
@@ -173,6 +174,7 @@
             iconHandler.setupIconGestures();
             shell.setupOutsideClickGuard();
             uiControls.bindButtons();
+            ctx.cleanup.push(uiControls.bindKeyboardAndResize());
             ctx.cleanup.push(seekController.bind());
 
             // Wire up resize/drag handles in DOM
@@ -194,7 +196,6 @@
         }
 
         videoFloating.core.config.loadCfgAsync();
-        autoSync.syncFloatingWithPlayingDirectVideo();
         floatingSession.updateVideoDetectionUI();
 
         ctx.cleanup.push(() => detection.destroy());

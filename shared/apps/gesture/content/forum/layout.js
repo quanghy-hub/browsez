@@ -39,6 +39,29 @@
         return scopedSelector ? Array.from(container.querySelectorAll(scopedSelector)) : [];
     };
 
+    // moveBefore giữ nguyên trạng thái iframe (YouTube, tweet) khi dời bài; appendChild sẽ tải lại iframe đó.
+    const moveNode = (parent, node) => {
+        if (typeof parent.moveBefore === 'function' && parent.isConnected && node.isConnected) {
+            try {
+                parent.moveBefore(node, null);
+                return;
+            } catch {
+                // Không dời được bằng moveBefore thì rơi xuống appendChild bên dưới.
+            }
+        }
+        parent.appendChild(node);
+    };
+
+    // Tính toán thuần số học: phân bổ tham lam theo cột thấp hơn, trả về chỉ số cột (0 = trái, 1 = phải).
+    const assignColumns = (heights) => {
+        const columnTotals = [0, 0];
+        return heights.map((height) => {
+            const target = columnTotals[0] <= columnTotals[1] ? 0 : 1;
+            columnTotals[target] += Math.max(height, 1);
+            return target;
+        });
+    };
+
     const createMasonry = (container, itemSelector, gap) => {
         const items = getDirectItems(container, itemSelector);
         if (items.length < 2) return null;
@@ -51,33 +74,19 @@
         const right = document.createElement('div');
         left.className = 'fs-column';
         right.className = 'fs-column';
+        const columns = [left, right];
         wrapper.append(left, right);
 
         container.parentNode?.insertBefore(wrapper, container);
 
         // Vòng ghi 1: trải đều items vào 2 cột để chúng đạt đúng chiều rộng cột cuối cùng.
-        items.forEach((item, index) => {
-            (index % 2 === 0 ? left : right).appendChild(item);
-        });
+        items.forEach((item, index) => moveNode(columns[index % 2], item));
 
         // Vòng đọc: đo chiều cao hàng loạt — chỉ flush layout một lần thay vì mỗi item.
-        const heights = items.map((item) => item.offsetHeight);
+        const targets = assignColumns(items.map((item) => item.offsetHeight));
 
-        // Tính toán thuần số học: phân bổ tham lam theo cột thấp hơn.
-        const columnTotals = [0, 0];
-        const targets = heights.map((height) => {
-            const target = columnTotals[0] <= columnTotals[1] ? 0 : 1;
-            columnTotals[target] += Math.max(height, 1);
-            return target;
-        });
-
-        // Vòng ghi 2: chỉ dời item đang ở sai cột.
-        items.forEach((item, index) => {
-            const column = targets[index] === 0 ? left : right;
-            if (item.parentElement !== column) {
-                column.appendChild(item);
-            }
-        });
+        // Vòng ghi 2: đặt lại theo thứ tự gốc để mỗi cột giữ đúng thứ tự bài, không chỉ dời bài sai cột.
+        items.forEach((item, index) => moveNode(columns[targets[index]], item));
 
         const scheduleFit = () => requestAnimationFrame(() => fitWrapperToViewport(wrapper));
         scheduleFit();
@@ -91,13 +100,47 @@
         }
 
         container.classList.add('fs-original-hidden');
-        return { wrapper, container, items, resizeObserver };
+
+        return {
+            wrapper,
+            container,
+            columns,
+            items,
+            resizeObserver,
+
+            // Bài mới XenForo chèn vào container đang ẩn: nối cuối cột ngắn hơn, chỉ đo chiều cao cột một lần.
+            absorbNewItems() {
+                const fresh = getDirectItems(container, itemSelector);
+                if (!fresh.length) return 0;
+
+                const heights = columns.map((column) => column.offsetHeight);
+                fresh.forEach((item) => {
+                    const target = heights[0] <= heights[1] ? 0 : 1;
+                    moveNode(columns[target], item);
+                    heights[target] += item.offsetHeight;
+                    items.push(item);
+                });
+                return fresh.length;
+            },
+
+            // Đo lại chiều cao; nếu có bài sai cột thì đặt lại mọi bài còn trong cột theo thứ tự gốc.
+            rebalance() {
+                const live = items.filter((item) => columns.includes(item.parentElement));
+                const targets = assignColumns(live.map((item) => item.offsetHeight));
+                const misplaced = live.some((item, index) => item.parentElement !== columns[targets[index]]);
+                if (!misplaced) return;
+                live.forEach((item, index) => moveNode(columns[targets[index]], item));
+            }
+        };
     };
 
     const destroyMasonry = (instance) => {
         if (!instance) return;
         instance.resizeObserver?.disconnect();
-        instance.items.forEach((item) => instance.container.appendChild(item));
+        // Chỉ trả bài còn nằm trong cột; bài page đã xóa khỏi cột thì không được hồi sinh.
+        instance.items.forEach((item) => {
+            if (instance.columns.includes(item.parentElement)) moveNode(instance.container, item);
+        });
         instance.container.classList.remove('fs-original-hidden');
         instance.wrapper.remove();
     };

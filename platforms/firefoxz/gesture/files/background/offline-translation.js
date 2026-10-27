@@ -235,9 +235,9 @@
 
     function resolvePair(sourceLanguage, targetLanguage) {
         const trg = normalizeLang(targetLanguage);
-        // Ưu tiên en→vi: mọi request dịch sang tiếng Việt đều dùng model en→vi
-        // offline (kể cả khi nguồn không nhận diện được). Các chiều khác → online.
-        if (trg === 'vi' && PAIRS['en-vi']) {
+        // Chỉ en→vi có model offline. Nguồn chưa rõ ('auto') hoặc cặp khác → online.
+        const src = normalizeLang(sourceLanguage);
+        if (src === 'en' && trg === 'vi' && PAIRS['en-vi']) {
             return 'en-vi';
         }
         return null;
@@ -349,7 +349,7 @@
         }
     }
 
-    async function tryTranslate({ text, sourceLanguage, targetLanguage }) {
+    async function tryTranslate({ text, sourceLanguage, targetLanguage, budgetMs }) {
         try {
             const pairKey = resolvePair(sourceLanguage, targetLanguage);
             if (!text || !pairKey || !(await isReady())) {
@@ -365,7 +365,8 @@
                     const response = await sendToEngine('offline-engine/translate', { text, pair: pairKey }, 20000);
                     return String(response?.text || '').trim() || null;
                 })();
-                const budget = 12000;
+                // Firefox chạy engine chậm hơn: mặc định chờ 12s; caller có thể đặt budget riêng (kẹp 300ms–15s).
+                const budget = Number.isFinite(budgetMs) ? Math.min(15000, Math.max(300, budgetMs)) : 12000;
                 const guarded = translatePromise.catch(() => null);
                 const winner = await Promise.race([guarded, new Promise((resolve) => setTimeout(() => resolve(undefined), budget))]);
                 return winner ?? null;

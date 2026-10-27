@@ -4,6 +4,16 @@
 
     const cache = new Map();
     const CACHE_TTL_MS = 30 * 60 * 1000;
+    // Lỗi tải chỉ giữ 5 giây: không dồn request khi lỗi lặp lại, nhưng đủ ngắn để
+    // thử lại gần như ngay khi player phát URL timedtext mới.
+    const FAILED_RETRY_MS = 5 * 1000;
+
+    // videoId -> URL timedtext gần nhất do CHÍNH player gọi. URL này mang pot token;
+    // URL tự dựng từ baseUrl của caption track không có pot nên body trả về rỗng.
+    const captured = new Map();
+    const captureListeners = new Set();
+    let captureObserver = null;
+    let captureStarted = false;
 
     const normalizeCueText = (text) =>
         String(text || '')
@@ -19,81 +29,56 @@
         return candidates.map((value) => String(value || '').trim()).find(Boolean) || '';
     };
 
-    const getPlayerResponses = () => {
-        const responses = [];
-        const add = (value) => {
-            if (!value) return;
-            if (typeof value === 'string') {
-                try {
-                    responses.push(JSON.parse(value));
-                } catch {
-                    // JSON hỏng: bỏ qua payload này.
-                }
-                return;
-            }
-            if (typeof value === 'object') {
-                responses.push(value);
-            }
-        };
-        add(globalThis.ytInitialPlayerResponse);
-        add(globalThis.ytplayer?.config?.args?.player_response);
+    const readTimedTextUrl = (rawUrl) => {
         try {
-            add(globalThis.ytcfg?.get?.('PLAYER_RESPONSE'));
+            const url = new URL(rawUrl, globalThis.location?.href || 'https://www.youtube.com/');
+            const params = url.searchParams;
+            return {
+                videoId: String(params.get('v') || '').trim(),
+                url: url.toString(),
+                lang: params.get('lang') || '',
+                kind: params.get('kind') || '',
+                tlang: params.get('tlang') || ''
+            };
         } catch {
-            // ytcfg chưa sẵn sàng: dùng các nguồn còn lại.
+            return null;
         }
-        return responses;
     };
 
-    const getCaptionTracks = () => {
-        for (const response of getPlayerResponses()) {
-            const tracks = response?.captions?.playerCaptionsTracklistRenderer?.captionTracks;
-            if (Array.isArray(tracks) && tracks.length) {
-                return tracks;
-            }
-        }
-        return [];
-    };
+    // Định danh track: đổi CC sang ngôn ngữ/kind khác là một transcript khác, phải tải lại.
+    const trackKeyOf = (track) => [track.lang, track.kind, track.tlang].join('|');
 
-    const sameLanguage = (a, b) => {
-        const left = String(a || '').toLowerCase();
-        const right = String(b || '').toLowerCase();
-        return !!left && !!right && (left === right || left.startsWith(`${right}-`) || right.startsWith(`${left}-`));
-    };
-
-    const selectTrack = (preferredLanguage) => {
-        const tracks = getCaptionTracks().filter((track) => track?.baseUrl);
-        if (!tracks.length) return null;
-        return (
-            tracks.find((track) => sameLanguage(track.languageCode, preferredLanguage) || sameLanguage(track.vssId, preferredLanguage)) ||
-            tracks.find((track) => track.kind !== 'asr') ||
-            tracks[0]
-        );
-    };
-
-    const toJson3Url = (baseUrl) => {
+    const toJson3Url = (rawUrl) => {
         try {
-            const url = new URL(baseUrl, globalThis.location?.href || 'https://www.youtube.com/');
+            const url = new URL(rawUrl, globalThis.location?.href || 'https://www.youtube.com/');
             url.searchParams.set('fmt', 'json3');
             return url.toString();
         } catch {
-            const joiner = String(baseUrl || '').includes('?') ? '&' : '?';
-            return `${baseUrl}${joiner}fmt=json3`;
+            return '';
         }
     };
 
     const parseTimedTextEvents = (json) => {
-        const payload = typeof json === 'string' ? JSON.parse(json) : json;
+        let payload = json;
+        if (typeof json === 'string') {
+            try {
+                payload = JSON.parse(json);
+            } catch {
+                return [];
+            }
+        }
         const events = Array.isArray(payload?.events) ? payload.events : [];
         return events
             .map((event) => {
-                const startMs = Number(event?.tStartMs);
+                // Không có mốc bắt đầu thì không đặt được cue (Number(null) = 0 sẽ đặt sai chỗ).
+                const startMs = event?.tStartMs == null ? NaN : Number(event.tStartMs);
                 if (!Number.isFinite(startMs)) return null;
                 const durationMs = Number(event?.dDurationMs);
-                const segText = Array.isArray(event?.segs)
+                // ASR có event chỉ chứa '\n' (đệm xuống dòng khi append): rỗng sau normalize nên bỏ.
+                const rawText = Array.isArray(event?.segs)
                     ? event.segs.map((seg) => seg?.utf8 ?? seg?.text ?? '').join('')
                     : (event?.utf8 ?? event?.text ?? '');
-                const text = normalizeCueText(segText);
+                const text = normalizeCueText(rawText);
                 if (!text) return null;
                 const startTime = startMs / 1000;
                 const endTime = startTime + (Number.isFinite(durationMs) && durationMs > 0 ? durationMs / 1000 : 0);
@@ -113,7 +98,7 @@
             }))
             .filter((cue) => Number.isFinite(cue.startTime) && cue.text)
             .sort((a, b) => a.startTime - b.startTime);
-        cache.set(videoId, { cues: clean, fetchedAt: Date.now(), failed: false, ...meta });
+        cache.set(videoId, { cues: clean, fetchedAt: Date.now(), failed: false, pending: null, ...meta });
         return clean;
     };
 
@@ -129,6 +114,8 @@
 
     const getCachedCues = (videoId) => getCacheEntry(videoId)?.cues || [];
 
+    const hasCues = (videoId) => getCachedCues(videoId).length > 0;
+
     const getCuesForWindow = (startTime, endTime, options = {}) => {
         const videoId = options.videoId || getVideoId(options.video);
         const from = Number(startTime);
@@ -137,43 +124,143 @@
         return getCachedCues(videoId).filter((cue) => cue.startTime >= from && cue.startTime <= to);
     };
 
-    const ensureCuesForVideo = async (video, options = {}) => {
-        const videoId = options.videoId || getVideoId(video);
-        if (!videoId) return [];
-        const current = getCacheEntry(videoId);
-        if (current?.cues?.length) return current.cues;
-        if (current?.pending) return current.pending;
-        if (current?.failed && Date.now() - current.fetchedAt < 60 * 1000) return [];
+    // Cue không có thời lượng (endTime = startTime) được giữ đến khi cue kế tiếp bắt đầu.
+    // Không có cue kế tiếp thì giữ tới hết video (module không biết độ dài video).
+    const getCueEnd = (cues, index) => {
+        const cue = cues[index];
+        if (cue.endTime > cue.startTime) return cue.endTime;
+        const next = cues.find((other, otherIndex) => otherIndex > index && other.startTime > cue.startTime);
+        return next ? next.startTime : Infinity;
+    };
 
-        const preferredLanguage = options.language || options.track?.language || options.track?.srclang || '';
-        const selected = options.url ? { baseUrl: options.url } : selectTrack(preferredLanguage);
-        if (!selected?.baseUrl || typeof fetch !== 'function') {
-            cache.set(videoId, { cues: [], fetchedAt: Date.now(), failed: true });
-            return [];
+    // Cue hiển thị tại `time`. Khi nhiều cue chồng nhau (ASR), lấy cue bắt đầu muộn nhất
+    // vì đó là dòng mới nhất.
+    const getCueAt = (videoId, time) => {
+        const at = Number(time);
+        if (!Number.isFinite(at)) return null;
+        const cues = getCachedCues(videoId);
+        let match = null;
+        for (let index = 0; index < cues.length && cues[index].startTime <= at; index += 1) {
+            if (at < getCueEnd(cues, index)) match = cues[index];
+        }
+        return match;
+    };
+
+    const notifyCaptureChange = (videoId, track) => {
+        for (const listener of [...captureListeners]) {
+            try {
+                listener(videoId, track);
+            } catch {
+                // Một listener lỗi không được chặn các listener khác.
+            }
+        }
+    };
+
+    const recordCapturedEntries = (entries) => {
+        for (const entry of entries || []) {
+            const name = String(entry?.name || '');
+            if (!name.includes('/api/timedtext')) continue;
+            const parsed = readTimedTextUrl(name);
+            if (!parsed?.videoId) continue;
+            const { videoId, ...urlParts } = parsed;
+            // Buffer buffered:true của observer gửi lại entry đã thấy: bỏ qua để không báo trùng.
+            if (captured.get(videoId)?.url === urlParts.url) continue;
+            const track = { ...urlParts, capturedAt: Date.now() };
+            captured.set(videoId, track);
+            // Đổi track (lang/kind/tlang): bỏ cues của track cũ để không hiển thị hay dịch nhầm ngôn ngữ.
+            const cached = cache.get(videoId);
+            if (cached && cached.trackKey !== trackKeyOf(track)) cache.delete(videoId);
+            notifyCaptureChange(videoId, track);
+        }
+    };
+
+    // Idempotent. Scan buffer một lần vì YouTube hay làm đầy resource timing; observer nhận
+    // các entry mới sau đó (kể cả khi buffer đã đầy).
+    const startCapture = () => {
+        if (captureStarted) return;
+        captureStarted = true;
+        recordCapturedEntries(globalThis.performance?.getEntriesByType?.('resource'));
+        if (typeof PerformanceObserver !== 'function') return;
+        try {
+            captureObserver = new PerformanceObserver((list) => recordCapturedEntries(list.getEntries()));
+            captureObserver.observe({ type: 'resource', buffered: true });
+        } catch {
+            captureObserver = null;
+        }
+    };
+
+    const stopCapture = () => {
+        captureObserver?.disconnect();
+        captureObserver = null;
+        captureStarted = false;
+    };
+
+    const onCaptureChange = (listener) => {
+        if (typeof listener !== 'function') return () => {};
+        captureListeners.add(listener);
+        return () => {
+            captureListeners.delete(listener);
+        };
+    };
+
+    const getCapturedTrack = (videoId) => captured.get(videoId || '') || null;
+
+    // Tải transcript đầy đủ bằng đúng URL timedtext mà player đã gọi (ép fmt=json3).
+    const requestCues = async (url) => {
+        const response = await fetch(url, { credentials: 'include' });
+        if (!response?.ok) throw new Error(`timedtext ${response?.status || 'failed'}`);
+        return parseTimedTextEvents(await response.json());
+    };
+
+    const ensureCuesForVideo = (video, options = {}) => {
+        const videoId = options.videoId || getVideoId(video);
+        if (!videoId) return Promise.resolve([]);
+        const track = options.url ? readTimedTextUrl(options.url) : captured.get(videoId);
+        const url = track ? toJson3Url(track.url) : '';
+        const current = getCacheEntry(videoId);
+        // Player chưa gọi timedtext: chưa có gì để tải. KHÔNG đặt marker lỗi để capture tới
+        // sau dùng được ngay.
+        if (!url) return Promise.resolve(current?.cues || []);
+
+        const trackKey = trackKeyOf(track);
+        if (current?.trackKey === trackKey) {
+            if (current.pending) return current.pending;
+            if (!current.failed) return Promise.resolve(current.cues);
+            // Cùng URL vừa lỗi: chờ đủ 5 giây mới thử lại. URL mới (player vừa cấp pot mới) thì thử ngay.
+            if (current.url === url && Date.now() - current.fetchedAt < FAILED_RETRY_MS) return Promise.resolve([]);
         }
 
-        const url = toJson3Url(selected.baseUrl);
-        const pending = fetch(url, { credentials: 'include' })
-            .then((response) => {
-                if (!response?.ok) throw new Error(`timedtext ${response?.status || 'failed'}`);
-                return response.json();
-            })
-            .then((json) => setCuesForVideo(videoId, parseTimedTextEvents(json), { url }))
-            .catch(() => {
-                cache.set(videoId, { cues: [], fetchedAt: Date.now(), failed: true, url });
+        const entry = { cues: [], fetchedAt: Date.now(), failed: false, pending: null, trackKey, url };
+        cache.set(videoId, entry);
+        entry.pending = requestCues(url).then(
+            (cues) => {
+                // Trong lúc tải, track đã đổi hoặc cache đã bị xoá: không ghi đè kết quả mới hơn.
+                if (cache.get(videoId) === entry) Object.assign(entry, { cues, fetchedAt: Date.now(), pending: null });
+                return cues;
+            },
+            () => {
+                if (cache.get(videoId) === entry) {
+                    Object.assign(entry, { cues: [], fetchedAt: Date.now(), failed: true, pending: null });
+                }
                 return [];
-            });
-        cache.set(videoId, { cues: [], fetchedAt: Date.now(), pending, url });
-        return pending;
+            }
+        );
+        return entry.pending;
     };
 
     youtubeSubtitles.timedtextSource = {
         parseTimedTextEvents,
         getCuesForWindow,
+        getCueAt,
         getCachedCues,
+        hasCues,
         setCuesForVideo,
         ensureCuesForVideo,
         getVideoId,
+        startCapture,
+        stopCapture,
+        onCaptureChange,
+        getCapturedTrack,
         clearCache(videoId) {
             if (videoId) cache.delete(videoId);
             else cache.clear();

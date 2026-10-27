@@ -1,0 +1,425 @@
+// Test cho layout 2 cột của forum (content/forum/layout.js) và controller của nó (content/forum/controller.js).
+// Mỗi test nạp file thật vào một VM sandbox với DOM giả tối thiểu, không cần trình duyệt.
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const ROOT = path.resolve(__dirname, '..');
+const POST_SELECTOR = 'article.message--post, article.message';
+
+// Chỉ hỗ trợ "tag" và ".class" ghép lại; thuộc tính hay tổ hợp khác coi như không khớp.
+const matchesCompound = (element, compound) => {
+    const match = /^([a-z][a-z0-9]*)?((?:\.[\w-]+)*)$/i.exec(compound);
+    if (!match) return false;
+    const [, tag, classes] = match;
+    if (tag && element.tagName !== tag.toUpperCase()) return false;
+    return classes
+        .split('.')
+        .filter(Boolean)
+        .every((name) => element.classList.contains(name));
+};
+
+class FakeClassList {
+    constructor() {
+        this.set = new Set();
+    }
+    add(...names) {
+        names.forEach((name) => this.set.add(name));
+    }
+    remove(...names) {
+        names.forEach((name) => this.set.delete(name));
+    }
+    contains(name) {
+        return this.set.has(name);
+    }
+    toggle(name, force) {
+        const on = force ?? !this.set.has(name);
+        if (on) this.set.add(name);
+        else this.set.delete(name);
+        return on;
+    }
+}
+
+class FakeStyle {
+    constructor() {
+        this.props = new Map();
+    }
+    setProperty(name, value) {
+        this.props.set(name, value);
+    }
+    getPropertyValue(name) {
+        return this.props.get(name) || '';
+    }
+    removeProperty(name) {
+        this.props.delete(name);
+    }
+}
+
+// Phần tử giả. reloads đếm số lần node bị gỡ rồi chèn lại bằng appendChild/insertBefore (iframe bên trong sẽ tải lại).
+// moveBefore giữ nguyên trạng thái nên không tính.
+class FakeElement {
+    constructor(doc, tagName) {
+        this.doc = doc;
+        this.tagName = tagName.toUpperCase();
+        this.parentNode = null;
+        this.children = [];
+        this.classList = new FakeClassList();
+        this.style = new FakeStyle();
+        this.dataset = {};
+        this.attributes = {};
+        this.fixedHeight = undefined;
+        this.reloads = 0;
+        if (doc.moveBeforeMode === 'missing') this.moveBefore = undefined;
+    }
+
+    set className(value) {
+        this.classList.set = new Set(value.split(' ').filter(Boolean));
+    }
+
+    get isConnected() {
+        let node = this;
+        while (node.parentNode) node = node.parentNode;
+        return node === this.doc.root;
+    }
+
+    get parentElement() {
+        return this.parentNode;
+    }
+
+    // Chiều cao đặt tay nếu có, không thì bằng tổng chiều cao con (giống cột thật).
+    get offsetHeight() {
+        if (this.fixedHeight !== undefined) return this.fixedHeight;
+        return this.children.reduce((sum, child) => sum + child.offsetHeight, 0);
+    }
+
+    set offsetHeight(value) {
+        this.fixedHeight = value;
+    }
+
+    getAttribute(name) {
+        return this.attributes[name] ?? null;
+    }
+
+    getBoundingClientRect() {
+        return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
+    }
+
+    matches(selector) {
+        return selector.split(',').some((part) => matchesCompound(this, part.trim()));
+    }
+
+    querySelectorAll(selector) {
+        const parts = selector.split(',').map((part) => part.trim());
+        const found = [];
+        const visit = (node) => {
+            node.children.forEach((child) => {
+                const hit = parts.some((part) => {
+                    if (part.startsWith(':scope > ')) {
+                        return child.parentNode === this && matchesCompound(child, part.slice(':scope > '.length));
+                    }
+                    return matchesCompound(child, part);
+                });
+                if (hit) found.push(child);
+                visit(child);
+            });
+        };
+        visit(this);
+        return found;
+    }
+
+    querySelector(selector) {
+        return this.querySelectorAll(selector)[0] ?? null;
+    }
+
+    insertNode(node, reference, keepState) {
+        if (node.parentNode) {
+            if (!keepState) node.reloads += 1;
+            node.parentNode.removeChild(node);
+        }
+        const index = reference ? this.children.indexOf(reference) : -1;
+        if (index < 0) this.children.push(node);
+        else this.children.splice(index, 0, node);
+        node.parentNode = this;
+        return node;
+    }
+
+    appendChild(node) {
+        return this.insertNode(node, null, false);
+    }
+
+    insertBefore(node, reference) {
+        return this.insertNode(node, reference, false);
+    }
+
+    append(...nodes) {
+        nodes.forEach((node) => this.insertNode(node, null, false));
+    }
+
+    moveBefore(node, reference) {
+        this.doc.moveBeforeCalls.push(node);
+        if (this.doc.moveBeforeMode === 'throws') throw new Error('HierarchyRequestError');
+        this.insertNode(node, reference, true);
+    }
+
+    removeChild(node) {
+        this.children.splice(this.children.indexOf(node), 1);
+        node.parentNode = null;
+        return node;
+    }
+
+    remove() {
+        this.parentNode?.removeChild(this);
+    }
+}
+
+// DOM giả: html > (head, body). moveBeforeMode: 'yes' có moveBefore, 'missing' không có, 'throws' có nhưng luôn ném lỗi.
+const createDocument = ({ moveBefore = 'yes' } = {}) => {
+    const doc = { moveBeforeMode: moveBefore, moveBeforeCalls: [], readyState: 'complete' };
+    doc.root = new FakeElement(doc, '#document');
+    doc.createElement = (tagName) => new FakeElement(doc, tagName);
+    doc.querySelector = (selector) => doc.root.querySelector(selector);
+    doc.querySelectorAll = (selector) => doc.root.querySelectorAll(selector);
+    doc.documentElement = doc.createElement('html');
+    doc.head = doc.createElement('head');
+    doc.body = doc.createElement('body');
+    doc.documentElement.appendChild(doc.head);
+    doc.documentElement.appendChild(doc.body);
+    doc.root.appendChild(doc.documentElement);
+    return doc;
+};
+
+const makePost = (doc, id, height) => {
+    const post = doc.createElement('article');
+    post.classList.add('message', 'message--post');
+    post.dataset.id = id;
+    post.offsetHeight = height;
+    return post;
+};
+
+// Khung bài giống XenForo: một container chứa các bài có chiều cao cho trước, id lần lượt là p0, p1, ...
+const buildThread = (doc, heights) => {
+    const container = doc.createElement('div');
+    container.classList.add('block-body', 'js-replyNewMessageContainer');
+    const posts = heights.map((height, index) => makePost(doc, `p${index}`, height));
+    posts.forEach((post) => container.appendChild(post));
+    doc.body.appendChild(container);
+    return { container, posts };
+};
+
+const setHeights = (posts, heights) => {
+    posts.forEach((post, index) => {
+        post.offsetHeight = heights[index];
+    });
+};
+
+// Mảng được tạo trong sandbox khác realm nên luôn đổi sang mảng thường trước khi so sánh.
+const ids = (element) => [...element.children].map((child) => child.dataset.id);
+const columnIds = (instance) => [...instance.columns].map(ids);
+const columnsOnPage = (doc) => [...doc.querySelectorAll('.fs-column')].map(ids);
+
+// Nạp các file thật vào cùng một sandbox. window chính là sandbox; timer và listener được giả lập để test tự điều khiển.
+const loadForum = (doc, files, extra = {}) => {
+    const ext = { features: {}, ...extra };
+    const observers = [];
+    const listeners = {};
+    const timers = new Map();
+    let timerId = 0;
+    const sandbox = {
+        GestureExtension: ext,
+        document: doc,
+        Element: FakeElement,
+        location: { host: 'example.com' },
+        innerWidth: 1600,
+        innerHeight: 900,
+        requestAnimationFrame: () => 0,
+        MutationObserver: class {
+            constructor(callback) {
+                this.callback = callback;
+                observers.push(this);
+            }
+            observe() {}
+            disconnect() {}
+        },
+        setTimeout: (callback) => {
+            timerId += 1;
+            timers.set(timerId, callback);
+            return timerId;
+        },
+        clearTimeout: (id) => {
+            timers.delete(id);
+        },
+        addEventListener: (type, listener) => {
+            listeners[type] = [...(listeners[type] || []), listener];
+        },
+        removeEventListener: (type, listener) => {
+            listeners[type] = (listeners[type] || []).filter((item) => item !== listener);
+        }
+    };
+    sandbox.window = sandbox;
+    const context = vm.createContext(sandbox);
+    files.forEach((file) => {
+        vm.runInContext(fs.readFileSync(path.join(ROOT, file), 'utf8'), context, { filename: file });
+    });
+
+    return {
+        ext,
+        doc,
+        observers,
+        forumLayout: ext.features.forumLayout,
+        fire: (type) => (listeners[type] || []).forEach((listener) => listener()),
+        flushTimers: () => {
+            while (timers.size) {
+                const [id, callback] = timers.entries().next().value;
+                timers.delete(id);
+                callback();
+            }
+        }
+    };
+};
+
+// Controller cần thêm stub cho các module ngoài forum. debounce được đổi thành gọi ngay để test không phải chờ timer.
+const loadController = (doc) => {
+    doc.documentElement.dataset.template = 'xenforo';
+    return loadForum(doc, ['content/forum/layout.js', 'content/forum/controller.js'], {
+        shared: {
+            runtime: { debounce: (fn) => fn },
+            config: {
+                getForumConfig: () => ({ enabled: true, minWidth: 1000, gap: 16, initDelay: 0, fadeTime: 0, wide: false })
+            }
+        },
+        forumCache: { write() {} },
+        forumEarlyStyle: { remove() {} },
+        features: { forumStyles: { css: '' } }
+    });
+};
+
+module.exports = async ({ runTest, assert }) => {
+    await runTest('forum layout: createMasonry giữ thứ tự bài trong mỗi cột', async () => {
+        const doc = createDocument();
+        // Chiều cao lệch làm thuật toán tham lam xen kẽ bài giữa hai cột, nhưng thứ tự gốc trong cột vẫn phải giữ.
+        const { container } = buildThread(doc, [500, 100, 100, 100, 500]);
+        const { forumLayout } = loadForum(doc, ['content/forum/layout.js']);
+
+        const instance = forumLayout.createMasonry(container, POST_SELECTOR, 16);
+
+        assert.deepEqual(columnIds(instance), [['p0'], ['p1', 'p2', 'p3', 'p4']]);
+    });
+
+    await runTest('forum layout: absorbNewItems xếp bài mới vào cột ngắn hơn và nhận vào items', async () => {
+        const doc = createDocument();
+        const { container } = buildThread(doc, [300, 100]);
+        const { forumLayout } = loadForum(doc, ['content/forum/layout.js']);
+        const instance = forumLayout.createMasonry(container, POST_SELECTOR, 16);
+
+        // XenForo chèn bài trả lời nhanh vào container đang bị ẩn.
+        container.appendChild(makePost(doc, 'p2', 50));
+
+        assert.equal(instance.absorbNewItems(), 1);
+        assert.deepEqual(columnIds(instance), [['p0'], ['p1', 'p2']]);
+        assert.equal(instance.items.length, 3);
+        assert.equal(instance.absorbNewItems(), 0);
+    });
+
+    await runTest('forum layout: moveBefore giữ iframe, không tải lại bài khi dời cột', async () => {
+        const doc = createDocument({ moveBefore: 'yes' });
+        const { container, posts } = buildThread(doc, [100, 100, 100, 100]);
+        const { forumLayout } = loadForum(doc, ['content/forum/layout.js']);
+
+        forumLayout.createMasonry(container, POST_SELECTOR, 16);
+
+        posts.forEach((post) => assert.equal(post.reloads, 0));
+        assert.ok(doc.moveBeforeCalls.length >= posts.length);
+    });
+
+    await runTest('forum layout: thiếu hoặc lỗi moveBefore thì rơi về appendChild', async () => {
+        for (const mode of ['missing', 'throws']) {
+            const doc = createDocument({ moveBefore: mode });
+            const { container, posts } = buildThread(doc, [100, 100, 100]);
+            const { forumLayout } = loadForum(doc, ['content/forum/layout.js']);
+
+            const instance = forumLayout.createMasonry(container, POST_SELECTOR, 16);
+
+            assert.deepEqual(columnIds(instance), [['p0', 'p2'], ['p1']], mode);
+            posts.forEach((post) => assert.ok(post.reloads > 0, mode));
+            if (mode === 'throws') assert.ok(doc.moveBeforeCalls.length > 0, mode);
+        }
+    });
+
+    await runTest('forum layout: destroyMasonry không trả lại bài page đã xóa khỏi cột', async () => {
+        const doc = createDocument();
+        const { container, posts } = buildThread(doc, [100, 100, 100]);
+        const { forumLayout } = loadForum(doc, ['content/forum/layout.js']);
+        const instance = forumLayout.createMasonry(container, POST_SELECTOR, 16);
+
+        posts[1].remove();
+        forumLayout.destroyMasonry(instance);
+
+        assert.deepEqual(ids(container), ['p0', 'p2']);
+        assert.equal(posts[1].parentNode, null);
+        assert.equal(container.classList.contains('fs-original-hidden'), false);
+        assert.equal(doc.querySelector('.fs-wrapper'), null);
+    });
+
+    await runTest('forum layout: rebalance sửa cột lệch và giữ thứ tự bài trong mỗi cột', async () => {
+        const doc = createDocument();
+        const { container, posts } = buildThread(doc, [100, 100, 100, 100, 100]);
+        const { forumLayout } = loadForum(doc, ['content/forum/layout.js']);
+        const instance = forumLayout.createMasonry(container, POST_SELECTOR, 16);
+        assert.deepEqual(columnIds(instance), [
+            ['p0', 'p2', 'p4'],
+            ['p1', 'p3']
+        ]);
+
+        // Ảnh tải xong làm bài đổi chiều cao, hai cột lệch nhau.
+        setHeights(posts, [500, 100, 100, 100, 500]);
+        instance.rebalance();
+
+        assert.deepEqual(columnIds(instance), [['p0'], ['p1', 'p2', 'p3', 'p4']]);
+    });
+
+    await runTest('forum layout: rebalance khi đã cân bằng không dời bài nào', async () => {
+        const doc = createDocument();
+        const { container } = buildThread(doc, [100, 100, 100, 100]);
+        const { forumLayout } = loadForum(doc, ['content/forum/layout.js']);
+        const instance = forumLayout.createMasonry(container, POST_SELECTOR, 16);
+        const movesBefore = doc.moveBeforeCalls.length;
+
+        instance.rebalance();
+
+        assert.equal(doc.moveBeforeCalls.length, movesBefore);
+        assert.deepEqual(columnIds(instance), [
+            ['p0', 'p2'],
+            ['p1', 'p3']
+        ]);
+    });
+
+    await runTest('forum controller: bài mới chèn vào container đang ẩn được xếp qua MutationObserver', async () => {
+        const doc = createDocument();
+        const { container } = buildThread(doc, [300, 100]);
+        const ctl = loadController(doc);
+        ctl.ext.forum.createController({ getConfig: () => ({}) });
+        ctl.flushTimers();
+
+        // XenForo chèn bài vào container đang bị ẩn rồi báo cho observer. target không quan trọng, chỉ xét node thêm vào.
+        const fresh = makePost(doc, 'new', 50);
+        container.appendChild(fresh);
+        ctl.observers[0].callback([{ target: doc.body, addedNodes: [fresh], removedNodes: [] }]);
+
+        assert.deepEqual(columnsOnPage(doc), [['p0'], ['p1', 'new']]);
+    });
+
+    await runTest('forum controller: resize chỉ cân lại cột, không dựng lại wrapper', async () => {
+        const doc = createDocument();
+        const { posts } = buildThread(doc, [100, 100, 100, 100]);
+        const ctl = loadController(doc);
+        ctl.ext.forum.createController({ getConfig: () => ({}) });
+        ctl.flushTimers();
+        const wrapper = doc.querySelector('.fs-wrapper');
+
+        setHeights(posts, [300, 10, 10, 10]);
+        ctl.fire('resize');
+
+        assert.equal(doc.querySelector('.fs-wrapper'), wrapper);
+        assert.deepEqual(columnsOnPage(doc), [['p0'], ['p1', 'p2', 'p3']]);
+    });
+};

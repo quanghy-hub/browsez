@@ -13,6 +13,7 @@
         let startTime = 0;
         let startedInVideo = false;
         let threeTouchTimer = 0;
+        let syncFrame = 0;
 
         const onMouseMove = (event) => {
             lastPointer = touch.getPrimaryPoint(event);
@@ -41,7 +42,8 @@
             }
 
             const settings = getSettings();
-            if (!settings.hotkeyEnabled) {
+            // Holding the key would otherwise toggle the translation on and off with every repeat.
+            if (!settings.hotkeyEnabled || event.repeat || event.isComposing) {
                 return;
             }
 
@@ -91,12 +93,9 @@
 
         const onMouseDown = (event) => {
             lastPointer = touch.getPrimaryPoint(event);
-            if (dom.isEventInsideEditableSelectionPanel(event)) {
-                return;
-            }
         };
 
-        const onMouseUp = (event) => {
+        const onMouseUp = () => {
             editableSelectionManager.scheduleEditableSelectionEvaluation();
         };
 
@@ -104,8 +103,13 @@
             editableSelectionManager.scheduleEditableSelectionEvaluation();
         };
 
+        // Scroll fires many times per frame; follow the selection once per frame.
         const onScrollOrResize = () => {
-            editableSelectionManager.syncEditableSelectionPanel();
+            if (syncFrame) return;
+            syncFrame = window.requestAnimationFrame(() => {
+                syncFrame = 0;
+                editableSelectionManager.syncEditableSelectionPanel();
+            });
         };
 
         const clearThreeTouchTimer = () => {
@@ -121,9 +125,6 @@
                 const x = points.reduce((sum, point) => sum + point.clientX, 0) / points.length;
                 const y = points.reduce((sum, point) => sum + point.clientY, 0) / points.length;
                 if (!dom.isInVideoZone(x, y)) {
-                    if (event.cancelable) {
-                        event.preventDefault();
-                    }
                     threeTouchTimer = window.setTimeout(() => {
                         threeTouchTimer = 0;
                         blockTranslationManager.toggleTranslationAtPoint(x, y);
@@ -201,7 +202,8 @@
             document.addEventListener('keyup', onKeyUp, true);
             document.addEventListener('pointerdown', onPointerDown, true);
             document.addEventListener('selectionchange', onSelectionChange, true);
-            document.addEventListener('touchstart', onTouchStart, { passive: false });
+            // Passive: a blocking touchstart on the document would delay the start of every scroll on mobile.
+            document.addEventListener('touchstart', onTouchStart, { passive: true });
             document.addEventListener('touchend', onTouchEnd, { passive: true });
             document.addEventListener('touchcancel', onTouchCancel, { passive: true });
             window.addEventListener('scroll', onScrollOrResize, true);
@@ -209,6 +211,8 @@
 
             return () => {
                 clearThreeTouchTimer();
+                window.cancelAnimationFrame(syncFrame);
+                syncFrame = 0;
                 document.removeEventListener('mousemove', onMouseMove, { passive: true });
                 window.removeEventListener('mousedown', onMouseDown, true);
                 window.removeEventListener('mouseup', onMouseUp, true);
@@ -216,7 +220,7 @@
                 document.removeEventListener('keyup', onKeyUp, true);
                 document.removeEventListener('pointerdown', onPointerDown, true);
                 document.removeEventListener('selectionchange', onSelectionChange, true);
-                document.removeEventListener('touchstart', onTouchStart, { passive: false });
+                document.removeEventListener('touchstart', onTouchStart, { passive: true });
                 document.removeEventListener('touchend', onTouchEnd, { passive: true });
                 document.removeEventListener('touchcancel', onTouchCancel, { passive: true });
                 window.removeEventListener('scroll', onScrollOrResize, true);

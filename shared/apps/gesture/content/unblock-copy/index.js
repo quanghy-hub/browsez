@@ -25,18 +25,21 @@
         ['c', 'copy'],
         ['x', 'cut']
     ]);
+    const COPY_TYPES = ['copy', 'cut', 'beforecopy', 'beforecut'];
+    const EDITABLE_TAGS = ['INPUT', 'TEXTAREA', 'SELECT'];
+    // A cancelled selectstart inside these is intentional (buttons, media, form fields), not a copy block.
+    const NON_TEXT_SELECTOR = 'button, [draggable="true"], canvas, svg, video, [role="slider"], [role="button"], input, textarea, select';
+    const MIN_TEXT_LENGTH = 20;
+    const CONTEXT_MENU_PROBE_MS = 300;
+    const BLOCKED_HANDLER_SELECTOR = BLOCKED_HANDLER_NAMES.map((name) => `[${name}]`).join(',');
 
     const canPatchNode = (node) => node instanceof Element || node instanceof Document || node instanceof Window;
 
     const clearBlockingHandlers = (root) => {
-        if (!root) return;
-        const nodes = [];
-        if (canPatchNode(root)) nodes.push(root);
+        if (!canPatchNode(root)) return;
+        const nodes = [root];
         if (root instanceof Element || root instanceof Document) {
-            for (const name of BLOCKED_HANDLER_NAMES) {
-                const selector = `[${name}]`;
-                root.querySelectorAll?.(selector).forEach((node) => nodes.push(node));
-            }
+            root.querySelectorAll?.(BLOCKED_HANDLER_SELECTOR).forEach((node) => nodes.push(node));
         }
 
         for (const node of nodes) {
@@ -54,6 +57,17 @@
                 }
             }
         }
+    };
+
+    // The element an event really happened on; a text node (nodeType 3) maps to its parent element.
+    const eventElement = (event) => {
+        const node = event.composedPath?.()[0] || event.target;
+        return node?.nodeType === 3 ? node.parentElement : node;
+    };
+
+    const isEditableEvent = (event) => {
+        const element = eventElement(event);
+        return !!element && (EDITABLE_TAGS.includes(element.tagName) || !!element.isContentEditable);
     };
 
     const ensureStyle = () => {
@@ -127,6 +141,13 @@
         let active = false;
         // Event types this page blocks; only these are neutralised (see HANDLERS_BY_TYPE).
         const blockedTypes = new Set();
+        // Types learned from what the page did (outcome detection). Kept across refresh(): the load event and
+        // unrelated config changes must not forget a blocker the user already ran into.
+        const learnedTypes = new Set();
+        // Last pointer position, so the toast appears where the user is working.
+        let lastPointer = null;
+        // The one running context-menu probe, see armContextMenuProbe.
+        let probe = null;
 
         const isEnabled = () => getConfig()?.unblockCopy?.enabled !== false;
         const isForcedEverywhere = () => getConfig()?.unblockCopy?.forceAll === true;
@@ -162,6 +183,7 @@
             setActiveClass(false);
             observer?.disconnect();
             observer = null;
+            stopProbe();
         };
 
         // Late-assigned handlers (`document.oncontextmenu = ...` after load) are only visible at
@@ -214,11 +236,112 @@
             });
         };
 
+        // Outcome-based detection. The page's JS handlers are invisible from this isolated world, but what they
+        // did is not: a cancelled event the script has to finish itself means a blocker. These run in the bubble
+        // phase on window, after the page's own handlers.
+        const canDetect = (event) => isEnabled() && !UI_GUARD?.isExtensionUiTarget?.(event);
+
+        const trackPointer = (event) => {
+            lastPointer = { x: event.clientX, y: event.clientY };
+        };
+
+        const selectedText = () => String(window.getSelection?.() || '');
+
+        const learn = (types) => {
+            types.forEach((type) => learnedTypes.add(type));
+            activate(types);
+        };
+
+        // The page cancelled the browser's copy, so the selection is copied from here instead.
+        const copyUnblocked = () => {
+            learn(COPY_TYPES);
+            const text = selectedText();
+            if (!text) return;
+            ext.shared.domUtils?.copyText?.(text);
+            const { x, y } = lastPointer || { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+            ext.shared.toastCore?.createToast?.('Đã mở khoá copy trên trang này', x, y, 1600);
+        };
+
+        const detectClipboard = (event) => {
+            if (!event.defaultPrevented || blockedTypes.has(event.type) || !canDetect(event) || isEditableEvent(event)) return;
+            // Pages that cancel and supply their own clipboard data (Docs, "read more" appenders) are left alone.
+            if ((event.clipboardData?.getData?.('text/plain') || '') !== '') return;
+            copyUnblocked();
+        };
+
+        const detectSelectStart = (event) => {
+            if (!event.defaultPrevented || blockedTypes.has('selectstart') || !canDetect(event) || isEditableEvent(event)) return;
+            const element = eventElement(event);
+            if (!element || element.closest?.(NON_TEXT_SELECTOR)) return;
+            if ((element.textContent || '').trim().length < MIN_TEXT_LENGTH) return;
+            learn(['selectstart']);
+        };
+
+        const selectPageText = () => {
+            const selection = window.getSelection?.();
+            if (!selection || !document.body) return;
+            const range = document.createRange();
+            range.selectNodeContents(document.body);
+            selection.removeAllRanges();
+            selection.addRange(range);
+        };
+
+        const detectShortcut = (event) => {
+            if (!(event.ctrlKey || event.metaKey) || event.altKey || !event.defaultPrevented) return;
+            if (!canDetect(event) || isEditableEvent(event)) return;
+            const type = SHORTCUT_TYPES.get(String(event.key || '').toLowerCase());
+            if (!type || blockedTypes.has(type)) return;
+            if (type === 'selectstart') {
+                learn(['selectstart']);
+                selectPageText();
+            } else if (selectedText()) {
+                copyUnblocked();
+            }
+        };
+
+        // A cancelled right-click is either a pure blocker or an app drawing its own menu, and only DOM changes
+        // tell them apart. The observer starts in the capture phase, before the page's handler runs, so a menu the
+        // handler builds synchronously is not missed. The 300 ms wait only starts once the event comes back cancelled.
+        const stopProbe = () => {
+            if (!probe) return;
+            probe.observer.disconnect();
+            clearTimeout(probe.timer);
+            probe = null;
+        };
+
+        const armContextMenuProbe = (event) => {
+            stopProbe();
+            if (!canDetect(event) || blockedTypes.has('contextmenu') || !document.documentElement) return;
+            const observer = new MutationObserver(() => stopProbe());
+            observer.observe(document.documentElement, {
+                childList: true,
+                subtree: true,
+                attributes: true,
+                attributeFilter: ['style', 'class', 'hidden', 'open']
+            });
+            probe = { observer, timer: null };
+        };
+
+        const detectContextMenu = (event) => {
+            if (!probe) return;
+            if (!event.defaultPrevented || !canDetect(event)) {
+                stopProbe();
+                return;
+            }
+            const { clientX: x, clientY: y } = event;
+            probe.timer = setTimeout(() => {
+                stopProbe();
+                if (!isEnabled() || blockedTypes.has('contextmenu')) return;
+                learn(['contextmenu']);
+                ext.shared.toastCore?.createToast?.('Đã mở khoá chuột phải — bấm lại', x, y, 2000);
+            }, CONTEXT_MENU_PROBE_MS);
+        };
+
         // Recomputes the blocked types from scratch, so turning forceAll off drops the forced types.
         const refresh = () => {
             deactivate();
             if (!isEnabled()) return;
-            const types = isForcedEverywhere() ? ALL_TYPES : [...detectCopyProtection()];
+            const types = isForcedEverywhere() ? ALL_TYPES : [...detectCopyProtection(), ...learnedTypes];
             if (types.length) activate(types);
         };
 
@@ -230,6 +353,19 @@
         });
         addListener(window, 'keydown', unblockCopyShortcut, true);
         addListener(document, 'keydown', unblockCopyShortcut, true);
+
+        addListener(window, 'contextmenu', armContextMenuProbe, { capture: true, passive: true });
+        const outcomeHandlers = {
+            contextmenu: detectContextMenu,
+            selectstart: detectSelectStart,
+            copy: detectClipboard,
+            cut: detectClipboard,
+            keydown: detectShortcut
+        };
+        Object.entries(outcomeHandlers).forEach(([eventName, handler]) => {
+            addListener(window, eventName, handler, { capture: false, passive: true });
+        });
+        addListener(window, 'pointermove', trackPointer, { passive: true });
 
         // The body (and its inline handlers / CSS) usually isn't parsed yet at document_start.
         const recheck = () => refresh();

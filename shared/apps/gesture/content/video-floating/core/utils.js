@@ -45,61 +45,12 @@
         }
     };
 
-    // Shared secret between this extension's frames (top-frame controller <-> iframe agents).
-    // It lives in extension storage, which page scripts cannot read, so a hostile embedding
-    // page cannot forge `fvp-iframe-command` messages into a third-party player iframe.
-    const FRAME_BRIDGE_TOKEN_KEY = 'fvpFrameBridgeToken';
-    let frameBridgeToken = '';
-    let frameBridgeTokenPromise = null;
-    let frameBridgeTokenListening = false;
-
-    const createRandomToken = () => {
-        const bytes = new Uint8Array(16);
-        globalThis.crypto.getRandomValues(bytes);
-        return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+    // The <iframe> element in this document whose window is `source` (light DOM first, then open shadow roots).
+    const findFrameElement = (source) => {
+        if (!source) return null;
+        const match = (list) => Array.from(list).find((iframe) => iframe.contentWindow === source) || null;
+        return match(document.querySelectorAll('iframe')) || match(queryAllDeep('iframe'));
     };
-
-    const isValidBridgeToken = (value) => typeof value === 'string' && value.length >= 16;
-
-    const listenForBridgeTokenChanges = () => {
-        if (frameBridgeTokenListening) return;
-        frameBridgeTokenListening = true;
-        try {
-            globalThis.chrome?.storage?.onChanged?.addListener((changes, areaName) => {
-                if (areaName !== 'local' || !changes?.[FRAME_BRIDGE_TOKEN_KEY]) return;
-                const next = changes[FRAME_BRIDGE_TOKEN_KEY].newValue;
-                if (isValidBridgeToken(next)) frameBridgeToken = next;
-            });
-        } catch {
-            // Storage events are optional; the token is re-read on demand.
-        }
-    };
-
-    const ensureFrameBridgeToken = () => {
-        if (frameBridgeToken) return Promise.resolve(frameBridgeToken);
-        if (frameBridgeTokenPromise) return frameBridgeTokenPromise;
-        const storage = ext?.shared?.storage;
-        if (!storage?.getLocal || !storage?.setLocal) return Promise.resolve('');
-        listenForBridgeTokenChanges();
-        frameBridgeTokenPromise = (async () => {
-            const stored = (await storage.getLocal([FRAME_BRIDGE_TOKEN_KEY]))?.[FRAME_BRIDGE_TOKEN_KEY];
-            if (isValidBridgeToken(stored)) return stored;
-            await storage.setLocal({ [FRAME_BRIDGE_TOKEN_KEY]: createRandomToken() });
-            // Re-read so concurrent frames converge on the last written value.
-            return (await storage.getLocal([FRAME_BRIDGE_TOKEN_KEY]))?.[FRAME_BRIDGE_TOKEN_KEY] || '';
-        })()
-            .then((token) => {
-                if (isValidBridgeToken(token) && !frameBridgeToken) frameBridgeToken = token;
-                return frameBridgeToken;
-            })
-            .catch(() => '')
-            .finally(() => {
-                frameBridgeTokenPromise = null;
-            });
-        return frameBridgeTokenPromise;
-    };
-
-    const getFrameBridgeToken = () => frameBridgeToken;
 
     const QUALITY_LEVEL_TYPES = new Set(['yt', 'videojs', 'hls', 'shaka', 'plyr', 'src']);
     // Quality levels arrive from the page world / iframes, so they are untrusted: keep only
@@ -133,11 +84,34 @@
 
     const getCoord = (event) => touch?.getPrimaryPoint?.(event) || { x: 0, y: 0 };
 
-    const formatTime = (seconds) => `${Math.floor(seconds / 60)}.${(Math.floor(seconds) % 60).toString().padStart(2, '0')}`;
+    // m:ss, or h:mm:ss from one hour; live streams (Infinity) and unknown durations read 0:00.
+    const formatTime = (seconds) => {
+        const total = Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0;
+        const hours = Math.floor(total / 3600);
+        const minutes = Math.floor((total % 3600) / 60);
+        const secs = String(total % 60).padStart(2, '0');
+        return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${secs}` : `${minutes}:${secs}`;
+    };
 
     const clamp = (value, min, max) => viewport?.clamp?.(value, min, max) ?? Math.max(min, Math.min(max, value));
 
     const getRect = (node) => node?.getBoundingClientRect?.() || { width: 0, height: 0, left: 0, right: 0, top: 0, bottom: 0 };
+
+    const isPointInRect = (x, y, rect) =>
+        !!rect && rect.width > 0 && rect.height > 0 && x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+
+    // CSS transform for the floating media: a quarter-turn rotation plus zoom, and an optional
+    // non-uniform fit scale (used to cover/fill with a floated iframe).
+    const buildMediaTransform = ({ angle = 0, zoom = 1, scaleX = 1, scaleY = 1 } = {}) => {
+        const transforms = [];
+        if (angle) transforms.push(`rotate(${angle}deg)`);
+        const sx = zoom * scaleX;
+        const sy = zoom * scaleY;
+        if (sx !== 1 || sy !== 1) transforms.push(sx === sy ? `scale(${sx})` : `scale(${sx}, ${sy})`);
+        return transforms.join(' ');
+    };
+
+    const isSidewaysAngle = (angle) => angle === 90 || angle === 270;
 
     // Discovering open shadow roots needs a full `*` walk, which is the expensive part of
     // deep queries. Cache the list for the document root briefly so several queries in one
@@ -281,18 +255,11 @@
         return null;
     };
 
-    const isPointInFloatingUI = (x, y) => {
-        for (const id of ['fvp-container', 'fvp-master-icon', 'fvp-menu']) {
+    const isPointInFloatingUI = (x, y) =>
+        ['fvp-container', 'fvp-master-icon', 'fvp-menu'].some((id) => {
             const node = $(id);
-            if (node?.isConnected) {
-                const rect = getRect(node);
-                if (rect.width > 0 && rect.height > 0 && x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    };
+            return !!node?.isConnected && isPointInRect(x, y, getRect(node));
+        });
 
     const getFullscreenEl = () => document.fullscreenElement || document.webkitFullscreenElement || null;
 
@@ -302,8 +269,7 @@
         createPlaceholder,
         postToPageWorld,
         getOriginOf,
-        ensureFrameBridgeToken,
-        getFrameBridgeToken,
+        findFrameElement,
         createDetectionScheduler,
         sanitizeQualityLevels,
         $,
@@ -311,6 +277,9 @@
         formatTime,
         clamp,
         getRect,
+        isPointInRect,
+        buildMediaTransform,
+        isSidewaysAngle,
         queryAllDeep,
         getViewportIntersection,
         getViewportCenterDistance,

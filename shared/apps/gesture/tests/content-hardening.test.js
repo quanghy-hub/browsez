@@ -155,6 +155,44 @@ class FakeElement extends FakeEventTarget {
     getBoundingClientRect() {
         return this.rect;
     }
+
+    insertBefore(child, before) {
+        child.parentNode?.removeChild?.(child);
+        child.parentNode = this;
+        const index = before ? this.children.indexOf(before) : -1;
+        if (index >= 0) this.children.splice(index, 0, child);
+        else this.children.push(child);
+        return child;
+    }
+
+    removeChild(child) {
+        this.children = this.children.filter((node) => node !== child);
+        child.parentNode = null;
+        return child;
+    }
+
+    remove() {
+        this.parentNode?.removeChild(this);
+    }
+}
+
+// Inline style with the CSSStyleDeclaration methods the iframe agent uses.
+class FakeStyle {
+    constructor(initial = {}) {
+        this.props = new Map(Object.entries(initial).map(([name, value]) => [name, { value, priority: '' }]));
+    }
+    getPropertyValue(name) {
+        return this.props.get(name)?.value || '';
+    }
+    getPropertyPriority(name) {
+        return this.props.get(name)?.priority || '';
+    }
+    setProperty(name, value, priority = '') {
+        this.props.set(name, { value, priority });
+    }
+    removeProperty(name) {
+        this.props.delete(name);
+    }
 }
 
 class FakeDocument extends FakeEventTarget {
@@ -263,6 +301,43 @@ const load = (sandbox, relativePath) => {
 const pageWindow = (sandbox) => vm.runInContext('window', sandbox);
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Extension messaging as the frame channel sees it: content-script sends are recorded, and `deliver`
+// plays the background's relay into this frame's runtime listeners.
+const installFakeChrome = (sandbox) => {
+    const runtimeListeners = [];
+    const sent = [];
+    const tabSends = [];
+    sandbox.chrome = {
+        runtime: {
+            onMessage: {
+                addListener: (fn) => runtimeListeners.push(fn),
+                removeListener: (fn) => {
+                    const index = runtimeListeners.indexOf(fn);
+                    if (index >= 0) runtimeListeners.splice(index, 1);
+                }
+            },
+            sendMessage: (message) => {
+                sent.push(message);
+                return Promise.resolve({ ok: true });
+            }
+        },
+        tabs: {
+            sendMessage: (...args) => {
+                tabSends.push(args);
+                return Promise.resolve();
+            }
+        }
+    };
+    const deliver = (to, from, data) =>
+        [...runtimeListeners].forEach((fn) => fn({ type: 'gesture-ext/fvp-relay-deliver', to, from, data }));
+    const relayed = () => sent.filter((message) => message.type === 'gesture-ext/fvp-relay');
+    return { sent, tabSends, deliver, relayed };
+};
+
+const TOP_KEY = 'a'.repeat(32);
+const PLAYER_KEY = 'd'.repeat(32);
 
 module.exports = async ({ runTest, assert }) => {
     // Within the 40-character label cap enforced by sanitizeQualityLevels, so the full text survives.
@@ -315,94 +390,186 @@ module.exports = async ({ runTest, assert }) => {
         assert.ok(utils.createPlaceholder().parsedMarkup, 'static placeholder markup still renders');
     });
 
-    await runTest('security: iframe bridge chỉ nhận lệnh có token từ parent và không broadcast state ra *', async () => {
+    await runTest('security: iframe agent chỉ nhận lệnh qua kênh extension, bỏ qua window message giả mạo', async () => {
         const parentWindow = { posted: [] };
         parentWindow.postMessage = (message, targetOrigin) => parentWindow.posted.push({ message, targetOrigin });
         const sandbox = createSandbox();
         sandbox.parent = parentWindow;
         sandbox.top = parentWindow;
+        const fake = installFakeChrome(sandbox);
         load(sandbox, 'content/video-floating/constants.js');
         load(sandbox, 'content/video-floating/core/utils.js');
+        load(sandbox, 'content/video-floating/frame-channel.js');
         load(sandbox, 'content/video-floating/iframe-message-bridge.js');
         const { videoFloating } = sandbox.GestureExtension;
         let pauseCalls = 0;
         const video = { paused: false, muted: false, volume: 1, currentTime: 3, duration: 60, playbackRate: 1, pause: () => pauseCalls++ };
+        const channel = videoFloating.createFrameChannel();
         const bridge = videoFloating.createIframeMessageBridge({
-            videoManager: { getCurrentIframeVideo: () => video, getOwnVideoCount: () => 1, switchIframeVideo() {} },
-            iframeUiState: { fitIdx: 0, zoomIdx: 0, rotationAngle: 0 },
-            setFloatingActive() {}
+            videoManager: {
+                getCurrentIframeVideo: () => video,
+                getActiveIframeVideo: () => video,
+                getOwnVideoCount: () => 1,
+                switchIframeVideo() {}
+            },
+            setFloatingActive() {},
+            channel
         });
         bridge.install();
-        const token = await videoFloating.core.utils.ensureFrameBridgeToken();
-        assert.ok(token && token.length >= 16, 'token is generated in extension storage');
+        const stateSends = () => fake.relayed().filter((message) => message.payload.data.kind === 'state');
 
         bridge.postIframeState();
-        assert.equal(parentWindow.posted.length, 0, 'no unsolicited state before an authenticated command');
+        assert.equal(fake.sent.length, 0, 'no unsolicited state before a command');
 
-        const send = (data, source = parentWindow) => sandbox.emit('message', { source, origin: 'https://embedder.test', data });
-        send({ type: 'fvp-iframe-command', command: 'pause' });
-        send({ type: 'fvp-iframe-command', command: 'pause', token: 'f'.repeat(32) });
-        send({ type: 'fvp-iframe-command', command: 'pause', token }, {});
+        // Page scripts can post anything to this window; commands are never read from window messages.
+        sandbox.emit('message', {
+            source: parentWindow,
+            origin: 'https://embedder.test',
+            data: { type: 'fvp-iframe-command', command: 'pause', token: 'f'.repeat(32) }
+        });
+        fake.deliver('b'.repeat(32), TOP_KEY, { kind: 'command', command: 'pause', replyTo: TOP_KEY });
         await flush();
-        assert.equal(pauseCalls, 0, 'commands without the right token or from a non-parent window are dropped');
+        assert.equal(pauseCalls, 0, 'window messages and commands addressed to another frame are ignored');
 
-        send({ type: 'fvp-iframe-command', command: 'pause', token });
+        fake.deliver(channel.key, TOP_KEY, { kind: 'command', command: 'pause', replyTo: TOP_KEY, root: channel.key });
         await flush();
         assert.equal(pauseCalls, 1);
-        const statePosts = parentWindow.posted.filter((entry) => entry.message.type === 'fvp-iframe-state');
-        assert.ok(statePosts.length > 0);
+        assert.ok(stateSends().length > 0);
         assert.ok(
-            statePosts.every((entry) => entry.targetOrigin === 'https://embedder.test'),
-            'state goes only to the trusted parent origin'
+            stateSends().every((message) => message.payload.to === TOP_KEY && message.payload.data.root === channel.key),
+            'state goes back over the channel to the controller only'
+        );
+        assert.ok(
+            parentWindow.posted.every((entry) => entry.message.type === 'fvp-iframe-videos'),
+            'only video counts and routing keys ever use postMessage'
         );
 
-        // Commands outside the whitelist get no response even with a valid token.
-        const before = parentWindow.posted.length;
-        send({ type: 'fvp-iframe-command', command: 'eval-something', token });
+        const before = fake.sent.length;
+        fake.deliver(channel.key, TOP_KEY, { kind: 'command', command: 'eval-something', replyTo: TOP_KEY });
         await flush();
-        assert.equal(parentWindow.posted.length, before, 'commands outside the command whitelist are ignored');
+        assert.equal(fake.sent.length, before, 'commands outside the whitelist are ignored');
     });
 
-    await runTest('security: iframe bridge không gửi số video/lệnh token ra origin tùy ý (chỉ origin đã biết)', async () => {
+    await runTest('iframe agent: trả routing key khi parent hỏi, chuyển lệnh xuống frame con qua kênh extension', async () => {
         const parentWindow = { posted: [] };
         parentWindow.postMessage = (message, targetOrigin) => parentWindow.posted.push({ message, targetOrigin });
         const sandbox = createSandbox();
         sandbox.parent = parentWindow;
         sandbox.top = parentWindow;
         sandbox.document.referrer = 'https://embedder.test/page';
+        const fake = installFakeChrome(sandbox);
         load(sandbox, 'content/video-floating/constants.js');
         load(sandbox, 'content/video-floating/core/utils.js');
+        load(sandbox, 'content/video-floating/frame-channel.js');
         load(sandbox, 'content/video-floating/iframe-message-bridge.js');
         const { videoFloating } = sandbox.GestureExtension;
         const childPosted = [];
         const childWindow = { postMessage: (message, targetOrigin) => childPosted.push({ message, targetOrigin }) };
         const childFrame = new FakeElement('iframe');
-        childFrame.src = 'https://child.test/embed/1';
         childFrame.contentWindow = childWindow;
         sandbox.document.querySelectorAll = (selector) => (selector === 'iframe' ? [childFrame] : []);
+        const channel = videoFloating.createFrameChannel();
         const bridge = videoFloating.createIframeMessageBridge({
-            videoManager: { getCurrentIframeVideo: () => null, getOwnVideoCount: () => 1, switchIframeVideo() {} },
-            iframeUiState: { fitIdx: 0, zoomIdx: 0, rotationAngle: 0 },
-            setFloatingActive() {}
+            videoManager: {
+                getCurrentIframeVideo: () => null,
+                getActiveIframeVideo: () => null,
+                getOwnVideoCount: () => 0,
+                switchIframeVideo() {}
+            },
+            setFloatingActive() {},
+            channel
         });
         bridge.install();
-        const token = await videoFloating.core.utils.ensureFrameBridgeToken();
 
         bridge.reportVideos({ force: true });
         const counts = parentWindow.posted.filter((entry) => entry.message.type === 'fvp-iframe-videos');
-        assert.ok(counts.length > 0, 'video count is reported to the embedding page');
+        assert.ok(counts.length > 0, 'video count and key are reported to the embedding page');
         assert.ok(
-            counts.every((entry) => entry.targetOrigin === 'https://embedder.test'),
-            'count goes only to the referrer origin, never "*"'
+            counts.every((entry) => entry.targetOrigin === 'https://embedder.test' && entry.message.key === channel.key),
+            'unsolicited reports go only to the referrer origin'
         );
 
-        const send = (data, source) => sandbox.emit('message', { source, origin: 'https://embedder.test', data });
-        send({ type: 'fvp-iframe-videos', count: 1 }, childWindow);
-        send({ type: 'fvp-iframe-command', command: 'pause', token }, parentWindow);
+        parentWindow.posted.length = 0;
+        sandbox.emit('message', { source: parentWindow, origin: 'https://embedder.test', data: { type: 'fvp-iframe-hello' } });
+        assert.equal(parentWindow.posted.length, 1);
+        assert.equal(parentWindow.posted[0].message.key, channel.key);
+        assert.equal(parentWindow.posted[0].targetOrigin, 'https://embedder.test');
+        sandbox.emit('message', { source: {}, origin: 'https://evil.test', data: { type: 'fvp-iframe-hello' } });
+        assert.equal(parentWindow.posted.length, 1, 'only the parent may ask for the key');
+
+        const CHILD_KEY = 'c'.repeat(32);
+        sandbox.emit('message', {
+            source: childWindow,
+            origin: 'https://child.test',
+            data: { type: 'fvp-iframe-videos', count: 1, key: CHILD_KEY }
+        });
+        fake.deliver(channel.key, TOP_KEY, { kind: 'command', command: 'pause', replyTo: TOP_KEY, root: channel.key });
         await flush();
-        assert.equal(childPosted.length, 1, 'authenticated command is forwarded to the child frame');
-        assert.equal(childPosted[0].targetOrigin, 'https://child.test', 'forwarded command (with token) goes only to the child origin');
-        assert.equal(childPosted[0].message.token, token);
+        const forwarded = fake.relayed().filter((message) => message.payload.to === CHILD_KEY);
+        assert.equal(forwarded.length, 1, 'a frame without its own video forwards to the child that has one');
+        assert.equal(forwarded[0].payload.data.command, 'pause');
+        assert.equal(forwarded[0].payload.data.replyTo, TOP_KEY, 'the nested agent answers the controller directly');
+        assert.equal(forwarded[0].payload.data.root, channel.key);
+        assert.equal(childPosted.length, 0, 'nothing is forwarded with postMessage');
+    });
+
+    await runTest('iframe agent: không đổi style video của trang khi chưa float; thôi float thì trả style gốc', () => {
+        const parentWindow = { posted: [] };
+        parentWindow.postMessage = (message, targetOrigin) => parentWindow.posted.push({ message, targetOrigin });
+        const sandbox = createSandbox({ HTMLMediaElement: FakeElement });
+        sandbox.parent = parentWindow;
+        sandbox.top = parentWindow;
+        sandbox.document.referrer = 'https://embedder.test/';
+        const fake = installFakeChrome(sandbox);
+        const video = new FakeElement('video');
+        video.style = new FakeStyle({ 'object-fit': 'cover' });
+        Object.assign(video, {
+            readyState: 4,
+            duration: 60,
+            currentTime: 1,
+            paused: false,
+            ended: false,
+            videoWidth: 640,
+            videoHeight: 360
+        });
+        video.rect = { left: 0, top: 0, right: 640, bottom: 360, width: 640, height: 360 };
+        sandbox.document.querySelectorAll = (selector) => (selector.includes('video') ? [video] : []);
+        load(sandbox, 'content/video-floating/constants.js');
+        load(sandbox, 'content/video-floating/core/utils.js');
+        const { videoFloating } = sandbox.GestureExtension;
+        videoFloating.core.config = { TOUCH_SWITCH_VIDEO_EVENT: 'fvp-touch-switch-video' };
+        for (const file of [
+            'media/detector.js',
+            'frame-channel.js',
+            'interactions/wheel-gesture.js',
+            'iframe-video-manager.js',
+            'iframe-message-bridge.js',
+            'iframe-gestures.js',
+            'iframe-mode.js'
+        ]) {
+            load(sandbox, `content/video-floating/${file}`);
+        }
+        const controller = videoFloating.createIframeController();
+
+        sandbox.emit('play', { target: video });
+        assert.equal(video.style.getPropertyValue('object-fit'), 'cover', 'playing inside an embed does not restyle it');
+        assert.equal(video.style.objectFit, undefined);
+        assert.equal(video.style.transform, undefined);
+
+        const key = parentWindow.posted.find((entry) => entry.message.type === 'fvp-iframe-videos')?.message.key;
+        assert.ok(videoFloating.isFrameKey(key), 'the agent announced its routing key');
+        const html = sandbox.document.documentElement;
+        fake.deliver(key, TOP_KEY, { kind: 'command', command: 'set-floating-active', active: true, replyTo: TOP_KEY, root: key });
+        assert.ok(html.classList.contains('fvp-iframe-floating'));
+        assert.equal(video.style.getPropertyValue('object-fit'), 'contain');
+        assert.equal(video.style.getPropertyPriority('object-fit'), 'important');
+
+        fake.deliver(key, TOP_KEY, { kind: 'command', command: 'set-floating-active', active: false, replyTo: TOP_KEY, root: key });
+        assert.ok(!html.classList.contains('fvp-iframe-floating'));
+        assert.equal(video.style.getPropertyValue('object-fit'), 'cover', 'the page value comes back');
+        assert.equal(video.style.getPropertyPriority('object-fit'), '');
+        assert.equal(video.style.getPropertyValue('object-position'), '', 'properties the page never set are removed again');
+        controller.destroy();
     });
 
     await runTest('security: page-api chỉ đổi quality sang level mà player đang có (không gán src lạ)', () => {
@@ -764,70 +931,394 @@ module.exports = async ({ runTest, assert }) => {
         assert.equal(cached.fadeTime, 120);
     });
 
-    await runTest('floating iframe: lệnh chờ player load xong, không bao giờ gửi token với "*"', async () => {
+    await runTest('floating iframe: controller chỉ gửi lệnh qua kênh extension tới key player đã báo, lọc state theo root và kiểu', () => {
         // Collaborators the top-frame controller only wires up; none of them is used by the paths under test.
         const stub = () =>
             new Proxy(function () {}, { get: (_, key) => (key === 'then' ? undefined : stub()), apply: () => stub(), set: () => true });
-        const ctx = { cleanup: [], iframePlaybackState: {} };
+        const adopted = [];
         const sandbox = createSandbox();
+        const fake = installFakeChrome(sandbox);
         sandbox.GestureExtension.videoFloating = {
             core: {
-                createContext: () => ctx,
-                config: { TOUCH_SWITCH_VIDEO_EVENT: 'fvp-touch-switch', bindStorageListener: stub(), loadCfgAsync() {} }
+                config: {
+                    TOUCH_SWITCH_VIDEO_EVENT: 'fvp-touch-switch',
+                    bindStorageListener: stub(),
+                    loadCfgAsync() {},
+                    isFeatureEnabled: () => true
+                }
             },
             ui: stub(),
             media: stub(),
-            createFloatingSession: stub(),
+            createFloatingSession: () =>
+                new Proxy(
+                    { adoptFrameKey: (iframe, key) => adopted.push(key) },
+                    { get: (target, key) => (key in target ? target[key] : stub()) }
+                ),
             createSeekController: stub(),
             createUiControls: stub(),
             interactions: { createGesturesHandler: stub(), createDragResizeHandler: stub(), createIconHandler: stub() }
         };
+        load(sandbox, 'content/video-floating/core/state.js');
         load(sandbox, 'content/video-floating/core/utils.js');
+        load(sandbox, 'content/video-floating/frame-channel.js');
         load(sandbox, 'content/video-floating/core/controller.js');
-        load(sandbox, 'content/video-floating/iframe-lifecycle.js');
         const { videoFloating } = sandbox.GestureExtension;
-        const token = await videoFloating.core.utils.ensureFrameBridgeToken();
+        const createContext = videoFloating.core.createContext;
+        let ctx = null;
+        videoFloating.core.createContext = () => (ctx = createContext());
         videoFloating.createTopFrameController();
         const { seekToRatio } = videoFloating.interactions.floatedIframeSeek;
 
-        // The browser rejects a post whose target origin differs from the window's current document, and
-        // reports that asynchronously instead of throwing. So every attempt is recorded, not caught.
-        const PLAYER = 'https://player.vimeo.com';
-        let windowOrigin = 'https://elllo.org';
-        const attempts = [];
-        const delivered = [];
         const iframe = new FakeElement('iframe');
-        iframe.src = `${PLAYER}/video/123`;
         iframe.contentWindow = {
-            postMessage(message, targetOrigin) {
-                attempts.push(targetOrigin);
-                if (targetOrigin === windowOrigin) delivered.push(message);
+            postMessage() {
+                throw new Error('commands must never go through postMessage');
             }
         };
+        sandbox.document.querySelectorAll = (selector) => (selector === 'iframe' ? [iframe] : []);
+        ctx.floatedIframe = iframe;
+        seekToRatio(0.5);
+        assert.equal(fake.relayed().length, 0, 'nothing is sent before the player announced its key');
+
+        sandbox.emit('message', { source: {}, data: { type: 'fvp-iframe-videos', count: 1, key: 'e'.repeat(32) } });
+        assert.equal(adopted.length, 0, 'keys from windows that are not our iframes are ignored');
+        sandbox.emit('message', { source: iframe.contentWindow, data: { type: 'fvp-iframe-videos', count: 1, key: PLAYER_KEY } });
+        assert.equal(adopted.length, 1);
+        assert.equal(adopted[0], PLAYER_KEY, 'the floated player key is handed to the lifecycle');
+
+        ctx.floatedIframeKey = PLAYER_KEY;
+        seekToRatio(0.5);
+        const [command] = fake.relayed();
+        assert.equal(command.payload.to, PLAYER_KEY);
+        assert.equal(command.payload.data.kind, 'command');
+        assert.equal(command.payload.data.command, 'seek-to-ratio');
+        assert.equal(command.payload.data.root, PLAYER_KEY);
+        const controllerKey = command.payload.from;
+        assert.equal(command.payload.data.replyTo, controllerKey);
+
+        fake.deliver(controllerKey, PLAYER_KEY, { kind: 'state', root: 'e'.repeat(32), state: { duration: 99 } });
+        assert.equal(ctx.iframePlaybackState.duration, 0, 'state for another floated frame is ignored');
+        fake.deliver(controllerKey, PLAYER_KEY, {
+            kind: 'state',
+            root: PLAYER_KEY,
+            state: { duration: 120, currentTime: 'x', paused: false, fitIdx: 2, volume: Infinity, polluted: 1 }
+        });
+        assert.equal(ctx.iframePlaybackState.duration, 120);
+        assert.equal(ctx.iframePlaybackState.paused, false);
+        assert.equal(ctx.iframePlaybackState.currentTime, 0, 'wrongly typed fields are dropped');
+        assert.equal(ctx.iframePlaybackState.volume, 1, 'non-finite numbers are dropped');
+        assert.equal(ctx.iframePlaybackState.fitIdx, 0, 'presentation stays owned by the top frame');
+        assert.equal(ctx.iframePlaybackState.polluted, undefined, 'unknown fields are dropped');
+    });
+
+    await runTest('floating iframe: dùng moveBefore để player không tải lại; không có thì chờ key mới sau khi load', () => {
+        const sandbox = createSandbox();
+        load(sandbox, 'content/video-floating/constants.js');
+        load(sandbox, 'content/video-floating/core/state.js');
+        load(sandbox, 'content/video-floating/core/utils.js');
+        load(sandbox, 'content/video-floating/frame-channel.js');
+        load(sandbox, 'content/video-floating/video-presentation-helper.js');
+        load(sandbox, 'content/video-floating/iframe-lifecycle.js');
+        const { videoFloating } = sandbox.GestureExtension;
+        const ctx = videoFloating.core.createContext();
         const wrapper = new FakeElement('div');
+        const commands = [];
         const lifecycle = videoFloating.createIframeLifecycle(
             ctx,
             {
                 $: (id) => (id === 'fvp-wrapper' ? wrapper : null),
                 isFeatureEnabled: () => true,
                 ensureInitialized() {},
-                // Lifecycle commands go through the controller's sender, the same one the seek helper uses.
-                postToFloatedIframe: () => seekToRatio(0.5)
+                postToFloatedIframe: (cmd) => commands.push(cmd)
             },
             { isFloatingShellOpen: () => false, clearWrapper() {}, showFloatingShell() {} },
             { updateVideoOrderUI() {} }
         );
+        const page = new FakeElement('div');
+        const iframe = new FakeElement('iframe');
+        const hellos = [];
+        iframe.contentWindow = { postMessage: (message, targetOrigin) => hellos.push([message.type, targetOrigin]) };
+        page.appendChild(iframe);
+        let moves = 0;
+        const withMoveBefore = (node) => {
+            node.moveBefore = (child, before) => {
+                moves++;
+                node.insertBefore(child, before);
+            };
+        };
+        withMoveBefore(wrapper);
+        withMoveBefore(page);
+        ctx.iframeFrameKeys.set(iframe, PLAYER_KEY);
 
         lifecycle.floatIframe(iframe, () => {});
-        assert.deepEqual(attempts, [], 'nothing is posted while the player is still reloading');
-        windowOrigin = PLAYER;
+        assert.equal(moves, 1, 'the iframe is moved, not removed and re-inserted');
+        assert.equal(iframe.parentNode, wrapper);
+        assert.equal(page.children[0].className, 'fvp-ph', 'a placeholder keeps its slot in the page');
+        assert.equal(ctx.floatedIframeKey, PLAYER_KEY, 'a player that kept its state keeps its key');
+        assert.equal(commands[0].command, 'set-floating-active');
+        assert.equal(commands[0].reloaded, false, 'no auto-play hack for a player that did not reload');
+        assert.equal(hellos[0][0], 'fvp-iframe-hello');
+
+        lifecycle.restoreFloatedIframe({ clearRefs: true });
+        assert.equal(iframe.parentNode, page);
+        assert.equal(page.children.length, 1, 'the placeholder is gone');
+        assert.equal(commands.at(-1).active, false);
+        assert.equal(ctx.iframeFrameKeys.get(iframe), PLAYER_KEY, 'the agent survived the round trip, so its key stays valid');
+
+        delete wrapper.moveBefore;
+        delete page.moveBefore;
+        commands.length = 0;
+        lifecycle.floatIframe(iframe, () => {});
+        assert.equal(iframe.parentNode, wrapper);
+        assert.equal(ctx.floatedIframeKey, '', 'a reloading player is never addressed with its old key');
+        assert.equal(commands.length, 0);
         iframe.emit('load');
-        assert.deepEqual(attempts, [PLAYER, PLAYER], 'set-floating-active and get-state go out after the load event');
-        assert.equal(delivered.length, 2);
-        assert.ok(
-            delivered.every((message) => message.token === token),
-            'every command carries the bridge token'
+        assert.equal(hellos.at(-1)[0], 'fvp-iframe-hello', 'the fresh document is asked for its key after load');
+        lifecycle.adoptFrameKey(iframe, 'e'.repeat(32));
+        assert.equal(commands[0].command, 'set-floating-active');
+        assert.equal(commands[0].reloaded, true);
+    });
+
+    await runTest('videoFloating seek: cuộn ngang/phím mũi tên ngoài khung video không tua video ở chỗ khác trên trang', () => {
+        const sandbox = createSandbox({ innerWidth: 1200, innerHeight: 800 });
+        load(sandbox, 'content/video-floating/constants.js');
+        load(sandbox, 'content/video-floating/core/utils.js');
+        const { videoFloating } = sandbox.GestureExtension;
+        videoFloating.core.config = {
+            isFeatureEnabled: () => true,
+            isBackgroundSeekExcluded: () => false,
+            getFeatureConfig: () => ({ ...videoFloating.DEFAULT_VIDEO_FLOATING_CONFIG })
+        };
+        videoFloating.interactions = {};
+        const video = new FakeElement('video');
+        Object.assign(video, { duration: 100, currentTime: 10, paused: false });
+        video.rect = { left: 0, top: 0, right: 400, bottom: 225, width: 400, height: 225 };
+        const table = new FakeElement('div');
+        table.rect = { left: 0, top: 500, right: 400, bottom: 600, width: 400, height: 100 };
+        // Ancestors in the hit-test stack contain the video, as <main>/<body>/<html> do on real pages.
+        const main = new FakeElement('main');
+        const { body, documentElement: html } = sandbox.document;
+        [main, body, html].forEach((node) => {
+            node.querySelector = () => video;
+        });
+        sandbox.document.elementsFromPoint = (x, y) => (y < 225 ? [video, main, body, html] : [table, main, body, html]);
+        videoFloating.media = {
+            detector: {
+                isDetectableVideo: () => true,
+                getDirectVideoSequence: () => [video],
+                getDirectVideos: () => [video],
+                getFullscreenMedia: () => null
+            }
+        };
+        load(sandbox, 'content/video-floating/interactions/video-target-finder.js');
+        load(sandbox, 'content/video-floating/interactions/wheel-keyboard-seek.js');
+        const finder = videoFloating.interactions.createVideoTargetFinder();
+        assert.equal(finder.getVideoAtPoint(100, 550), null, 'a point over the table is not over the video');
+        assert.equal(finder.getVideoAtPoint(100, 100), video);
+
+        videoFloating.interactions.createWheelKeyboardSeek(finder, { showSeekNotice() {} }).install();
+        const input = (type, init) => {
+            let prevented = 0;
+            const event = {
+                cancelable: true,
+                preventDefault: () => prevented++,
+                stopPropagation() {},
+                stopImmediatePropagation() {},
+                ...init
+            };
+            if (type === 'keydown') sandbox.document.emit(type, event);
+            else sandbox.emit(type, event);
+            return prevented;
+        };
+        assert.equal(input('wheel', { deltaX: 40, deltaY: 0, clientX: 100, clientY: 550, target: table }), 0, 'the table keeps scrolling');
+        assert.equal(video.currentTime, 10);
+        input('pointermove', { clientX: 100, clientY: 550 });
+        assert.equal(input('keydown', { key: 'ArrowRight', target: table }), 0, 'arrow keys stay with the page');
+        assert.equal(video.currentTime, 10);
+
+        assert.equal(input('wheel', { deltaX: 40, deltaY: 0, clientX: 100, clientY: 100, target: video }), 1);
+        assert.notEqual(video.currentTime, 10, 'a horizontal scroll over the video still seeks it');
+    });
+
+    await runTest('auto-sync: clip tự phát khi cuộn feed không thay video đang nổi, video người dùng bấm phát thì có', async () => {
+        const activation = { isActive: false };
+        const sandbox = createSandbox({
+            HTMLVideoElement: FakeElement,
+            navigator: { userActivation: activation },
+            performance: { now: () => 10000 }
+        });
+        load(sandbox, 'content/video-floating/constants.js');
+        load(sandbox, 'content/video-floating/core/utils.js');
+        const { videoFloating } = sandbox.GestureExtension;
+        videoFloating.core.config = { isFeatureEnabled: () => true };
+        videoFloating.media = {
+            detector: {
+                getDirectVideos: () => [],
+                isDetectableVideo: () => true,
+                isVideoActivelyPlaying: () => true,
+                isVideoAutoSyncCandidate: () => true
+            }
+        };
+        load(sandbox, 'content/video-floating/media/auto-sync.js');
+        const ctx = { curVid: new FakeElement('video'), box: { style: { display: 'flex' } }, state: {}, cleanup: [] };
+        const autoSync = videoFloating.media.createAutoSync(ctx);
+        const floated = [];
+        autoSync.setFloatingSession({ float: (video) => floated.push(video) });
+        autoSync.bindEvents();
+        const feedClip = new FakeElement('video');
+
+        sandbox.emit('play', { target: feedClip });
+        await wait(120);
+        assert.equal(floated.length, 0, 'autoplay without user activation does not take over the floating box');
+
+        activation.isActive = true;
+        sandbox.emit('play', { target: feedClip });
+        await wait(120);
+        assert.equal(floated.length, 1, 'a video the user started is followed');
+    });
+
+    await runTest('background relay: chỉ chuyển message hợp lệ trong cùng tab, tới đúng frame đã biết', () => {
+        const sandbox = createSandbox();
+        const fake = installFakeChrome(sandbox);
+        load(sandbox, 'background/message-handlers.js');
+        const { handleFvpRelay } = sandbox.GestureExtension.background.messageHandlers;
+        const tab = { tab: { id: 5 } };
+
+        assert.equal(handleFvpRelay({ to: PLAYER_KEY, from: TOP_KEY, data: {} }, {}).ok, false, 'needs a sender tab');
+        assert.equal(handleFvpRelay({ to: 'x', from: TOP_KEY, data: {} }, { ...tab, frameId: 0 }).ok, false, 'needs well-formed keys');
+        assert.equal(
+            handleFvpRelay({ to: PLAYER_KEY, from: TOP_KEY, data: 'x' }, { ...tab, frameId: 0 }).ok,
+            false,
+            'needs an object payload'
         );
+        assert.equal(fake.tabSends.length, 0);
+
+        handleFvpRelay({ to: PLAYER_KEY, from: TOP_KEY, data: { kind: 'command' } }, { ...tab, frameId: 0 });
+        assert.equal(fake.tabSends[0][0], 5, 'delivery stays inside the sender tab');
+        assert.equal(fake.tabSends[0].length, 2, 'an unknown frame gets a tab broadcast (frames drop what is not theirs)');
+        assert.equal(fake.tabSends[0][1].type, 'gesture-ext/fvp-relay-deliver');
+        assert.equal(fake.tabSends[0][1].to, PLAYER_KEY);
+
+        handleFvpRelay({ to: TOP_KEY, from: PLAYER_KEY, data: { kind: 'state' } }, { ...tab, frameId: 7 });
+        assert.equal(fake.tabSends[1][2].frameId, 0, 'replies go straight to the frame that sent the command');
+        handleFvpRelay({ to: PLAYER_KEY, from: TOP_KEY, data: { kind: 'command' } }, { ...tab, frameId: 0 });
+        assert.equal(fake.tabSends[2][2].frameId, 7, 'later commands go straight to the player frame');
+    });
+
+    await runTest('floating config: layout khung chỉ lưu trong extension storage, không đụng localStorage của trang', () => {
+        const pageStorage = {
+            getItem() {
+                throw new Error('page localStorage must not be used');
+            },
+            setItem() {
+                throw new Error('page localStorage must not be used');
+            }
+        };
+        const saved = [];
+        const sandbox = createSandbox({ localStorage: pageStorage });
+        sandbox.GestureExtension.shared.storage.saveVideoLayout = (layout) => saved.push(layout);
+        load(sandbox, 'content/video-floating/constants.js');
+        load(sandbox, 'content/video-floating/core/config.js');
+        const { config } = sandbox.GestureExtension.videoFloating.core;
+        assert.equal(config.loadLayout(), null);
+        const layout = { top: '10px', left: '20px', width: '400px', height: '225px', borderRadius: '12px' };
+        config.saveLayout(layout);
+        assert.equal(saved.length, 1);
+        assert.equal(config.loadLayout(), layout);
+    });
+
+    await runTest('floating iframe: fit cover/fill và xoay 90° tính từ kích thước video agent báo (không dùng object-fit)', () => {
+        const sandbox = createSandbox();
+        load(sandbox, 'content/video-floating/constants.js');
+        load(sandbox, 'content/video-floating/core/utils.js');
+        load(sandbox, 'content/video-floating/ui-controls.js');
+        const { videoFloating } = sandbox.GestureExtension;
+        const utils = videoFloating.core.utils;
+        const wrapper = new FakeElement('div');
+        wrapper.rect = { left: 0, top: 0, right: 640, bottom: 360, width: 640, height: 360 };
+        const iframe = new FakeElement('iframe');
+        const state = { duration: 0, currentTime: 0, fitIdx: 0, zoomIdx: 0, rotationAngle: 0, videoWidth: 1080, videoHeight: 1920 };
+        const ctx = { floatedIframe: iframe, curVid: null, state: {}, iframePlaybackState: state };
+        const controls = videoFloating.createUiControls(ctx, {
+            $: (id) => (id === 'fvp-wrapper' ? wrapper : null),
+            el: utils.el,
+            formatTime: utils.formatTime,
+            getFullscreenEl: () => null,
+            postToFloatedIframe() {},
+            renderSeekPreview() {}
+        });
+        // A 9:16 video letterboxed in a 640x360 frame shows 202.5x360.
+        controls.syncFloatedIframeUI();
+        assert.equal(iframe.style.transform, '');
+        state.fitIdx = 1;
+        controls.syncFloatedIframeUI();
+        assert.equal(iframe.style.transform, `scale(${640 / 202.5})`, 'cover scales the frame until the video fills it');
+        assert.equal(iframe.style.objectFit, undefined, 'object-fit does nothing on an iframe and is not used');
+        state.fitIdx = 2;
+        controls.syncFloatedIframeUI();
+        assert.equal(iframe.style.transform, `scale(${640 / 202.5}, 1)`, 'fill stretches on one axis');
+
+        state.fitIdx = 1;
+        state.rotationAngle = 90;
+        controls.syncFloatedIframeUI();
+        assert.ok(iframe.classList.contains('fvp-rotated-side'), 'a quarter turn swaps the frame sides (CSS)');
+        assert.equal(iframe.style.transform, 'rotate(90deg)', 'turned sideways, the portrait video already fills the 360x640 box');
+        state.rotationAngle = 180;
+        controls.syncFloatedIframeUI();
+        assert.ok(!iframe.classList.contains('fvp-rotated-side'));
+    });
+
+    await runTest('videoFloating formatTime: m:ss, h:mm:ss từ 1 giờ, live/không rõ thời lượng là 0:00', () => {
+        const sandbox = createSandbox();
+        load(sandbox, 'content/video-floating/constants.js');
+        load(sandbox, 'content/video-floating/core/utils.js');
+        const { formatTime } = sandbox.GestureExtension.videoFloating.core.utils;
+        assert.equal(formatTime(0), '0:00');
+        assert.equal(formatTime(65.9), '1:05');
+        assert.equal(formatTime(3725), '1:02:05');
+        assert.equal(formatTime(Infinity), '0:00');
+        assert.equal(formatTime(NaN), '0:00');
+    });
+
+    await runTest('floating icon: kéo theo listener cấp window, bỏ qua pointermove lạc (buttons=0) của Firefox', () => {
+        const sandbox = createSandbox({ innerWidth: 1200, innerHeight: 800 });
+        load(sandbox, 'shared/viewport-core.js');
+        load(sandbox, 'shared/floating-utils.js');
+        load(sandbox, 'shared/floating-behavior.js');
+        const { shared } = sandbox.GestureExtension;
+        shared.floatingCore = { ...shared.floatingUtils, ...shared.floatingBehavior };
+        load(sandbox, 'content/video-floating/constants.js');
+        load(sandbox, 'content/video-floating/core/utils.js');
+        const { videoFloating } = sandbox.GestureExtension;
+        const saves = [];
+        videoFloating.core.config = { iconPosStorage: { save: (left, top) => saves.push([left, top]) } };
+        videoFloating.interactions = {};
+        load(sandbox, 'content/video-floating/interactions/icon.js');
+        const icon = new FakeElement('button');
+        Object.assign(icon, { offsetLeft: 100, offsetTop: 100 });
+        const ctx = {
+            iconRef: {
+                element: icon,
+                setPosition: (left, top) => Object.assign(icon.style, { left: `${left}px`, top: `${top}px` })
+            },
+            menuRef: { hide() {} },
+            cleanup: []
+        };
+        let floats = 0;
+        videoFloating.interactions
+            .createIconHandler(ctx, { floatFirstAvailableMedia: () => floats++, openMenuAtAnchor() {} }, { resetIdle() {} })
+            .setupIconGestures();
+
+        icon.emit('pointerdown', { button: 0, pointerId: 1, pointerType: 'mouse', clientX: 120, clientY: 120 });
+        sandbox.emit('pointermove', { pointerId: 1, buttons: 0, clientX: 0, clientY: 0 });
+        assert.equal(icon.style.left, undefined, 'a stray move with no button held is ignored');
+        sandbox.emit('pointermove', { pointerId: 1, buttons: 1, clientX: 220, clientY: 170 });
+        assert.equal(icon.style.left, '200px', 'moves are followed at window level (over a player iframe too)');
+        assert.equal(icon.style.top, '150px');
+        sandbox.emit('pointerup', { pointerId: 1, buttons: 0, clientX: 220, clientY: 170 });
+        assert.equal(saves.length, 1, 'the new position is saved on release');
+        assert.equal(floats, 0, 'a drag is not a tap');
+        ctx.cleanup.forEach((fn) => fn());
     });
 
     await runTest('floating box: resize không dính chuột, bỏ qua pointermove lạc (buttons=0) của Firefox', () => {

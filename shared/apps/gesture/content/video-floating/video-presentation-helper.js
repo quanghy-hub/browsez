@@ -24,6 +24,7 @@
 
     const restoreVideoPresentation = (video) => {
         if (!video) return;
+        video.classList?.remove('fvp-rotated-side');
         if (!originalVideoStyles.has(video)) {
             resetVideoPresentation(video);
             return;
@@ -37,28 +38,43 @@
         originalVideoStyles.delete(video);
     };
 
-    const restoreVideoNode = (video, parent, placeholder) => {
-        if (!video) return false;
-        if (parent?.isConnected) {
-            if (placeholder?.parentNode === parent) {
-                parent.replaceChild(video, placeholder);
-            } else {
-                parent.appendChild(video);
+    // Element.moveBefore (Chromium 133+) moves a node without tearing it down: a player iframe keeps
+    // playing instead of reloading, and a <video> keeps its state. Elsewhere it falls back to a plain
+    // insert, which reloads iframes. Returns true when the node was kept alive.
+    const moveNode = (parent, node, before = null) => {
+        if (typeof parent.moveBefore === 'function' && node.isConnected && parent.isConnected) {
+            try {
+                parent.moveBefore(node, before);
+                return true;
+            } catch {
+                // e.g. the node lives in another document; use a plain insert.
             }
-            return true;
         }
-        if (placeholder?.parentNode) {
-            placeholder.parentNode.replaceChild(video, placeholder);
-            return true;
-        }
-        video.remove();
+        parent.insertBefore(node, before);
         return false;
     };
 
-    const createTransitionLayer = (video, className, el) => {
-        if (!video) return null;
+    // Put a floated node back where its placeholder stands (the page may have moved it), else at the
+    // end of its original parent; if the page removed both, the node goes too. Returns moveNode's result.
+    const restoreNode = (node, parent, placeholder) => {
+        if (!node) return false;
+        const slot = placeholder?.parentNode;
+        if (slot?.isConnected) {
+            const kept = moveNode(slot, node, placeholder);
+            placeholder.remove();
+            return kept;
+        }
+        placeholder?.remove?.();
+        if (parent?.isConnected) return moveNode(parent, node);
+        node.remove();
+        return false;
+    };
+
+    const createTransitionLayer = (video, className, el, wrapper) => {
+        if (!video || !wrapper) return null;
         const layer = el('div', `fvp-transition-layer ${className}`);
-        layer.appendChild(video);
+        wrapper.appendChild(layer);
+        moveNode(layer, video);
         return layer;
     };
 
@@ -66,7 +82,8 @@
         captureVideoPresentation,
         resetVideoPresentation,
         restoreVideoPresentation,
-        restoreVideoNode,
+        moveNode,
+        restoreNode,
         createTransitionLayer
     };
 })();

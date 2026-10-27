@@ -44,28 +44,28 @@
                 <div id="fvp-left-drag"></div>
                 <div id="fvp-left-panel">
                     <div id="fvp-video-order" class="fvp-side-badge" hidden>1/1</div>
-                    <button id="fvp-vol-btn" class="fvp-btn">🔊</button>
-                    <button id="fvp-speed" class="fvp-btn" style="font-size:11px;font-weight:700">1.0x</button>
+                    <button id="fvp-vol-btn" class="fvp-btn" type="button" aria-label="Mute or unmute" title="Mute">🔊</button>
+                    <button id="fvp-speed" class="fvp-btn" type="button" aria-label="Playback speed" title="Speed" style="font-size:11px;font-weight:700">1.0x</button>
                     <div id="fvp-speed-popup" class="fvp-res-popup" style="display:none; flex-direction:column; align-items:center; padding:10px 5px; gap:8px; border-radius:8px; background:rgba(0,0,0,0.85); bottom: 50%; transform: translateY(50%);">
                         <span id="fvp-speed-value" style="font-size:11px; font-weight:bold; color:#fff; text-shadow:0 1px 2px rgba(0,0,0,0.8);">1.0x</span>
-                        <input type="range" id="fvp-speed-slider" min="0.1" max="4.0" step="0.1" value="1.0" style="writing-mode:vertical-lr; direction:rtl; width:8px; height:120px; margin:0; cursor:pointer;">
+                        <input type="range" id="fvp-speed-slider" aria-label="Playback speed" min="0.1" max="4.0" step="0.1" value="1.0" style="writing-mode:vertical-lr; direction:rtl; width:8px; height:120px; margin:0; cursor:pointer;">
                     </div>
-                    <button id="fvp-res" class="fvp-btn" style="font-size:11px;font-weight:700">HD</button>
+                    <button id="fvp-res" class="fvp-btn" type="button" aria-label="Video quality" title="Quality" style="font-size:11px;font-weight:700">HD</button>
                     <div id="fvp-res-popup"></div>
-                    <button id="fvp-rotate" class="fvp-btn">↻</button>
-                    <button id="fvp-zoom" class="fvp-btn">+</button>
-                    <button id="fvp-fit" class="fvp-btn">⤢</button>
-                    <button id="fvp-full" class="fvp-btn">⛶</button>
-                    <button id="fvp-close" class="fvp-btn">✕</button>
+                    <button id="fvp-rotate" class="fvp-btn" type="button" aria-label="Rotate 90 degrees" title="Rotate">↻</button>
+                    <button id="fvp-zoom" class="fvp-btn" type="button" aria-label="Zoom" title="Zoom">+</button>
+                    <button id="fvp-fit" class="fvp-btn" type="button" aria-label="Fit: contain, cover or fill" title="Fit">⤢</button>
+                    <button id="fvp-full" class="fvp-btn" type="button" aria-label="Fullscreen" title="Fullscreen">⛶</button>
+                    <button id="fvp-close" class="fvp-btn" type="button" aria-label="Close floating player (Esc)" title="Close (Esc)">✕</button>
                 </div>
                 <div class="fvp-resize-handle fvp-resize-br"></div>
                 <div class="fvp-resize-handle fvp-resize-bl"></div>
                 <div id="fvp-ctrl" class="fvp-overlay">
                     <div id="fvp-seek-row">
-                        <span id="fvp-time-display">0.00/0.00</span>
+                        <span id="fvp-time-display">0:00/0:00</span>
                         <div id="fvp-seek-container">
                             <div id="fvp-seek-track"><div id="fvp-buffer"></div></div>
-                            <input type="range" id="fvp-seek" min="0" max="10000" step="1" value="0">
+                            <input type="range" id="fvp-seek" aria-label="Seek" min="0" max="10000" step="1" value="0">
                         </div>
                     </div>
                 </div>
