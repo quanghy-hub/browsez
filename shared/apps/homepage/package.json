@@ -1,6 +1,6 @@
 {
   "name": "home",
-  "version": "1.0.16",
+  "version": "1.1.0",
   "description": "A clean, highly customizable new tab page designed to organize your favorite web links. Easily group your quicklinks into custom categories, pin important groups for quick access, and keep your workspace clean and organized.",
   "private": true,
   "directories": {

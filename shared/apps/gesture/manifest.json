@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Gesture",
-  "version": "1.5.1",
+  "version": "1.6.0",
   "description": "Forum layout plus desktop and mobile gestures for Chromium and Kiwi Browser.",
   "icons": {
     "16": "icons/icon16.png",
