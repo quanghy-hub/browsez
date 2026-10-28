@@ -31,7 +31,6 @@ def detect_caller(argv=None):
 
 
 CALLER = detect_caller()
-COOKIE_FILE = os.path.join(CACHE_DIR, f"cookies-{CALLER}.txt")
 
 SAVE_DIRS = {
     "Downloads": os.path.expanduser("~/Downloads"),
@@ -57,7 +56,6 @@ NATIVE_HOST_PATH = os.pathsep.join([
     "/sbin",
 ])
 
-COOKIE_REFRESH_INTERVAL_SECONDS = 30 * 60
 MAX_NATIVE_MESSAGE_BYTES = 1024 * 1024
 YTDLP_COMMON_ARGS = ["--retries", "10", "--fragment-retries", "10", "--retry-sleep", "2"]
 

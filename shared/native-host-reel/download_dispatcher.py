@@ -9,9 +9,9 @@ from download_options import (
     strip_media_extension,
     unique_output_basename,
 )
+from cookie_jar import remove_cookie_file
 from runtime import (
     ARIA2C_BIN,
-    COOKIE_FILE,
     GALLERYDL_BIN,
     SPOTDL_BIN,
     SUBLIMINAL_BIN,
@@ -24,8 +24,11 @@ from terminal_commands import build_shell_command, open_terminal_command
 from url_tools import is_facebook_reels_listing
 
 
-def run_download(message, url, downloader, cookies_refreshed):
+def run_download(message, url, downloader, cookie_file=""):
+    """Opens the download in Terminal. The job owns cookie_file and removes it
+    when it ends; it is removed here when no job starts."""
     request = build_download_request(message, url, downloader)
+    request["cookie_file"] = cookie_file
     handler = {
         "aria2c": run_aria2c,
         "spotdl": run_spotdl,
@@ -34,7 +37,8 @@ def run_download(message, url, downloader, cookies_refreshed):
     }.get(downloader, run_ytdlp)
     terminal_res = handler(request)
     if terminal_res["status"] == "error":
-        terminal_res["cookies_refreshed"] = cookies_refreshed
+        remove_cookie_file(cookie_file)
+        terminal_res["cookies_refreshed"] = bool(cookie_file)
         return terminal_res
     return {
         "status": "success",
@@ -42,8 +46,18 @@ def run_download(message, url, downloader, cookies_refreshed):
         "downloader": downloader,
         "format": request["format_val"],
         "save_dir": request["save_dir"],
-        "cookies_refreshed": cookies_refreshed,
+        "cookies_refreshed": bool(cookie_file),
     }
+
+
+def cookie_args(option, request):
+    return [option, request["cookie_file"]] if request.get("cookie_file") else []
+
+
+def open_job(binary, args, request, label):
+    command = build_shell_command(binary, args, request["save_dir"])
+    cleanup = [request["cookie_file"]] if request.get("cookie_file") else []
+    return open_terminal_command(command, label, cleanup_paths=cleanup)
 
 
 def build_download_request(message, url, downloader):
@@ -71,7 +85,7 @@ def run_aria2c(request):
         "-x", str(threads), "-s", str(threads), "-j", str(threads), request["url"],
     ]
     log_event(f"aria2c download request: threads={threads}")
-    return open_terminal_command(build_shell_command(aria2c_bin, args, request["save_dir"]), "aria2c")
+    return open_job(aria2c_bin, args, request, "aria2c")
 
 
 def run_spotdl(request):
@@ -80,10 +94,11 @@ def run_spotdl(request):
         return spotdl_bin
     args = [
         "download", request["url"], "--threads", str(request["thread_count"]),
-        "--cookie-file", COOKIE_FILE, "--output", os.path.join(request["save_dir"], "{artists} - {title}.{output-ext}"),
+        *cookie_args("--cookie-file", request),
+        "--output", os.path.join(request["save_dir"], "{artists} - {title}.{output-ext}"),
     ]
     log_event(f"spotdl download request: threads={request['thread_count']}")
-    return open_terminal_command(build_shell_command(spotdl_bin, args, request["save_dir"]), "spotdl")
+    return open_job(spotdl_bin, args, request, "spotdl")
 
 
 def run_subliminal(request):
@@ -97,7 +112,7 @@ def run_subliminal(request):
     langs = ",".join(request["subtitle_languages"])
     log_msg = f"subliminal subtitle request: languages={langs} workers={request['thread_count']}"
     log_event(log_msg)
-    return open_terminal_command(build_shell_command(subliminal_bin, args, request["save_dir"]), "subliminal")
+    return open_job(subliminal_bin, args, request, "subliminal")
 
 
 def run_gallerydl(request):
@@ -109,12 +124,12 @@ def run_gallerydl(request):
     gallerydl_bin = require_executable(GALLERYDL_BIN, "gallery-dl not found in /opt/homebrew/bin or PATH")
     if isinstance(gallerydl_bin, dict):
         return gallerydl_bin
-    args = ["--cookies", COOKIE_FILE, "--no-input", "-D", request["save_dir"]]
+    args = [*cookie_args("--cookies", request), "--no-input", "-D", request["save_dir"]]
     if request["item_limit"] > 0:
         args.extend(["--range", f"1-{request['item_limit']}", "--post-range", f"1-{request['item_limit']}"])
     args.extend(["--", request["url"]])
     log_event(f"gallery-dl download request: limit={request['item_limit']} threads=not-supported")
-    return open_terminal_command(build_shell_command(gallerydl_bin, args, request["save_dir"]), "gallery-dl")
+    return open_job(gallerydl_bin, args, request, "gallery-dl")
 
 
 def run_ytdlp(request):
@@ -130,13 +145,13 @@ def run_ytdlp(request):
         f"limit={request['item_limit']} threads={request['thread_count']}"
     )
     log_event(log_msg)
-    return open_terminal_command(build_shell_command(ytdlp_bin, args, request["save_dir"]), "yt-dlp")
+    return open_job(ytdlp_bin, args, request, "yt-dlp")
 
 
 def build_ytdlp_args(request, output_template):
     args = [
         "--retries", "10", "--fragment-retries", "10", "--retry-sleep", "2",
-        "-N", str(request["thread_count"]), "--cookies", COOKIE_FILE,
+        "-N", str(request["thread_count"]), *cookie_args("--cookies", request),
         "--embed-thumbnail", "--add-metadata", "--convert-thumbnails", "jpg",
     ]
     if request["format_val"] in ("audio_mp3", "ba/b"):

@@ -1,7 +1,7 @@
 import json
 import subprocess
 
-from runtime import COOKIE_FILE, YTDLP_BIN, YTDLP_COMMON_ARGS, log_event, native_env, resolve_executable
+from runtime import YTDLP_BIN, YTDLP_COMMON_ARGS, log_event, native_env, resolve_executable
 from url_tools import is_tiktok_url, normalize_optional_url
 
 YTDLP_INFO_TIMEOUT_SECONDS = 60
@@ -70,14 +70,14 @@ def add_resolution(resolutions, heights, threshold, label, value, upper_bound=No
         resolutions.append({"label": label, "value": value})
 
 
-def run_ytdlp_info(url, extra_args=None):
+def run_ytdlp_info(url, cookie_file="", extra_args=None):
     ytdlp_bin = resolve_executable(YTDLP_BIN)
     if not ytdlp_bin:
         raise FileNotFoundError("yt-dlp not found in /opt/homebrew/bin or PATH")
     cmd = [
         ytdlp_bin,
         *YTDLP_COMMON_ARGS,
-        "--cookies", COOKIE_FILE,
+        *(["--cookies", cookie_file] if cookie_file else []),
         "--skip-download",
         "--no-playlist",
         "--playlist-items", "1",
@@ -108,18 +108,18 @@ def parse_first_json_line(output):
     raise ValueError("yt-dlp returned no metadata")
 
 
-def get_video_info(url, fallback_url=""):
+def get_video_info(url, fallback_url="", cookie_file=""):
     fallback_url = normalize_optional_url(fallback_url)
     if is_tiktok_url(url) and fallback_url:
-        response = try_fallback_first(fallback_url)
+        response = try_fallback_first(fallback_url, cookie_file)
         if response:
             return response
 
     try:
-        info = run_ytdlp_info(url)
+        info = run_ytdlp_info(url, cookie_file)
         return build_info_response(info, url)
     except subprocess.CalledProcessError as error:
-        return handle_info_error(error, fallback_url)
+        return handle_info_error(error, fallback_url, cookie_file)
     except subprocess.TimeoutExpired:
         log_event("yt-dlp metadata request timed out")
         return {"status": "error", "kind": "ytdlp", "message": "yt-dlp timed out while reading video info"}
@@ -128,10 +128,10 @@ def get_video_info(url, fallback_url=""):
         return {"status": "error", "message": str(error)}
 
 
-def try_fallback_first(fallback_url):
+def try_fallback_first(fallback_url, cookie_file=""):
     try:
         log_event("trying TikTok media fallback first")
-        info = run_ytdlp_info(fallback_url)
+        info = run_ytdlp_info(fallback_url, cookie_file)
         return build_info_response(info, fallback_url)
     except subprocess.CalledProcessError as error:
         log_event(f"TikTok media fallback failed with code {error.returncode}")
@@ -141,13 +141,13 @@ def try_fallback_first(fallback_url):
         return None
 
 
-def handle_info_error(error, fallback_url):
+def handle_info_error(error, fallback_url, cookie_file=""):
     error_msg = command_error(error)
     log_event(f"yt-dlp failed with code {error.returncode}")
     if fallback_url:
         try:
             log_event("trying media fallback after metadata failure")
-            info = run_ytdlp_info(fallback_url)
+            info = run_ytdlp_info(fallback_url, cookie_file)
             return build_info_response(info, fallback_url)
         except subprocess.CalledProcessError as fallback_error:
             log_event(f"media fallback failed with code {fallback_error.returncode}")

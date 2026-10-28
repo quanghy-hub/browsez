@@ -111,3 +111,26 @@ test('Reel floatingControls: delegates mouse checks and anchors to BrowsezMedia'
   Reel.mouseX = 50;
   assert.equal(Reel.isMouseInsideRect(rect), false);
 });
+
+test('YouTube hover finds the thumbnail with one hit test, even under a preview player', () => {
+  const ctx = loadReelContext();
+  const rect = { left: 0, top: 0, right: 300, bottom: 200, width: 300, height: 200 };
+  const thumbnail = { getBoundingClientRect: () => rect, closest: () => null };
+  const preview = { closest: () => null };
+  const insideThumbnail = { closest: (selector) => (selector.includes('ytd-rich-item-renderer') ? thumbnail : null) };
+  let scans = 0;
+  ctx.document.querySelectorAll = () => {
+    scans += 1;
+    return [];
+  };
+  ctx.document.elementsFromPoint = (x, y) => (x === 50 && y === 60 ? [preview, insideThumbnail] : []);
+  ctx.Reel.mouseX = 50;
+  ctx.Reel.mouseY = 60;
+  ctx.Reel.lastPointerTarget = preview;
+
+  assert.equal(ctx.Reel.findHoveredYoutubeThumbnail(), thumbnail);
+  assert.equal(scans, 0, 'no scan of every thumbnail on the page');
+
+  ctx.Reel.mouseX = 900;
+  assert.equal(ctx.Reel.findHoveredYoutubeThumbnail(), null);
+});

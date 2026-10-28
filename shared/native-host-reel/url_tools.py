@@ -14,7 +14,7 @@ def validate_url(url):
 def is_tiktok_url(url):
     try:
         hostname = urllib.parse.urlparse(url).hostname or ""
-        return hostname.endswith("tiktok.com")
+        return hostname == "tiktok.com" or hostname.endswith(".tiktok.com")
     except Exception:
         return False
 
@@ -57,6 +57,7 @@ def is_facebook_reels_listing(url):
         parsed = urllib.parse.urlparse(url)
         hostname = parsed.hostname or ""
         path = parsed.path.rstrip("/")
-        return hostname.endswith("facebook.com") and path.endswith("/reels") and not re.search(r"/reel/\d+", path)
+        on_facebook = hostname == "facebook.com" or hostname.endswith(".facebook.com")
+        return on_facebook and path.endswith("/reels") and not re.search(r"/reel/\d+", path)
     except Exception:
         return False

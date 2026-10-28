@@ -26,10 +26,6 @@
     "scripts/lint.sh",
     "scripts/python_formatter.py",
     "scripts/python_linter.py",
-    "scripts/validate.sh",
-    "shared/media-detector/index.global.js",
-    "shared/media-detector/index.js",
-    "shared/storage-kit/index.global.js",
-    "shared/storage-kit/index.js"
+    "scripts/validate.sh"
   ]
 }

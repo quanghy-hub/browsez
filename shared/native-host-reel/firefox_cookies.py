@@ -3,21 +3,15 @@ import os
 import shutil
 import sqlite3
 import tempfile
-import time
 
 from runtime import (
     CACHE_DIR,
     cleanup_stale_temp_files,
     ensure_private_dir,
     remove_sqlite_copy,
-    write_private_file,
 )
 
-COOKIE_FILE_HEADER = (
-    "# Netscape HTTP Cookie File\n"
-    "# http://curl.haxx.se/rfc/cookie_spec.html\n"
-    "# This is a generated file!  Do not edit.\n\n"
-)
+FIREFOX_PROFILES_DIR = os.path.expanduser("~/Library/Application Support/Firefox/Profiles")
 
 
 def _ensure_cache_dir():
@@ -25,19 +19,8 @@ def _ensure_cache_dir():
     cleanup_stale_temp_files(CACHE_DIR)
 
 
-def _cookies_are_fresh(cookie_file_path, max_age_seconds):
-    try:
-        if not os.path.exists(cookie_file_path) or os.path.getsize(cookie_file_path) == 0:
-            return False
-        age = time.time() - os.path.getmtime(cookie_file_path)
-        return age < max_age_seconds
-    except Exception:
-        return False
-
-
 def find_firefox_cookie_dbs():
-    base = os.path.expanduser("~/Library/Application Support/Firefox/Profiles")
-    pattern = os.path.join(base, "*", "cookies.sqlite")
+    pattern = os.path.join(FIREFOX_PROFILES_DIR, "*", "cookies.sqlite")
     found = glob.glob(pattern)
 
     def sort_key(p):
@@ -65,48 +48,36 @@ def format_netscape_cookie(host, path, is_secure, name, value, expiry):
     )
 
 
-def refresh_firefox_cookies(cookie_file_path, force=False, max_age_seconds=1800):
+def read_cookie_lines():
+    """Cookies from the first Firefox profile that has any, as (host, Netscape
+    line) pairs, or None when there is no Firefox profile. Nothing is written
+    to disk here; the caller keeps only the sites it needs."""
     _ensure_cache_dir()
-
-    if not force and _cookies_are_fresh(cookie_file_path, max_age_seconds):
-        return False
-
     dbs = find_firefox_cookie_dbs()
     if not dbs:
-        return False
+        return None
 
-    temp_db_path = None
+    fd, temp_db_path = tempfile.mkstemp(suffix=".sqlite", dir=CACHE_DIR)
+    os.close(fd)
+    rows = []
     try:
-        fd, temp_db_path = tempfile.mkstemp(suffix=".sqlite", dir=CACHE_DIR)
-        os.close(fd)
-
-        # Iterate through candidate DBs, extract from first working one
-        extracted_rows = []
         for db_path in dbs:
             try:
                 rows = _read_cookie_rows(db_path, temp_db_path)
-                if rows:
-                    extracted_rows = rows
-                    break
             except Exception:
-                continue
+                rows = []
             finally:
                 remove_sqlite_copy(temp_db_path)
-
-        if not extracted_rows:
-            return False
-
-        lines = [COOKIE_FILE_HEADER]
-        for host, path, is_secure, name, value, expiry in extracted_rows:
-            if not host or not name:
-                continue
-            lines.append(format_netscape_cookie(host, path, is_secure, name, value or "", expiry) + "\n")
-        write_private_file(cookie_file_path, "".join(lines))
-        return True
-    except Exception:
-        return False
+            if rows:
+                break
     finally:
         remove_sqlite_copy(temp_db_path)
+
+    return [
+        (host, format_netscape_cookie(host, path, is_secure, name, value or "", expiry))
+        for host, path, is_secure, name, value, expiry in rows
+        if host and name
+    ]
 
 
 def _read_cookie_rows(db_path, temp_db_path):

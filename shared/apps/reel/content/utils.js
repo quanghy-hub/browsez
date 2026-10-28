@@ -124,7 +124,7 @@ if (host.includes("instagram.com")) platform = "instagram";
 if (host.includes("facebook.com")) platform = "facebook";
 Reel.platform = platform;
 
-// Classification and scoring come from shared/media-detector (BrowsezMedia,
+// Classification and scoring come from popup/media-detector (BrowsezMedia,
 // loaded before this file by the manifest) so all contexts agree.
 Reel.getMediaKind = function (url = "") {
   return globalThis.BrowsezMedia?.getMediaKind?.(url) || "";

@@ -3,14 +3,10 @@ import os
 import sys
 
 from cli_status import check_cli_status
+from cookie_jar import export_cookies, remove_cookie_file
 from download_dispatcher import run_download
-from firefox_cookies import refresh_firefox_cookies
-from helium_cookies import refresh_cookies_file as refresh_helium_cookies
 from mpv_player import play_url
 from runtime import (
-    CALLER,
-    COOKIE_FILE,
-    COOKIE_REFRESH_INTERVAL_SECONDS,
     DOWNLOADERS,
     URL_DOWNLOADERS,
     read_message,
@@ -18,12 +14,16 @@ from runtime import (
 )
 from terminal_commands import stop_download_processes
 from url_tools import (
-    is_tiktok_url,
     normalize_optional_url,
     normalize_single_watch_url,
     validate_url,
 )
 from video_info import get_video_info
+
+# Tools that read a cookie file. aria2c and subliminal get none.
+COOKIE_DOWNLOADERS = {"ytdlp", "gallery-dl", "spotdl"}
+# spotdl takes Spotify links or search text and finds the audio on YouTube Music.
+SPOTDL_COOKIE_URLS = ["https://open.spotify.com/", "https://music.youtube.com/"]
 
 
 def main():
@@ -42,40 +42,41 @@ def main():
     if isinstance(url, dict):
         return respond(url)
 
-    cookies_refreshed = refresh_cookies(
-        COOKIE_FILE,
-        force=is_tiktok_url(url),
-        max_age_seconds=COOKIE_REFRESH_INTERVAL_SECONDS,
-    )
+    cookie_file = export_cookies(cookie_urls(message, action, downloader, url, fallback_url))
+    cookies_refreshed = bool(cookie_file)
 
     if action == "play":
-        return respond(play_url(url, fallback_url=fallback_url, cookies_refreshed=cookies_refreshed))
+        try:
+            result = play_url(
+                url, fallback_url=fallback_url, cookie_file=cookie_file, cookies_refreshed=cookies_refreshed
+            )
+        finally:
+            # mpv got its own copy, which it removes when it exits.
+            remove_cookie_file(cookie_file)
+        return respond(result)
     if action == "get_formats":
-        info_res = get_video_info(url, fallback_url=fallback_url)
+        try:
+            info_res = get_video_info(url, fallback_url=fallback_url, cookie_file=cookie_file)
+        finally:
+            remove_cookie_file(cookie_file)
         info_res["cookies_refreshed"] = cookies_refreshed
         return respond(info_res)
-    return respond(run_download(message, url, downloader, cookies_refreshed))
+    # The download job removes the file when it ends.
+    return respond(run_download(message, url, downloader, cookie_file))
+
+
+def cookie_urls(message, action, downloader, url, fallback_url):
+    """The pages whose sites' cookies a request may use."""
+    if action == "download" and downloader not in COOKIE_DOWNLOADERS:
+        return []
+    if action == "download" and downloader == "spotdl":
+        return SPOTDL_COOKIE_URLS
+    page_url = normalize_optional_url(message.get("page_url", ""))
+    return [item for item in (url, fallback_url, page_url) if item]
 
 
 def normalize_downloader(value):
     return value if value in DOWNLOADERS else "ytdlp"
-
-
-def cookie_sources(caller=CALLER):
-    """Prefer the cookie jar of the browser that sent the request."""
-    if caller == "chromium":
-        return (refresh_helium_cookies, refresh_firefox_cookies)
-    return (refresh_firefox_cookies, refresh_helium_cookies)
-
-
-def refresh_cookies(cookie_file, force=False, max_age_seconds=COOKIE_REFRESH_INTERVAL_SECONDS, caller=CALLER):
-    for refresh in cookie_sources(caller):
-        try:
-            if refresh(cookie_file, force=force, max_age_seconds=max_age_seconds):
-                return True
-        except Exception:
-            continue
-    return False
 
 
 def normalize_source(value, action, downloader):

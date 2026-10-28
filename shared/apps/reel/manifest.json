@@ -6,6 +6,7 @@
   "permissions": [
     "nativeMessaging",
     "clipboardRead",
+    "storage",
     "tabs",
     "webRequest"
   ],
@@ -33,12 +34,6 @@
   "content_scripts": [
     {
       "matches": [
-        "*://*.youtube.com/*",
-        "*://x.com/*",
-        "*://twitter.com/*",
-        "*://*.tiktok.com/*",
-        "*://*.instagram.com/*",
-        "*://*.facebook.com/*",
         "http://*/*",
         "https://*/*",
         "file:///*"

@@ -2,30 +2,37 @@ import {
   getMediaKind,
   rememberMediaCandidate,
   getTabCandidates,
+  loadTabCandidates,
   clearTabCandidates,
+  MEDIA_URL_PATTERNS,
 } from "./media.js";
 import { sendToNativeHost } from "./native.js";
 import { buildNativeRequest, isExtensionPageSender } from "./nativeRequest.js";
 
 const EXTENSION_BASE_URL = chrome.runtime.getURL("");
 
-// Only resource types that can carry media/manifests; skips images, scripts,
-// stylesheets, fonts, documents, etc. so the worker isn't woken for them.
-const MEDIA_REQUEST_TYPES = ["media", "xmlhttprequest", "object", "other"];
+function recordWebRequest(details) {
+  const kind = getMediaKind(details.url, details.type);
+  if (!kind) return;
+  rememberMediaCandidate(details.tabId, {
+    url: details.url,
+    type: details.type,
+    source: `webRequest:${details.type}`,
+    time: details.timeStamp || Date.now(),
+  }).catch(() => {});
+}
 
-chrome.webRequest.onBeforeRequest.addListener(
-  (details) => {
-    const kind = getMediaKind(details.url, details.type);
-    if (!kind) return;
-    rememberMediaCandidate(details.tabId, {
-      url: details.url,
-      type: details.type,
-      source: `webRequest:${details.type}`,
-      time: details.timeStamp || Date.now(),
-    });
-  },
-  { urls: ["<all_urls>"], types: MEDIA_REQUEST_TYPES },
-);
+// Media element requests are always media. XHR/fetch, object and other
+// requests are only seen when their URL looks like a stream, so ordinary
+// API calls on every page never wake the worker.
+chrome.webRequest.onBeforeRequest.addListener(recordWebRequest, {
+  urls: ["<all_urls>"],
+  types: ["media"],
+});
+chrome.webRequest.onBeforeRequest.addListener(recordWebRequest, {
+  urls: MEDIA_URL_PATTERNS,
+  types: ["xmlhttprequest", "object", "other"],
+});
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   clearTabCandidates(tabId);
@@ -46,31 +53,38 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const candidates = Array.isArray(message.candidates)
       ? message.candidates.slice(0, 100)
       : [];
-    for (const candidate of candidates) {
-      rememberMediaCandidate(tabId, {
-        ...candidate,
-        source: candidate?.source || "content",
-        pageUrl: sender.tab?.url || "",
-      });
-    }
-    sendResponse({ success: true, count: getTabCandidates(tabId).length });
-    return false;
+    Promise.all(
+      candidates.map((candidate) =>
+        rememberMediaCandidate(tabId, {
+          ...candidate,
+          source: candidate?.source || "content",
+          pageUrl: sender.tab?.url || "",
+        }),
+      ),
+    )
+      .catch(() => {})
+      .then(() =>
+        sendResponse({ success: true, count: getTabCandidates(tabId).length }),
+      );
+    return true;
   }
 
   if (message?.action === "get_media_candidates") {
     const respond = (tabId) => {
-      sendResponse({ success: true, candidates: getTabCandidates(tabId) });
+      loadTabCandidates(tabId).then((candidates) =>
+        sendResponse({ success: true, candidates }),
+      );
     };
 
     // A content script may only read its own tab's candidates.
     if (sender.tab?.id != null) {
       respond(sender.tab.id);
-      return false;
+      return true;
     }
 
     if (fromExtensionPage && message.tabId != null) {
       respond(message.tabId);
-      return false;
+      return true;
     }
 
     chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {

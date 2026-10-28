@@ -162,3 +162,73 @@ test('package allow-list never ships native-host files or cookies', async () => 
     assert.ok(!names.some((name) => /cookies\.txt$|\.py$|^host\//.test(name)), names.join(', '));
   }
 });
+
+// Chrome match patterns: scheme, host and a path glob compared with path + query.
+function matchesPattern(pattern, url) {
+  const [, scheme, host, pathGlob] = pattern.match(/^(\*|https?):\/\/([^/]+)(\/.*)$/);
+  const parsed = new URL(url);
+  if (scheme === '*' ? !/^https?:$/.test(parsed.protocol) : parsed.protocol !== `${scheme}:`) return false;
+  if (host !== '*') return false;
+  const re = new RegExp(`^${pathGlob.split('*').map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`);
+  return re.test(parsed.pathname + parsed.search);
+}
+
+test('webRequest: XHR/fetch is only watched for URLs that can be streams', async () => {
+  const { MEDIA_URL_PATTERNS } = await import(extUrl('background/media.js'));
+  const streams = [
+    'https://cdn.example/hls/master.m3u8?token=1',
+    'https://cdn.example/live/stream.mpd',
+    'https://rr1---sn-abc.googlevideo.com/videoplayback?expire=1&mime=video%2Fmp4',
+    'https://v16.tiktokcdn.com/abc/?mime_type=video_mp4',
+    'https://video.fbcdn.net/v/t42/clip.mp4?_nc_cat=1',
+    'https://api.example/aweme/play_addr/123',
+  ];
+  const apiCalls = [
+    'https://api.example.com/v1/users?id=1',
+    'https://www.youtube.com/youtubei/v1/next?prettyPrint=false',
+    'https://example.com/dashboard/stats',
+  ];
+  for (const url of [...streams, ...apiCalls]) {
+    const watched = MEDIA_URL_PATTERNS.some((pattern) => matchesPattern(pattern, url));
+    assert.equal(watched, Boolean(getMediaKind(url, 'xmlhttprequest')), url);
+  }
+  for (const url of streams) assert.ok(MEDIA_URL_PATTERNS.some((p) => matchesPattern(p, url)), url);
+});
+
+test('media candidates survive the service worker going to sleep', async () => {
+  const store = {};
+  globalThis.chrome = {
+    storage: {
+      session: {
+        async get(key) {
+          return { [key]: store[key] };
+        },
+        async set(values) {
+          Object.assign(store, structuredClone(values));
+        },
+        async remove(key) {
+          delete store[key];
+        },
+      },
+    },
+  };
+  try {
+    const before = await import(`${extUrl('background/media.js')}?worker=1`);
+    await before.rememberMediaCandidate(5, { url: 'https://cdn.example/a', type: 'media' });
+    await before.rememberMediaCandidate(5, { url: 'https://cdn.example/master.m3u8' });
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    assert.equal(store['mediaCandidates:5'].length, 2);
+
+    // A restarted worker starts with an empty map.
+    const after = await import(`${extUrl('background/media.js')}?worker=2`);
+    assert.equal(after.getTabCandidates(5).length, 0);
+    const restored = await after.loadTabCandidates(5);
+    assert.deepEqual(restored.map((item) => item.kind), ['hls', 'video']);
+
+    after.clearTabCandidates(5);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(store['mediaCandidates:5'], undefined);
+  } finally {
+    delete globalThis.chrome;
+  }
+});

@@ -114,8 +114,12 @@ Reel.findHoveredYoutubeThumbnail = function () {
     "ytd-rich-item-renderer",
     "ytd-grid-video-renderer",
   ].join(", ");
-  for (const wrapper of document.querySelectorAll(selector)) {
-    if (Reel.isContentElementUnderMouse(wrapper)) return wrapper;
+  // One hit test at the pointer instead of measuring every thumbnail on the
+  // page each frame. elementsFromPoint also returns what lies under an
+  // inline preview player covering the thumbnail.
+  for (const element of document.elementsFromPoint(Reel.mouseX, Reel.mouseY)) {
+    const wrapper = element.closest?.(selector);
+    if (wrapper && Reel.isContentElementUnderMouse(wrapper)) return wrapper;
   }
   return null;
 };

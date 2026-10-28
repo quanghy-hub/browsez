@@ -22,16 +22,19 @@ def applescript_string(value):
     return value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ")
 
 
-def build_job_script(command, pid_file):
+def build_job_script(command, pid_file, cleanup_paths=()):
     """The download runs from a private script file instead of being typed into
     Terminal, so page-derived text never passes through the line editor (where
-    control characters such as Ctrl-C/Ctrl-U would act as keystrokes)."""
+    control characters such as Ctrl-C/Ctrl-U would act as keystrokes).
+    cleanup_paths (the job's cookie file) are removed with the PID file when
+    the job ends, however it ends."""
     quoted_pid = shlex.quote(pid_file)
+    removals = " ".join(shlex.quote(path) for path in (pid_file, *cleanup_paths))
     return "\n".join([
         "#!/bin/bash",
         'rm -f -- "$0"',
         f"echo $$ > {quoted_pid}",
-        f"trap 'rm -f -- {quoted_pid}' EXIT",
+        f"trap {shlex.quote(f'rm -f -- {removals}')} EXIT",
         command,
         "reel_exit_code=$?",
         'if [ "$reel_exit_code" -ne 0 ]; then echo; '
@@ -45,12 +48,12 @@ def job_label(label):
     return JOB_LABEL_RE.sub("", str(label or "download"))[:32] or "download"
 
 
-def open_terminal_command(command, label="download"):
+def open_terminal_command(command, label="download", cleanup_paths=()):
     jobs_dir = ensure_private_dir(runtime.JOBS_DIR)
     job_id = f"job-{job_label(label)}-{uuid.uuid4().hex[:12]}"
     script_path = os.path.join(jobs_dir, f"{job_id}.sh")
     pid_file = os.path.join(jobs_dir, f"{job_id}.pid")
-    write_private_file(script_path, build_job_script(command, pid_file))
+    write_private_file(script_path, build_job_script(command, pid_file, cleanup_paths))
 
     # Only a quoted, host-generated path is typed into Terminal.
     terminal_line = f"/bin/bash {shlex.quote(script_path)} && exit"

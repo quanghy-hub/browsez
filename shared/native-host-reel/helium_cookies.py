@@ -1,12 +1,10 @@
 import os
-import sys
 import sqlite3
 import shutil
 import hashlib
 import ctypes
 import ctypes.util
 import subprocess
-import time
 import tempfile
 
 CHROME_EPOCH_OFFSET_US = 11644473600000000
@@ -25,13 +23,6 @@ from runtime import (
     cleanup_stale_temp_files,
     ensure_private_dir,
     remove_sqlite_copy,
-    write_private_file,
-)
-
-COOKIE_FILE_HEADER = (
-    "# Netscape HTTP Cookie File\n"
-    "# http://curl.haxx.se/rfc/cookie_spec.html\n"
-    "# This is a generated file!  Do not edit.\n\n"
 )
 
 
@@ -153,40 +144,34 @@ def read_cookies_from_db(cursor):
     return cursor.fetchall()
 
 
-def refresh_cookies_file(cookie_file_path, force=False, max_age_seconds=1800):
+def read_cookie_lines():
+    """Decrypted cookies from Helium as (host, Netscape line) pairs, or None
+    when Helium has no cookie store. Nothing is written to disk here; the
+    caller keeps only the sites it needs (cookie_jar.export_cookies)."""
     _ensure_cache_dir()
-
-    if not force and _cookies_are_fresh(cookie_file_path, max_age_seconds):
-        return False
-
     if not os.path.exists(HELIUM_COOKIES_DB_PATH):
-        return False
+        return None
 
     temp_db_path = None
     try:
-        password = get_keychain_password()
-        key = derive_key(password)
-        iv = HELIUM_IV
+        key = derive_key(get_keychain_password())
         libsystem = _init_crypt_lib()
-
         fd, temp_db_path = tempfile.mkstemp(suffix=".db", dir=CACHE_DIR)
         os.close(fd)
         rows, db_version = _read_cookie_rows(temp_db_path)
 
-        lines = [COOKIE_FILE_HEADER]
+        lines = []
         for host_key, path, is_secure, name, value, encrypted_value, expires_utc in rows:
             if encrypted_value:
                 try:
-                    value = decrypt_value(libsystem, key, iv, encrypted_value, db_version)
+                    value = decrypt_value(libsystem, key, HELIUM_IV, encrypted_value, db_version)
                 except Exception:
                     continue
-            lines.append(
-                format_netscape_cookie(host_key, path, is_secure, name, value, encrypted_value, expires_utc) + "\n"
-            )
-        write_private_file(cookie_file_path, "".join(lines))
-        return True
-    except Exception:
-        return False
+            lines.append((
+                host_key,
+                format_netscape_cookie(host_key, path, is_secure, name, value, encrypted_value, expires_utc),
+            ))
+        return lines
     finally:
         remove_sqlite_copy(temp_db_path)
 
@@ -203,54 +188,3 @@ def _read_cookie_rows(temp_db_path):
         return read_cookies_from_db(conn.cursor()), get_db_version(conn)
     finally:
         conn.close()
-
-
-def _cookies_are_fresh(cookie_file_path, max_age_seconds):
-    try:
-        if not os.path.exists(cookie_file_path) or os.path.getsize(cookie_file_path) == 0:
-            return False
-        age = time.time() - os.path.getmtime(cookie_file_path)
-        return age < max_age_seconds
-    except Exception:
-        return False
-
-
-def dump_cookies(output=sys.stdout):
-    _ensure_cache_dir()
-    password = get_keychain_password()
-    key = derive_key(password)
-    iv = HELIUM_IV
-    libsystem = _init_crypt_lib()
-
-    if not os.path.exists(HELIUM_COOKIES_DB_PATH):
-        print(f"Error: Cookies file not found at {HELIUM_COOKIES_DB_PATH}", file=sys.stderr)
-        sys.exit(1)
-
-    fd, temp_db_path = tempfile.mkstemp(suffix=".db", dir=CACHE_DIR)
-    os.close(fd)
-
-    try:
-        rows, db_version = _read_cookie_rows(temp_db_path)
-
-        print("# Netscape HTTP Cookie File", file=output)
-        print("# http://curl.haxx.se/rfc/cookie_spec.html", file=output)
-        print("# This is a generated file!  Do not edit.", file=output)
-        print(file=output)
-
-        for host_key, path, is_secure, name, value, encrypted_value, expires_utc in rows:
-            if encrypted_value:
-                try:
-                    value = decrypt_value(
-                        libsystem, key, iv, encrypted_value, db_version
-                    )
-                except Exception:
-                    continue
-
-            print(
-                format_netscape_cookie(
-                    host_key, path, is_secure, name, value, encrypted_value, expires_utc
-                ),
-                file=output,
-            )
-    finally:
-        remove_sqlite_copy(temp_db_path)

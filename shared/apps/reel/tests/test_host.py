@@ -25,6 +25,7 @@ def _find_host_dir(start):
 HOST_DIR = _find_host_dir(ROOT_DIR)
 sys.path.insert(0, HOST_DIR)
 
+import cookie_jar
 import download_dispatcher
 import download_options
 import firefox_cookies
@@ -35,6 +36,24 @@ import terminal_commands
 import url_tools
 import video_info
 import yt_dlp_host
+
+# Tests must never read the real browser cookie stores (or ask the Keychain
+# for Helium's key). Tests that need a store patch these again.
+_REAL_STORE_GUARDS = [
+    mock.patch.object(helium_cookies, "HELIUM_COOKIES_DB_PATH", "/nonexistent/reel-tests/Cookies"),
+    mock.patch.object(helium_cookies, "get_keychain_password", side_effect=AssertionError("Keychain access in tests")),
+    mock.patch.object(firefox_cookies, "FIREFOX_PROFILES_DIR", "/nonexistent/reel-tests/Profiles"),
+]
+
+
+def setUpModule():
+    for guard in _REAL_STORE_GUARDS:
+        guard.start()
+
+
+def tearDownModule():
+    for guard in _REAL_STORE_GUARDS:
+        guard.stop()
 
 
 class NativeMessageTests(unittest.TestCase):
@@ -59,6 +78,12 @@ class InputValidationTests(unittest.TestCase):
     def test_accepts_http_urls(self):
         self.assertEqual(url_tools.validate_url("https://example.com/video"), "https://example.com/video")
 
+    def test_site_checks_need_a_real_subdomain(self):
+        self.assertTrue(url_tools.is_tiktok_url("https://www.tiktok.com/@a/video/1"))
+        self.assertFalse(url_tools.is_tiktok_url("https://eviltiktok.com/video"))
+        self.assertTrue(url_tools.is_facebook_reels_listing("https://www.facebook.com/someone/reels"))
+        self.assertFalse(url_tools.is_facebook_reels_listing("https://notfacebook.com/someone/reels"))
+
     def test_rejects_non_web_schemes(self):
         for value in ("file:///tmp/video.mp4", "javascript://example.com/code", "ftp://example.com/file"):
             with self.subTest(value=value), self.assertRaises(ValueError):
@@ -79,13 +104,27 @@ class InputValidationTests(unittest.TestCase):
 
 class MpvPlayerTests(unittest.TestCase):
     def test_adds_config_dir_and_cookie_options(self):
-        with mock.patch.object(mpv_player.os.path, "exists", return_value=True), \
-                mock.patch.object(mpv_player.os.path, "getsize", return_value=12):
-            args = mpv_player.build_mpv_args("/opt/homebrew/bin/mpv", "https://example.com/video")
-
+        args = mpv_player.build_mpv_args("/opt/homebrew/bin/mpv", "https://example.com/video", "/tmp/c.txt")
         self.assertIn(f"--config-dir={os.path.expanduser('~/.config/mpv')}", args)
-        self.assertIn(f"--ytdl-raw-options=cookies={runtime.COOKIE_FILE}", args)
+        self.assertIn("--ytdl-raw-options=cookies=/tmp/c.txt", args)
         self.assertEqual(args[-2:], ["--", "https://example.com/video"])
+        no_cookies = mpv_player.build_mpv_args("/opt/homebrew/bin/mpv", "https://example.com/video")
+        self.assertFalse(any("cookies" in arg for arg in no_cookies))
+
+    def test_mpv_removes_its_cookie_copy_when_it_exits(self):
+        with tempfile.TemporaryDirectory() as base:
+            cookie = os.path.join(base, "it's $(x).txt")
+            with open(cookie, "w", encoding="utf-8") as file:
+                file.write("c")
+            for binary, code in (("/usr/bin/true", 0), ("/usr/bin/false", 1)):
+                with self.subTest(binary=binary):
+                    copy = os.path.join(base, "copy.txt")
+                    with open(copy, "w", encoding="utf-8") as file:
+                        file.write("c")
+                    command = mpv_player.build_mpv_command(binary, "https://example.com/v", copy)
+                    self.assertEqual(subprocess.run(command).returncode, code)
+                    self.assertFalse(os.path.exists(copy))
+            self.assertTrue(os.path.exists(cookie), "only the copy it was given")
 
     def test_tries_fallback_when_primary_exits_immediately(self):
         launched_urls = []
@@ -128,32 +167,17 @@ class HeliumCookiesTests(unittest.TestCase):
         self.assertEqual(parts[5], "session_id")
         self.assertEqual(parts[6], "abc123val")
 
-    def test_cookies_are_fresh(self):
-        fake_path = "/tmp/fake_cookies_test.txt"
-        with mock.patch.object(helium_cookies.os.path, "exists", return_value=False):
-            self.assertFalse(helium_cookies._cookies_are_fresh(fake_path, 1800))
-
-        with mock.patch.object(helium_cookies.os.path, "exists", return_value=True), \
-                mock.patch.object(helium_cookies.os.path, "getsize", return_value=100), \
-                mock.patch.object(helium_cookies.os.path, "getmtime", return_value=helium_cookies.time.time() - 100):
-            self.assertTrue(helium_cookies._cookies_are_fresh(fake_path, 1800))
-
-        with mock.patch.object(helium_cookies.os.path, "exists", return_value=True), \
-                mock.patch.object(helium_cookies.os.path, "getsize", return_value=100), \
-                mock.patch.object(helium_cookies.os.path, "getmtime", return_value=helium_cookies.time.time() - 2000):
-            self.assertFalse(helium_cookies._cookies_are_fresh(fake_path, 1800))
-
     def test_get_keychain_password(self):
         fake_res = mock.Mock(stdout="  secret_password_123 \n")
+        real_lookup = _REAL_STORE_GUARDS[1].temp_original
         with mock.patch.object(helium_cookies.subprocess, "run", return_value=fake_res):
-            password = helium_cookies.get_keychain_password()
+            password = real_lookup()
             self.assertEqual(password, b"secret_password_123")
 
-    def test_refresh_cookies_file_missing_db(self):
-        with mock.patch.object(helium_cookies, "_cookies_are_fresh", return_value=False), \
-                mock.patch.object(helium_cookies.os.path, "exists", return_value=False):
-            result = helium_cookies.refresh_cookies_file("/tmp/out_cookies.txt", force=True)
-            self.assertFalse(result)
+    def test_read_cookie_lines_without_helium(self):
+        with mock.patch.object(helium_cookies.os.path, "exists", return_value=False), \
+                mock.patch.object(helium_cookies, "_ensure_cache_dir"):
+            self.assertIsNone(helium_cookies.read_cookie_lines())
 
 
 class FirefoxCookiesTests(unittest.TestCase):
@@ -192,11 +216,10 @@ class FirefoxCookiesTests(unittest.TestCase):
             self.assertEqual(ordered[1], "/path/to/wbfur2mv.default-release/cookies.sqlite")
             self.assertEqual(ordered[2], "/path/to/custom-profile/cookies.sqlite")
 
-    def test_refresh_firefox_cookies_missing_dbs(self):
-        with mock.patch.object(firefox_cookies, "_cookies_are_fresh", return_value=False), \
-                mock.patch.object(firefox_cookies, "find_firefox_cookie_dbs", return_value=[]):
-            result = firefox_cookies.refresh_firefox_cookies("/tmp/out_firefox_cookies.txt", force=True)
-            self.assertFalse(result)
+    def test_read_cookie_lines_without_firefox(self):
+        with mock.patch.object(firefox_cookies, "find_firefox_cookie_dbs", return_value=[]), \
+                mock.patch.object(firefox_cookies, "_ensure_cache_dir"):
+            self.assertIsNone(firefox_cookies.read_cookie_lines())
 
 
 class TerminalCommandsTests(unittest.TestCase):
@@ -280,10 +303,10 @@ class TerminalCommandsTests(unittest.TestCase):
 
 
 class PrivateStateTests(unittest.TestCase):
-    def test_cookie_file_is_outside_extension_tree(self):
-        cookie_dir = os.path.realpath(os.path.dirname(runtime.COOKIE_FILE))
-        self.assertEqual(cookie_dir, os.path.realpath(os.path.expanduser("~/.cache/reel")))
-        self.assertNotIn(os.path.realpath(ROOT_DIR), os.path.realpath(runtime.COOKIE_FILE))
+    def test_cookie_files_are_outside_extension_tree(self):
+        cookie_dir = os.path.realpath(cookie_jar.COOKIE_DIR)
+        self.assertEqual(cookie_dir, os.path.realpath(os.path.expanduser("~/.cache/reel/cookies")))
+        self.assertNotIn(os.path.realpath(ROOT_DIR), cookie_dir)
 
     def test_detect_caller(self):
         self.assertEqual(runtime.detect_caller(["host", "chrome-extension://abc/"]), "chromium")
@@ -291,10 +314,8 @@ class PrivateStateTests(unittest.TestCase):
         self.assertEqual(runtime.detect_caller(["host"]), "unknown")
 
     def test_cookie_source_follows_caller(self):
-        chromium = yt_dlp_host.cookie_sources("chromium")
-        firefox = yt_dlp_host.cookie_sources("firefox")
-        self.assertIs(chromium[0], yt_dlp_host.refresh_helium_cookies)
-        self.assertIs(firefox[0], yt_dlp_host.refresh_firefox_cookies)
+        self.assertIs(cookie_jar.cookie_readers("chromium")[0], helium_cookies.read_cookie_lines)
+        self.assertIs(cookie_jar.cookie_readers("firefox")[0], firefox_cookies.read_cookie_lines)
 
     def test_write_private_file_is_0600_from_creation(self):
         with tempfile.TemporaryDirectory() as base:
@@ -317,23 +338,100 @@ class PrivateStateTests(unittest.TestCase):
             with open(victim, encoding="utf-8") as file:
                 self.assertEqual(file.read(), "original")
 
-    def test_firefox_cookie_export_is_private_and_cleans_sqlite_copies(self):
+    def test_cookie_export_keeps_only_the_requested_sites(self):
         with tempfile.TemporaryDirectory() as base:
             source_db = os.path.join(base, "cookies.sqlite")
             conn = sqlite3.connect(source_db)
             conn.execute(
                 "CREATE TABLE moz_cookies (host TEXT, path TEXT, isSecure INT, name TEXT, value TEXT, expiry INT)"
             )
-            conn.execute("INSERT INTO moz_cookies VALUES ('.example.com', '/', 1, 'sid', 'v', 1700000000)")
+            for host, name in (
+                (".youtube.com", "LOGIN_INFO"),
+                ("music.youtube.com", "pref"),
+                (".google.com", "SID"),
+                (".mybank.example", "bank_session"),
+                (".notyoutube.com", "lookalike"),
+            ):
+                conn.execute("INSERT INTO moz_cookies VALUES (?, '/', 1, ?, 'v', 1700000000)", (host, name))
             conn.commit()
             conn.close()
             cache_dir = os.path.join(base, "cache")
-            out_file = os.path.join(cache_dir, "cookies-firefox.txt")
+            cookie_dir = os.path.join(cache_dir, "cookies")
+            os.makedirs(cache_dir)
+            legacy = os.path.join(cache_dir, "cookies-firefox.txt")
+            with open(legacy, "w", encoding="utf-8") as file:
+                file.write("every cookie of every site")
             with mock.patch.object(firefox_cookies, "CACHE_DIR", cache_dir), \
+                    mock.patch.object(cookie_jar, "CACHE_DIR", cache_dir), \
+                    mock.patch.object(cookie_jar, "COOKIE_DIR", cookie_dir), \
                     mock.patch.object(firefox_cookies, "find_firefox_cookie_dbs", return_value=[source_db]):
-                self.assertTrue(firefox_cookies.refresh_firefox_cookies(out_file, force=True))
-            self.assertEqual(stat.S_IMODE(os.stat(out_file).st_mode), 0o600)
-            self.assertEqual(sorted(os.listdir(cache_dir)), ["cookies-firefox.txt"])
+                path = cookie_jar.export_cookies(["https://www.youtube.com/watch?v=1"], caller="firefox")
+                self.assertEqual(cookie_jar.export_cookies(["https://nothing-saved.example/"], caller="firefox"), "")
+            with open(path, encoding="utf-8") as file:
+                names = sorted(line.split("\t")[5] for line in file if line.strip() and not line.startswith("#"))
+            self.assertEqual(names, ["LOGIN_INFO", "SID", "pref"])
+            self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+            self.assertFalse(os.path.exists(legacy), "the old all-site export is deleted")
+            self.assertEqual(sorted(os.listdir(cache_dir)), ["cookies"], "no SQLite copies are left")
+
+    def test_cookie_roots(self):
+        roots = cookie_jar.cookie_roots
+        self.assertEqual(roots(["https://www.youtube.com/watch?v=1"]), {"youtube.com", "google.com"})
+        self.assertEqual(roots(["https://m.bbc.co.uk/x", ""]), {"bbc.co.uk"})
+        self.assertEqual(roots(["https://user.github.io/v.mp4"]), {"user.github.io"})
+        self.assertEqual(roots(["http://113.161.160.233/ris"]), {"113.161.160.233"})
+        self.assertEqual(roots(["https://x.com/a/status/1"]), {"x.com", "twitter.com"})
+        self.assertTrue(cookie_jar.cookie_matches(".www.tiktok.com", {"tiktok.com"}))
+        self.assertFalse(cookie_jar.cookie_matches(".eviltiktok.com", {"tiktok.com"}))
+
+    def test_stale_cookie_files_are_removed(self):
+        with tempfile.TemporaryDirectory() as base:
+            cookie_dir = os.path.join(base, "cookies")
+            os.makedirs(cookie_dir)
+            old, fresh = (os.path.join(cookie_dir, f"cookies-{n}.txt") for n in ("old", "fresh"))
+            for path in (old, fresh):
+                with open(path, "w", encoding="utf-8") as file:
+                    file.write("c")
+            os.utime(old, (1, 1))
+            with mock.patch.object(cookie_jar, "CACHE_DIR", base), \
+                    mock.patch.object(cookie_jar, "COOKIE_DIR", cookie_dir):
+                cookie_jar.cleanup_cookie_files()
+            self.assertEqual(os.listdir(cookie_dir), ["cookies-fresh.txt"])
+
+    def test_job_script_removes_its_cookie_file_when_it_ends(self):
+        with tempfile.TemporaryDirectory() as base:
+            cookie = os.path.join(base, "it's $(x).txt")
+            with open(cookie, "w", encoding="utf-8") as file:
+                file.write("c")
+            pid_file = os.path.join(base, "job.pid")
+            script = os.path.join(base, "job.sh")
+            with open(script, "w", encoding="utf-8") as file:
+                file.write(terminal_commands.build_job_script("exit 3", pid_file, [cookie]))
+            self.assertEqual(subprocess.run(["/bin/bash", script]).returncode, 3)
+            self.assertFalse(os.path.exists(cookie))
+            self.assertFalse(os.path.exists(pid_file))
+
+    def test_requests_only_get_cookies_their_tool_reads(self):
+        urls = yt_dlp_host.cookie_urls
+        page = {"page_url": "https://www.facebook.com/watch"}
+        self.assertEqual(urls(page, "download", "aria2c", "https://cdn.example/v.mp4", ""), [])
+        self.assertEqual(urls({}, "download", "subliminal", "/tmp/movie.mkv", ""), [])
+        self.assertEqual(urls({}, "download", "spotdl", "artist song", ""), yt_dlp_host.SPOTDL_COOKIE_URLS)
+        self.assertEqual(
+            urls(page, "get_formats", "ytdlp", "https://www.facebook.com/reel/1", "https://video.fbcdn.net/v.mp4"),
+            ["https://www.facebook.com/reel/1", "https://video.fbcdn.net/v.mp4", "https://www.facebook.com/watch"],
+        )
+
+    def test_a_download_that_never_starts_removes_its_cookie_file(self):
+        with tempfile.TemporaryDirectory() as base:
+            cookie = os.path.join(base, "c.txt")
+            with open(cookie, "w", encoding="utf-8") as file:
+                file.write("c")
+            with mock.patch.object(download_dispatcher, "resolve_executable", return_value=""), \
+                    mock.patch.object(download_options, "SAVE_DIRS", {"Downloads": base}):
+                result = download_dispatcher.run_download({}, "https://example.com/v", "ytdlp", cookie)
+            self.assertEqual(result["status"], "error")
+            self.assertFalse(os.path.exists(cookie))
 
 
 class DownloadRequestTests(unittest.TestCase):
@@ -370,6 +468,10 @@ class DownloadRequestTests(unittest.TestCase):
         self.assertNotEqual(request["save_dir"], "/etc")
         args = download_dispatcher.build_ytdlp_args(request, "%(title)s.%(ext)s")
         self.assertEqual(args[-2:], ["--", "https://example.com/v"])
+        self.assertNotIn("--cookies", args)
+        request["cookie_file"] = "/tmp/job-cookies.txt"
+        args = download_dispatcher.build_ytdlp_args(request, "%(title)s.%(ext)s")
+        self.assertEqual(args[args.index("--cookies") + 1], "/tmp/job-cookies.txt")
 
     def test_non_url_sources_are_validated(self):
         self.assertIn("status", yt_dlp_host.normalize_source("--exec=x", "download", "spotdl"))

@@ -5,11 +5,72 @@ import {
 
 const MEDIA_CANDIDATE_LIMIT = 80;
 const MEDIA_CANDIDATE_MAX_AGE_MS = 20 * 60 * 1000;
+const PERSIST_DELAY_MS = 400;
+const STORAGE_PREFIX = "mediaCandidates:";
+
+// URLs that getMediaKind() can accept for XHR/fetch, object and other
+// requests (media elements are always watched). Filtering them in the
+// webRequest listener keeps the browser from waking the worker for every
+// API call on every page. Match patterns compare against path + query.
+export const MEDIA_URL_PATTERNS = [
+  ".m3u8", "mpegurl", ".mpd", ".mp4", ".m4v", ".mov", ".webm",
+  "videoplayback", "mime=video", "mime_type=video", "video_mp4", "playwm", "play_addr",
+].map((part) => `*://*/*${part}*`);
 
 export const mediaCandidatesByTab = new Map();
 
+// The worker sleeps after ~30s without events and loses this map, so each
+// tab's list is also kept in session storage (memory only, per browser run).
+const sessionStore = globalThis.chrome?.storage?.session || null;
+const loadingTabs = new Map();
+const persistTimers = new Map();
+
+function storageKey(tabId) {
+  return `${STORAGE_PREFIX}${tabId}`;
+}
+
+function ensureLoaded(tabId) {
+  if (mediaCandidatesByTab.has(tabId) || !sessionStore) return Promise.resolve();
+  if (!loadingTabs.has(tabId)) {
+    const key = storageKey(tabId);
+    const loading = sessionStore
+      .get(key)
+      .then((stored) => {
+        if (mediaCandidatesByTab.has(tabId)) return;
+        // Written by this worker; only the shape is checked (re-deriving
+        // the kind would drop streams known only from a media request).
+        const list = Array.isArray(stored?.[key]) ? stored[key] : [];
+        mediaCandidatesByTab.set(
+          tabId,
+          list.filter(
+            (item) =>
+              /^https?:\/\//i.test(item?.url || "") &&
+              ["hls", "dash", "video"].includes(item.kind) &&
+              Number.isFinite(item.time),
+          ),
+        );
+      })
+      .catch(() => {})
+      .finally(() => loadingTabs.delete(tabId));
+    loadingTabs.set(tabId, loading);
+  }
+  return loadingTabs.get(tabId);
+}
+
+function schedulePersist(tabId) {
+  if (!sessionStore || persistTimers.has(tabId)) return;
+  persistTimers.set(
+    tabId,
+    setTimeout(() => {
+      persistTimers.delete(tabId);
+      const list = mediaCandidatesByTab.get(tabId);
+      if (list) sessionStore.set({ [storageKey(tabId)]: list }).catch(() => {});
+    }, PERSIST_DELAY_MS),
+  );
+}
+
 // One implementation of media classification/scoring, shared with the popup
-// and content scripts (shared/media-detector).
+// and content scripts (popup/media-detector).
 export function getMediaKind(url = "", type = "") {
   return detectMediaKind(url, type);
 }
@@ -36,10 +97,11 @@ export function normalizeCandidate(candidate) {
   };
 }
 
-export function rememberMediaCandidate(tabId, rawCandidate) {
+export async function rememberMediaCandidate(tabId, rawCandidate) {
   if (tabId == null || tabId < 0) return;
   const candidate = normalizeCandidate(rawCandidate);
   if (!candidate) return;
+  await ensureLoaded(tabId);
 
   const now = Date.now();
   const current = mediaCandidatesByTab.get(tabId) || [];
@@ -58,17 +120,31 @@ export function rememberMediaCandidate(tabId, rawCandidate) {
     (a, b) => scoreCandidate(b) - scoreCandidate(a) || b.time - a.time,
   );
   mediaCandidatesByTab.set(tabId, fresh.slice(0, MEDIA_CANDIDATE_LIMIT));
+  schedulePersist(tabId);
 }
 
 export function getTabCandidates(tabId) {
+  // A tab not in memory yet may still have a saved list (loadTabCandidates).
+  if (!mediaCandidatesByTab.has(tabId)) return [];
   const now = Date.now();
-  const fresh = (mediaCandidatesByTab.get(tabId) || [])
+  const fresh = mediaCandidatesByTab
+    .get(tabId)
     .filter((item) => now - item.time < MEDIA_CANDIDATE_MAX_AGE_MS)
     .sort((a, b) => scoreCandidate(b) - scoreCandidate(a) || b.time - a.time);
   mediaCandidatesByTab.set(tabId, fresh);
   return fresh;
 }
 
+// getTabCandidates() after the tab's saved list is back in memory.
+export async function loadTabCandidates(tabId) {
+  if (tabId == null) return [];
+  await ensureLoaded(tabId);
+  return getTabCandidates(tabId);
+}
+
 export function clearTabCandidates(tabId) {
   mediaCandidatesByTab.delete(tabId);
+  clearTimeout(persistTimers.get(tabId));
+  persistTimers.delete(tabId);
+  sessionStore?.remove(storageKey(tabId)).catch(() => {});
 }
