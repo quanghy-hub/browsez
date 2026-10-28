@@ -208,6 +208,36 @@ test("main-world leaves non-viewer pages alone", () => {
   assert.equal(window.name, "Pacs solution");
 });
 
+test("page loads check the short list of viewer hosts, not the whole state", async () => {
+  const injected = [];
+  let stateReads = 0;
+  const context = createBackgroundContext({
+    state: {
+      sites: [
+        { id: "on", host: "pacs.example.test", pacsViewerTabsEnabled: true },
+        { id: "off", host: "mail.example.test", pacsViewerTabsEnabled: false },
+      ],
+    },
+    onExecuteScript(details) {
+      injected.push(details.target.tabId);
+    },
+  });
+  const realGetState = context.getState;
+  context.getState = async () => {
+    stateReads += 1;
+    return realGetState();
+  };
+  vm.runInContext(backgroundSources, context);
+
+  await vm.runInContext("maybeInjectPacsScripts(1, 'https://pacs.example.test/ris/vrViewer')", context);
+  assert.equal(stateReads, 1, "the host list is built once");
+  assert.deepEqual(toPlain(context.localStore.pacsViewerHosts), ["pacs.example.test"]);
+  await vm.runInContext("maybeInjectPacsScripts(2, 'https://mail.example.test/')", context);
+  await vm.runInContext("maybeInjectPacsScripts(3, 'https://news.example/')", context);
+  assert.equal(stateReads, 1);
+  assert.deepEqual(injected, [1, 1]);
+});
+
 function createBackgroundContext({
   state,
   tabs = [],
@@ -215,9 +245,25 @@ function createBackgroundContext({
   onExecuteScript,
 } = {}) {
   const localState = state || { sites: [] };
+  const localStore = {};
   return vm.createContext({
     URL,
+    STORAGE_KEY: "sessionSwitcherState",
+    localStore,
     chrome: {
+      storage: {
+        local: {
+          async get(key) {
+            return { [key]: localStore[key] };
+          },
+          async set(values) {
+            Object.assign(localStore, values);
+          },
+        },
+        onChanged: {
+          addListener() {},
+        },
+      },
       tabs: {
         onUpdated: {
           addListener() {},

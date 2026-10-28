@@ -34,11 +34,11 @@ npm run build:zip   # → dist/session-switcher.zip
 
 ## Cloud sync setup (optional)
 
-Sync requires your own Cloudflare Worker (see
-[`worker/README.md`](worker/README.md)):
+Sync requires your own Cloudflare Worker. The Worker is shared by every
+browsez extension and lives in `shared/worker` at the repo root:
 
 ```bash
-cd worker
+cd shared/worker
 npm install
 npx wrangler r2 bucket create extension-sync
 npx wrangler secret put SYNC_API_KEY
@@ -79,7 +79,7 @@ no test framework or browser automation is required.
 | `src/content.*.js` | Content scripts (audio volume, PACS viewer tabs) |
 | `src/audio.offscreen.*` | Offscreen document hosting the Web Audio processor |
 | `src/shared.js` | Helpers shared between background, popup, and offscreen |
-| `worker/` | Cloudflare Worker + R2 storage for cross-device sync |
+| `../../worker/` (`shared/worker`) | Cloudflare Worker + R2 storage for cross-device sync, shared by all browsez apps |
 | `tests/` | Unit tests for all core logic |
 
 ## Security model
@@ -94,10 +94,20 @@ no test framework or browser automation is required.
   the extension settings can decrypt the cloud profile — no key files to
   copy. Use *Rotate* in settings to force new key material (other devices
   must then re-enter the passphrase before pulling).
-- The sync API code is kept in `chrome.storage.session` (memory only) and is
-  compared with `crypto.subtle.timingSafeEqual` on the Worker. It is cleared
-  when the browser restarts, so auto-sync pauses until you enter the API code
-  again; the sync status line in settings says so.
+- The sync API code is kept in `chrome.storage.local` so auto-sync keeps
+  working after a browser restart, and is compared with
+  `crypto.subtle.timingSafeEqual` on the Worker. It only lets a device talk to
+  the Worker: the data stays end-to-end encrypted, and the keys that open it
+  are local to each device anyway.
+- Site permissions cover the site's host and its parent domains (for
+  `www.example.com` also `example.com`), because many sites keep the login
+  cookie on the parent domain. Public suffixes such as `co.uk` or `com.vn`
+  are never requested.
+- Removing a site with saved sessions takes two clicks and can be undone;
+  saving over a slot can be undone; every Switch keeps the login it replaced
+  (in memory until the browser restarts) so it can be restored from the
+  popup. Settings can also restore the profile from the Worker's backups A
+  (daily) and B (the state before a recent change).
 - Site permissions are requested on demand per site via optional host
   permissions, and helper content scripts are injected programmatically only
   into sites you granted access to — the manifest grants no broad origins

@@ -7,6 +7,9 @@ async function executeAction(actionFn, successMessageFactory) {
     if (result && result.state) {
       state = result.state;
     }
+    if (result && "switchBackup" in result) {
+      activeInfo.switchBackup = result.switchBackup;
+    }
     activeInfo.site = findActiveSite();
     render();
 
@@ -98,13 +101,32 @@ async function addActiveSite() {
 }
 
 async function runSessionAction(type, slot, targetMode = "normal") {
+  const site = activeInfo.site;
+  // Saving over a slot replaces what it held; keep a copy for Undo.
+  const previous =
+    type === "saveSession" && sessionHasData(site.sessions[slot])
+      ? {
+          siteId: site.id,
+          slot,
+          session: cloneData(site.sessions[slot]),
+          activeSlot: site.activeSlot,
+        }
+      : null;
   await executeAction(
     async () => {
-      return await send(type, { siteId: activeInfo.site.id, slot, targetMode });
+      // Sites added before parent-domain cookies were captured lack that
+      // permission; ask once more while the click still counts as a gesture.
+      await ensureSitePermission(site.host, { optional: true });
+      return await send(type, { siteId: site.id, slot, targetMode });
     },
     (result) => {
       if (type === "saveSession") {
-        return { message: `Saved ${formatSavedCounts(result.saved)}.` };
+        return {
+          message: `Saved ${formatSavedCounts(result.saved)}.`,
+          undo: previous
+            ? { label: "Undo", handler: () => undoSaveSession(previous) }
+            : null,
+        };
       }
       const action =
         result.mode === "current"
@@ -112,8 +134,27 @@ async function runSessionAction(type, slot, targetMode = "normal") {
           : `Opened ${result.mode}`;
       return {
         message: `${action} with ${result.restored} cookies, ${result.restoredStorage.localStorage} local, ${result.restoredStorage.sessionStorage} session.`,
+        undo: result.switchBackup
+          ? { label: "Undo", handler: restorePreviousLogin }
+          : null,
       };
     },
+  );
+}
+
+async function undoSaveSession(previous) {
+  await executeAction(
+    async () => ({ state: await send("replaceSession", previous) }),
+    "Previous session data restored.",
+  );
+}
+
+async function restorePreviousLogin() {
+  await executeAction(
+    () => send("restoreSwitchBackup", { siteId: activeInfo.site.id }),
+    (result) => ({
+      message: `Restored the login from before the switch (${result.restored} cookies).`,
+    }),
   );
 }
 
@@ -135,10 +176,55 @@ async function saveRenamedSession(siteId, slot, name) {
   await renameSession(siteId, slot, name);
 }
 
-async function removeSite(siteId) {
+// Removing a site deletes every session saved for it, so a site with saved
+// sessions needs a second click on the same button; Undo follows either way.
+const REMOVE_CONFIRM_MS = 4000;
+var armedRemove = null;
+
+async function removeSite(siteId, button) {
+  const index = state.sites.findIndex((item) => item.id === siteId);
+  const site = state.sites[index];
+  const saved = site ? site.sessions.filter(sessionHasData).length : 0;
+  if (saved > 0 && button && armedRemove?.siteId !== siteId) {
+    armRemoveSite(siteId, button, saved);
+    return;
+  }
+  disarmRemoveSite();
+  const undo = site ? { site: cloneData(site), index } : null;
   await executeAction(
     async () => ({ state: await send("removeSite", { siteId }) }),
-    "Site removed.",
+    () => ({
+      message: `Removed ${site?.host || "site"}.`,
+      undo: undo
+        ? { label: "Undo", handler: () => undoRemoveSite(undo) }
+        : null,
+    }),
+  );
+}
+
+function armRemoveSite(siteId, button, saved) {
+  disarmRemoveSite();
+  button.textContent = `Delete ${saved} saved session${saved === 1 ? "" : "s"}?`;
+  armedRemove = {
+    siteId,
+    button,
+    timer: setTimeout(disarmRemoveSite, REMOVE_CONFIRM_MS),
+  };
+}
+
+function disarmRemoveSite() {
+  if (!armedRemove) {
+    return;
+  }
+  clearTimeout(armedRemove.timer);
+  armedRemove.button.textContent = "Remove";
+  armedRemove = null;
+}
+
+async function undoRemoveSite(undo) {
+  await executeAction(
+    async () => ({ state: await send("restoreSite", undo) }),
+    "Site restored.",
   );
 }
 
@@ -285,6 +371,52 @@ async function runCloudflarePull(force = false) {
   }
 }
 
+// Restore from a Worker backup takes two clicks: the first one only shows
+// what the backup holds and turns the button into "Confirm".
+const RESTORE_CONFIRM_MS = 8000;
+var armedRestore = null;
+
+async function restoreCloudBackup(slot) {
+  const confirm = armedRestore?.slot === slot;
+  disarmRestore();
+  const label = slot.toUpperCase();
+  await executeSyncAction(
+    () =>
+      send("cloudflareRestoreBackup", {
+        workerUrl: syncWorkerUrl.value.trim(),
+        apiCode: syncApiCode.value.trim(),
+        slot,
+        confirm,
+      }),
+    setSyncStatus,
+    confirm ? `Restoring backup ${label}...` : `Reading backup ${label}...`,
+    (result) => {
+      const summary = result.summary;
+      const when = summary.savedAt ? formatDate(summary.savedAt) : "an unknown date";
+      if (result.restored) {
+        return `✓ Restored backup ${label} from ${when}.`;
+      }
+      armRestore(slot);
+      return `Backup ${label} (${summary.profileId}) is from ${when}: ${summary.sites} site(s), ${summary.sessions} saved session(s). Click Confirm ${label} to replace this profile with it.`;
+    },
+  );
+}
+
+function armRestore(slot) {
+  const button = slot === "a" ? syncRestoreA : syncRestoreB;
+  button.textContent = `Confirm ${slot.toUpperCase()}?`;
+  armedRestore = { slot, button, timer: setTimeout(disarmRestore, RESTORE_CONFIRM_MS) };
+}
+
+function disarmRestore() {
+  if (!armedRestore) {
+    return;
+  }
+  clearTimeout(armedRestore.timer);
+  armedRestore.button.textContent = `Restore ${armedRestore.slot.toUpperCase()}`;
+  armedRestore = null;
+}
+
 // mode "use" activates/shares an existing passphrase; mode "reset" forces a
 // brand-new key (rotation). See background.crypto.js for the semantics.
 async function saveSyncPassphrase(mode) {
@@ -334,11 +466,9 @@ async function refreshCryptoStatus() {
 
 function saveSyncConfigDraft() {
   const apiCodeValue = syncApiCode.value.trim();
-  chrome.storage.session.set({
-    [SYNC_KEYS.apiCode]: apiCodeValue,
-  });
-  chrome.storage.local.remove(SYNC_KEYS.apiCode);
+  chrome.storage.session.remove(SYNC_KEYS.apiCode);
   chrome.storage.local.set({
+    [SYNC_KEYS.apiCode]: apiCodeValue,
     [SYNC_KEYS.workerUrl]: syncWorkerUrl.value.trim(),
     [SYNC_KEYS.ready]: false,
     [SYNC_KEYS.readyProfiles]: {},

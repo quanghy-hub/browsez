@@ -21,11 +21,13 @@ async function init() {
       refreshCryptoStatus(),
     ]);
 
-    let apiCode = savedSession[SYNC_KEYS.apiCode] || "";
-    if (!apiCode && savedSync[SYNC_KEYS.apiCode]) {
-      apiCode = savedSync[SYNC_KEYS.apiCode];
-      await chrome.storage.session.set({ [SYNC_KEYS.apiCode]: apiCode });
-      await chrome.storage.local.remove(SYNC_KEYS.apiCode);
+    // The API code is kept in local storage; older builds kept it in
+    // session storage only.
+    let apiCode = savedSync[SYNC_KEYS.apiCode] || "";
+    if (!apiCode && savedSession[SYNC_KEYS.apiCode]) {
+      apiCode = savedSession[SYNC_KEYS.apiCode];
+      await chrome.storage.local.set({ [SYNC_KEYS.apiCode]: apiCode });
+      await chrome.storage.session.remove(SYNC_KEYS.apiCode);
     }
 
     syncWorkerUrl.value = savedSync[SYNC_KEYS.workerUrl] || DEFAULT_WORKER_URL;
@@ -35,8 +37,26 @@ async function init() {
       savedSync[SYNC_KEYS.profile] || (await send("getActiveProfileId")),
     );
     render();
+    syncOnOpen();
   } catch (error) {
     setStatus(error.message, "error");
+  }
+}
+
+// Picks up changes made on other devices; the popup is usable meanwhile.
+async function syncOnOpen() {
+  try {
+    const result = await send("syncOnOpen");
+    if (result?.state) {
+      state = result.state;
+      activeInfo.site = findActiveSite();
+      render();
+    }
+    restoreSyncStatuses(
+      await chrome.storage.local.get([SYNC_KEYS.status, SYNC_KEYS.statusType]),
+    );
+  } catch {
+    // Auto-sync reports its own errors in the sync status.
   }
 }
 
@@ -56,6 +76,9 @@ function bindPopupEvents() {
   verifySyncBtn.addEventListener("click", testCloudflareConnection);
   syncPushBtn.addEventListener("click", triggerCloudflarePush);
   syncPullBtn.addEventListener("click", triggerCloudflarePull);
+  syncRestoreA.addEventListener("click", () => restoreCloudBackup("a"));
+  syncRestoreB.addEventListener("click", () => restoreCloudBackup("b"));
+  restoreSwitchBackupBtn.addEventListener("click", restorePreviousLogin);
   savePassphraseBtn.addEventListener("click", () => saveSyncPassphrase("use"));
   rotatePassphraseBtn.addEventListener("click", () =>
     saveSyncPassphrase("reset"),

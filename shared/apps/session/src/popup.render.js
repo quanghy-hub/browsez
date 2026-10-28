@@ -30,6 +30,12 @@ function renderMainView() {
       ? "No active session marker. Save or switch a slot to mark it active."
       : `Current marker: ${activeInfo.site.sessions[activeInfo.site.activeSlot]?.name || "Unknown session"}`;
 
+  const backup = activeInfo.switchBackup;
+  switchBackupRow.hidden = !backup;
+  if (backup) {
+    switchBackupLabel.textContent = `Login before the last switch (${backup.cookies} cookies, ${formatDate(backup.savedAt)})`;
+  }
+
   sessionsEl.append(
     createPacsViewerToggle(activeInfo.site),
     ...activeInfo.site.sessions.map((session, index) =>
@@ -87,7 +93,8 @@ function createSessionRow(session, index) {
       h(
         "button",
         {
-          title: "Open this session in a normal tab",
+          title:
+            "Open this session in a new tab. Normal tabs share cookies, so other tabs of this site switch too.",
           disabled: !hasData,
           onclick: () => runSessionAction("applySession", index, "normal"),
         },
@@ -180,9 +187,10 @@ function createSiteCard(site) {
         "button",
         {
           className: "danger",
+          title: "Remove this site and every session saved for it",
           onclick: (e) => {
             e.stopPropagation();
-            removeSite(site.id);
+            removeSite(site.id, e.currentTarget);
           },
         },
         "Remove",

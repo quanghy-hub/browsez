@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const test = require("node:test");
 const vm = require("node:vm");
-const { pathToFileURL } = require("node:url");
+const { sharedWorkerUrl } = require("./worker-path.js");
 
 const extensionSources = [
   "src/shared.js",
@@ -22,7 +22,7 @@ const API_CODE = "secret";
 const STATE_KEY = "apps/session-switcher/state.v1.json";
 
 async function loadWorker() {
-  const url = pathToFileURL(`${process.cwd()}/worker/src/index.js`).href;
+  const url = sharedWorkerUrl();
   return (await import(url)).default;
 }
 
@@ -58,9 +58,15 @@ async function createCloud() {
   const worker = await loadWorker();
   const bucket = createBucket();
   const env = { EXTENSION_BUCKET: bucket, SYNC_API_KEY: API_CODE };
+  const clientIp = `10.0.0.${(cloudCount += 1)}`;
   return {
     bucket,
-    fetch: (url, init) => worker.fetch(new Request(url, init), env),
+    // The Worker rate-limits per client IP; each test cloud gets its own.
+    fetch: (url, init) => {
+      const request = new Request(url, init);
+      request.headers.set("CF-Connecting-IP", clientIp);
+      return worker.fetch(request, env);
+    },
     readState() {
       return JSON.parse(bucket.store.get(STATE_KEY).value);
     },
@@ -72,6 +78,8 @@ async function createCloud() {
     },
   };
 }
+
+let cloudCount = 0;
 
 function createDevice(cloud, { profileId = "macos" } = {}) {
   const localStore = {
@@ -111,6 +119,7 @@ function createDevice(cloud, { profileId = "macos" } = {}) {
     setTimeout: () => 0,
     clearTimeout: () => {},
     fetch: (url, init) => cloud.fetch(url, init),
+    AbortController,
     updateDomainAudioTabs: async () => {},
     getActiveTab: async () => ({ id: 1, url: "https://example.com" }),
   });
@@ -291,18 +300,114 @@ test("session data survives a pull and push through every build", async () => {
   );
 });
 
-test("auto-sync reports a missing API code instead of silently stopping", async () => {
+test("auto-sync keeps the API code across a browser restart", async () => {
   const cloud = await createCloud();
   const device = createDevice(cloud);
   await device.setSites([site("one.example")]);
   await device.autoSync();
   assert.match(device.status(), /Auto sync succeeded/);
+  // Builds that kept the code in session storage are migrated.
+  assert.equal(device.localStore.syncApiCode, API_CODE);
 
   // Session storage is cleared when the browser restarts.
-  delete device.sessionStore.syncApiCode;
+  for (const key of Object.keys(device.sessionStore)) {
+    delete device.sessionStore[key];
+  }
   await device.setSites([site("two.example")]);
   await device.autoSync();
-  assert.match(device.status(), /Auto sync paused/);
+  assert.match(device.status(), /Auto sync succeeded/);
+
+  delete device.localStore.syncApiCode;
+  await device.setSites([site("three.example")]);
+  await device.autoSync();
+  assert.match(device.status(), /Auto sync paused: enter the API code/);
+});
+
+test("auto-sync pulls another device's change when this device changed nothing", async () => {
+  const cloud = await createCloud();
+  const deviceA = createDevice(cloud);
+  const deviceB = createDevice(cloud);
+  await deviceA.call(`setSyncPassphrase("pw", "reset")`);
+  await deviceA.setSites([site("a.example")]);
+  await deviceA.autoSync();
+  await deviceB.call(`setSyncPassphrase("pw")`);
+  await deviceB.call(`cloudflarePull("${WORKER_URL}", "${API_CODE}")`);
+
+  await deviceA.setSites([site("a.example"), site("new.example")]);
+  await deviceA.autoSync();
+  const revision = cloud.readState().revision;
+
+  const result = await deviceB.call("syncOnPopupOpen()");
+  assert.equal(result.action, "pulled");
+  assert.match(deviceB.status(), /Pulled changes from another device/);
+  const hosts = (await deviceB.call("getState()")).sites.map((item) => item.host);
+  assert.deepEqual(hosts, ["a.example", "new.example"]);
+  assert.equal(cloud.readState().revision, revision, "nothing was pushed back");
+
+  // Opening the popup again right away does not ask the Worker again.
+  assert.equal((await deviceB.call("syncOnPopupOpen()")).action, "skipped");
+  // With nothing new on either side, auto-sync writes nothing.
+  await deviceB.autoSync();
+  assert.match(deviceB.status(), /Up to date/);
+  assert.equal(cloud.readState().revision, revision);
+});
+
+test("a push that loses the race to another profile's push is retried", async () => {
+  const cloud = await createCloud();
+  const mac = createDevice(cloud);
+  const win = createDevice(cloud, { profileId: "window" });
+  await mac.call(`setSyncPassphrase("pw", "reset")`);
+  await mac.setSites([site("mac.example")]);
+  await mac.autoSync();
+  await win.call(`setSyncPassphrase("pw")`);
+  await win.setSites([site("win.example")]);
+  await win.autoSync();
+
+  // The windows device writes between the mac device's read and its write.
+  let raced = false;
+  const realFetch = mac.context.fetch;
+  mac.context.fetch = async (url, init) => {
+    if (init?.method === "PUT" && !raced) {
+      raced = true;
+      await win.setSites([site("win.example"), site("win2.example")]);
+      await win.autoSync();
+    }
+    return realFetch(url, init);
+  };
+  await mac.setSites([site("mac.example"), site("mac2.example")]);
+  await mac.autoSync();
+  assert.ok(raced);
+  assert.match(mac.status(), /Auto sync succeeded/);
+  assert.match(win.status(), /Auto sync succeeded/);
+});
+
+test("restoring backup b brings back a site removed by mistake", async () => {
+  const cloud = await createCloud();
+  const device = createDevice(cloud);
+  await device.call(`setSyncPassphrase("pw", "reset")`);
+  await device.setSites([site("keep.example"), site("lost.example", [{ name: "sid", value: "1", domain: "lost.example" }])]);
+  await device.autoSync();
+  await device.setSites([site("keep.example")]);
+  await device.autoSync();
+
+  const preview = await device.call(
+    `cloudflareRestoreBackup("${WORKER_URL}", "${API_CODE}", "b")`,
+  );
+  assert.equal(preview.restored, false);
+  assert.equal(preview.summary.sites, 2);
+  assert.equal(preview.summary.sessions, 1);
+  assert.equal((await device.call("getState()")).sites.length, 1, "a preview changes nothing");
+
+  const restored = await device.call(
+    `cloudflareRestoreBackup("${WORKER_URL}", "${API_CODE}", "b", true)`,
+  );
+  assert.equal(restored.restored, true);
+  assert.deepEqual(
+    Array.from(restored.state.sites, (item) => item.host),
+    ["keep.example", "lost.example"],
+  );
+  await device.autoSync();
+  assert.match(device.status(), /Auto sync succeeded/, "the restored profile goes back to the cloud");
 });
 
 test("auto-sync waits for queued state mutations", async () => {

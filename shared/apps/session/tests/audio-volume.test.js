@@ -135,6 +135,25 @@ test("unsupported pages do not create an offscreen document", async () => {
   assert.equal(harness.offscreenCreates, 0);
 });
 
+test("a tab navigating at normal volume gets no script, only a leftover boost is released", async () => {
+  const harness = createBackgroundHarness();
+  await harness.call("syncTabAudioState(7, 'https://quiet.example/')");
+  assert.equal(harness.injections, 0);
+  assert.equal(harness.messages.length, 0);
+
+  // A boosted page left a capture running in this tab.
+  await harness.call("setTabVolume(300)");
+  assert.equal(harness.processors.has(7), true);
+  await harness.call("chrome.storage.session.set({ audioTabOverrides: {} })");
+  await harness.call("syncTabAudioState(7, 'https://quiet.example/')");
+  assert.equal(harness.processors.has(7), false);
+
+  await harness.call("setDomainVolume(50)");
+  const before = harness.injections;
+  await harness.call("syncTabAudioState(7, 'https://example.com/next')");
+  assert.equal(harness.injections, before + 1, "a quieter domain still gets its volume");
+});
+
 function createBackgroundHarness(options = {}) {
   const localStore =
     options.domainVolume === undefined
@@ -146,6 +165,7 @@ function createBackgroundHarness(options = {}) {
   let offscreenExists = false;
   let offscreenCreates = 0;
   let streamRequests = 0;
+  let injections = 0;
 
   const storageArea = (store) => ({
     async get(key) {
@@ -199,6 +219,11 @@ function createBackgroundHarness(options = {}) {
         return [...processors.keys()].map((tabId) => ({ tabId }));
       },
     },
+    scripting: {
+      async executeScript() {
+        injections += 1;
+      },
+    },
     tabs: {
       get: async () => tab,
       query: async () => [tab],
@@ -229,6 +254,9 @@ function createBackgroundHarness(options = {}) {
     },
     get streamRequests() {
       return streamRequests;
+    },
+    get injections() {
+      return injections;
     },
   };
 }

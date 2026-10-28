@@ -2,7 +2,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const test = require("node:test");
 const vm = require("node:vm");
-const { pathToFileURL } = require("node:url");
+const { sharedWorkerUrl } = require("./worker-path.js");
 
 const extensionSources = [
   "src/shared.js",
@@ -229,7 +229,7 @@ test("cloudflareBootstrap pulls when local session data is empty", async () => {
 });
 
 test("worker preserves site volume settings through PUT and GET", async () => {
-  const workerUrl = pathToFileURL(`${process.cwd()}/worker/src/index.js`).href;
+  const workerUrl = sharedWorkerUrl();
   const worker = (await import(workerUrl)).default;
   const bucket = createBucket();
   const env = { EXTENSION_BUCKET: bucket, SYNC_API_KEY: "secret" };
@@ -262,7 +262,7 @@ test("worker preserves site volume settings through PUT and GET", async () => {
 });
 
 test("worker stores encrypted profiles unchanged through PUT and GET", async () => {
-  const workerUrl = pathToFileURL(`${process.cwd()}/worker/src/index.js`).href;
+  const workerUrl = sharedWorkerUrl();
   const worker = (await import(workerUrl)).default;
   const bucket = createBucket();
   const env = { EXTENSION_BUCKET: bucket, SYNC_API_KEY: "secret" };
@@ -328,6 +328,7 @@ function createSyncHarness(initialLocal = {}) {
     btoa,
     atob,
     getActiveTab: async () => ({ id: 1, url: "https://example.com" }),
+    AbortController,
     updateDomainAudioTabs: async (host) => {
       updatedHosts.add(host);
     },
@@ -373,7 +374,7 @@ function createSyncHarness(initialLocal = {}) {
 }
 
 test("worker rate limits excessive requests per app", async () => {
-  const workerUrl = pathToFileURL(`${process.cwd()}/worker/src/index.js`).href;
+  const workerUrl = sharedWorkerUrl();
   const worker = (await import(workerUrl)).default;
   const env = { EXTENSION_BUCKET: createBucket(), SYNC_API_KEY: "secret" };
   const headers = { Authorization: "Bearer secret" };

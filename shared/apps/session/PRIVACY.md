@@ -24,8 +24,13 @@ All data lives in your browser's local extension storage
 - Sync settings: your Worker URL and profile selection.
 - Encryption key material for cloud sync (see below).
 
-The sync API code is kept in memory-only storage (`chrome.storage.session`)
-and is never written to disk by the extension.
+The sync API code is kept in the extension's local storage with your other
+sync settings, so sync keeps working after a browser restart. It only
+authorizes requests to your own Worker; it cannot decrypt synced data.
+
+When you switch sessions, the login being replaced is kept in memory-only
+storage (`chrome.storage.session`) so you can restore it; it is cleared when
+the browser restarts.
 
 ## When you enable optional cloud sync
 

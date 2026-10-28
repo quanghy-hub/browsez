@@ -13,7 +13,10 @@ const SYNC_SITE_VOLUMES_KEY = "siteVolumes";
 const PROFILES_KEY = "sessionSwitcherProfiles";
 const SYNC_APP_ID = "session-switcher";
 
-const DEFAULT_PROFILE_ID = "macos";
+// Android browsers default to the mobile profile; desktop keeps macos.
+const DEFAULT_PROFILE_ID = /Android/i.test(globalThis.navigator?.userAgent || "")
+  ? "mobile"
+  : "macos";
 const PROFILE_IDS = ["window", "macos", "mobile"];
 
 const AUTO_SYNC_DELAY_MS = 2000;

@@ -2,8 +2,9 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>Session Switcher</title>
+    <script src="platform-flags.js"></script>
     <link rel="stylesheet" href="shared/popup-kit/popup-base.css" />
     <link rel="stylesheet" href="shared.css" />
     <link rel="stylesheet" href="popup.css" />
@@ -193,6 +194,15 @@
             </div>
           </div>
           <div id="sessions" class="sessions"></div>
+          <div id="switchBackupRow" class="switch-backup" hidden>
+            <span id="switchBackupLabel" class="muted"></span>
+            <button
+              id="restoreSwitchBackup"
+              title="Put back the login that the last Switch replaced on this site"
+            >
+              Restore
+            </button>
+          </div>
         </section>
 
         <section id="addPanel" class="panel" hidden>
@@ -273,7 +283,7 @@
                 <span>Windows</span>
               </label>
               <label class="segment-option">
-                <input type="radio" name="syncProfile" value="macos" checked />
+                <input type="radio" name="syncProfile" value="macos" />
                 <span>macOS</span>
               </label>
               <label class="segment-option">
@@ -285,6 +295,20 @@
           <div class="sync-actions-row">
             <button id="syncPull" title="Pull from Cloud">↓ Pull</button>
             <button id="syncPush" title="Push to Cloud">↑ Push</button>
+          </div>
+          <div class="sync-actions-row">
+            <button
+              id="syncRestoreA"
+              title="Restore this profile from the Worker's daily backup. The first click only shows what it holds."
+            >
+              Restore A
+            </button>
+            <button
+              id="syncRestoreB"
+              title="Restore this profile from the Worker's backup taken before a recent change. The first click only shows what it holds."
+            >
+              Restore B
+            </button>
           </div>
           <div id="syncVerifyStatus" class="sync-status"></div>
           <div id="syncStatus" class="sync-status"></div>

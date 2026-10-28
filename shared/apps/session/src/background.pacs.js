@@ -1,4 +1,7 @@
 const PACS_VIEWER_PATH = "/ris/vrViewer";
+// Hosts with viewer tabs enabled. Every page load in every tab checks this
+// short list instead of reading the whole session state.
+const PACS_VIEWER_HOSTS_KEY = "pacsViewerHosts";
 
 // Content scripts are injected programmatically (the manifest no longer
 // declares them), so re-inject whenever a page finishes loading on a site
@@ -10,9 +13,37 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   maybeInjectPacsScripts(tabId, tab.url).catch(() => {});
 });
 
+chrome.storage.onChanged?.addListener((changes, areaName) => {
+  if (areaName === "local" && changes[STORAGE_KEY]) {
+    rememberPacsViewerHosts(changes[STORAGE_KEY].newValue?.sites).catch(
+      () => {},
+    );
+  }
+});
+
+async function rememberPacsViewerHosts(sites) {
+  const hosts = (Array.isArray(sites) ? sites : [])
+    .filter((site) => site?.pacsViewerTabsEnabled === true && site.host)
+    .map((site) => site.host);
+  await chrome.storage.local.set({ [PACS_VIEWER_HOSTS_KEY]: hosts });
+  return hosts;
+}
+
+async function getPacsViewerHosts() {
+  const stored = await chrome.storage.local.get(PACS_VIEWER_HOSTS_KEY);
+  const hosts = stored[PACS_VIEWER_HOSTS_KEY];
+  return Array.isArray(hosts)
+    ? hosts
+    : rememberPacsViewerHosts((await getState()).sites);
+}
+
 async function maybeInjectPacsScripts(tabId, pageUrl) {
-  const site = await findConfiguredPacsSite(pageUrl);
-  if (!site || site.pacsViewerTabsEnabled !== true) {
+  const host = normalizeSiteInput(pageUrl)?.host;
+  if (!host) {
+    return;
+  }
+  const hosts = await getPacsViewerHosts();
+  if (!hosts.some((item) => host === item || host.endsWith(`.${item}`))) {
     return;
   }
   await injectPacsContentScripts(tabId);

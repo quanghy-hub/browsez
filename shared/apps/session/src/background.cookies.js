@@ -4,12 +4,31 @@ async function getCookieStoreIdForTab(tabId) {
   return store?.id;
 }
 
+// The site's own cookies (its host and subdomains) plus the domain cookies
+// its parent domains share with it, e.g. a login cookie on .example.com for
+// www.example.com. Parent domains need their own host permission; without
+// it Chrome simply returns none of their cookies.
 async function getSiteCookies(site, storeId) {
-  const details = { domain: site.host };
-  if (storeId) {
-    details.storeId = storeId;
+  const [host, ...parents] = siteCookieDomains(site.host);
+  const query = (domain) =>
+    chrome.cookies.getAll(storeId ? { domain, storeId } : { domain });
+  const cookies = await query(host);
+  for (const parent of parents) {
+    // A parent query also returns its other subdomains; keep only cookies
+    // set on the parent itself and sent to subdomains.
+    (await query(parent)).forEach((cookie) => {
+      if (!cookie.hostOnly && cookieDomainOf(cookie) === parent) {
+        cookies.push(cookie);
+      }
+    });
   }
-  return chrome.cookies.getAll(details);
+  return cookies;
+}
+
+function cookieDomainOf(cookie) {
+  return String(cookie?.domain || "")
+    .replace(/^\./, "")
+    .toLowerCase();
 }
 
 function snapshotCookie(cookie) {
@@ -50,19 +69,18 @@ async function removeCookies(cookies, activeStoreId) {
   return removed;
 }
 
-// Cookies restored for a site must belong to that site: its host or a
-// subdomain (what getSiteCookies captures). The cookie domain also decides
-// the URL a cookie is written to, so a synced or imported session could
-// otherwise plant cookies on any granted site.
+// Cookies restored for a site must belong to that site: its host, a
+// subdomain or one of its parent domains (what getSiteCookies captures). The
+// cookie domain also decides the URL a cookie is written to, so a synced or
+// imported session could otherwise plant cookies on any granted site.
 function cookieBelongsToHost(cookie, host) {
   const siteHost = String(host || "").toLowerCase();
-  const cookieHost = String(cookie?.domain || "")
-    .replace(/^\./, "")
-    .toLowerCase();
+  const cookieHost = cookieDomainOf(cookie);
   return Boolean(
     siteHost &&
       cookieHost &&
-      (cookieHost === siteHost || cookieHost.endsWith(`.${siteHost}`)),
+      (cookieHost.endsWith(`.${siteHost}`) ||
+        siteCookieDomains(siteHost).includes(cookieHost)),
   );
 }
 

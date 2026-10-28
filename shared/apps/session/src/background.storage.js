@@ -1,7 +1,10 @@
+// Web storage is read and written from the isolated world: it sees the same
+// localStorage and sessionStorage as the page, but page scripts cannot patch
+// the Storage methods it calls.
 async function getWebStorageSnapshot(tabId) {
   const [result] = await chrome.scripting.executeScript({
     target: { tabId },
-    world: "MAIN",
+    world: "ISOLATED",
     func: snapshotWebStorage,
   });
   return result?.result || { localStorage: {}, sessionStorage: {} };
@@ -10,7 +13,7 @@ async function getWebStorageSnapshot(tabId) {
 async function restoreWebStorageSnapshot(tabId, snapshot) {
   const [result] = await chrome.scripting.executeScript({
     target: { tabId },
-    world: "MAIN",
+    world: "ISOLATED",
     func: restoreWebStorage,
     args: [snapshot],
   });

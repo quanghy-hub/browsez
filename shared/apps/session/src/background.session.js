@@ -1,3 +1,8 @@
+// The login a Switch replaced, per site, so one that was never saved to a
+// slot can be put back. Kept in memory-only session storage: it holds live
+// cookies and is gone when the browser restarts.
+const SWITCH_BACKUPS_KEY = "sessionSwitchBackups";
+
 async function getActiveTabInfo() {
   const tab = await getActiveTab();
   const urlInfo = normalizeSiteInput(tab?.url);
@@ -8,7 +13,42 @@ async function getActiveTabInfo() {
     url: tab?.url || "",
     normalized: urlInfo,
     site,
+    switchBackup: site ? await getSwitchBackupInfo(site.id) : null,
   };
+}
+
+async function getSwitchBackups() {
+  const stored = await chrome.storage.session.get(SWITCH_BACKUPS_KEY);
+  const value = stored?.[SWITCH_BACKUPS_KEY];
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value
+    : {};
+}
+
+async function getSwitchBackupInfo(siteId) {
+  const backup = (await getSwitchBackups())[siteId];
+  return backup
+    ? { savedAt: backup.updatedAt, cookies: backup.cookies.length }
+    : null;
+}
+
+async function rememberSwitchBackup(siteId, cookies, webStorage, activeSlot) {
+  const backup = normalizeSession(
+    {
+      name: "Before switch",
+      updatedAt: Date.now(),
+      cookies: cookies.map(snapshotCookie),
+      localStorage: webStorage?.localStorage,
+      sessionStorage: webStorage?.sessionStorage,
+    },
+    0,
+  );
+  if (!sessionHasData(backup)) {
+    return;
+  }
+  const backups = await getSwitchBackups();
+  backups[siteId] = { ...backup, activeSlot };
+  await chrome.storage.session.set({ [SWITCH_BACKUPS_KEY]: backups });
 }
 
 async function addSite(input) {
@@ -50,6 +90,19 @@ async function removeSite(siteId) {
   return setState(state);
 }
 
+// Undo for removeSite: puts the removed site back where it was.
+async function restoreSite(site, index) {
+  const state = await getState();
+  if (!site?.host || state.sites.some((item) => item.id === site.id || item.host === site.host)) {
+    return state;
+  }
+  const insertAt = Number.isInteger(index)
+    ? Math.min(Math.max(index, 0), state.sites.length)
+    : state.sites.length;
+  state.sites.splice(insertAt, 0, site);
+  return setState(state);
+}
+
 async function addSession(siteId) {
   const state = await getState();
   const site = state.sites.find((item) => item.id === siteId);
@@ -88,6 +141,18 @@ async function restoreSession(siteId, slot, session, activeSlot) {
     : site.sessions.length;
   site.sessions.splice(insertAt, 0, normalizeSession(session, insertAt));
   renumberDefaultSessionNames(site.sessions);
+  site.activeSlot =
+    activeSlot === null || activeSlot === undefined
+      ? null
+      : normalizeActiveSlot(Number(activeSlot), site.sessions.length);
+  return setState(state);
+}
+
+// Undo for saveSession: puts the slot's previous contents back.
+async function replaceSession(siteId, slot, session, activeSlot) {
+  const state = await getState();
+  const { site, index } = getSiteAndSlot(state, siteId, slot);
+  site.sessions[index] = normalizeSession(session, index);
   site.activeSlot =
     activeSlot === null || activeSlot === undefined
       ? null
@@ -141,16 +206,52 @@ async function applySession(siteId, slot, targetMode = "normal") {
   }
 
   const session = site.sessions[index];
-  const hasStorage =
-    Object.keys(session.localStorage).length ||
-    Object.keys(session.sessionStorage).length;
-  if (!session.cookies.length && !hasStorage) {
+  if (!sessionHasData(session)) {
     throw new Error("This session slot has no saved session data.");
   }
 
+  const result = await switchTabSession(site, session, tab, mode);
+  site.activeSlot = index;
+  const nextState = await setState(state);
+  return { state: nextState, ...result };
+}
+
+// Puts back the login the last Switch on this site replaced. Restoring
+// backs up the login it replaces in turn, so it can be toggled back.
+async function restoreSwitchBackup(siteId) {
+  const backup = (await getSwitchBackups())[siteId];
+  if (!backup) {
+    throw new Error("There is no login from before a switch to restore.");
+  }
+  const tab = await getActiveTab();
+  const state = await getState();
+  const site = state.sites.find((item) => item.id === siteId);
+  if (!site) {
+    throw new Error("Configured site was not found.");
+  }
+  ensureTabMatchesSite(tab, site);
+  const result = await switchTabSession(site, backup, tab, "current");
+  site.activeSlot = normalizeActiveSlot(backup.activeSlot, site.sessions.length);
+  const nextState = await setState(state);
+  return { state: nextState, ...result };
+}
+
+async function switchTabSession(site, session, tab, mode) {
   const targetTab = mode === "current" ? tab : await createSessionTab(mode);
   const storeId = await getCookieStoreIdForTab(targetTab.id);
   const currentCookies = await getSiteCookies(site, storeId);
+  // Web storage is per origin, so the source tab holds what a normal tab
+  // replaces too; a new incognito window starts empty.
+  const currentStorage =
+    mode === "incognito"
+      ? null
+      : await getWebStorageSnapshot(tab.id).catch(() => null);
+  await rememberSwitchBackup(
+    site.id,
+    currentCookies,
+    currentStorage,
+    site.activeSlot,
+  );
   let restored;
   try {
     await removeCookies(currentCookies, storeId);
@@ -174,8 +275,6 @@ async function applySession(siteId, slot, targetMode = "normal") {
     localStorage: session.localStorage,
     sessionStorage: session.sessionStorage,
   });
-  site.activeSlot = index;
-  const nextState = await setState(state);
   const needsReload =
     mode === "current"
       ? restored ||
@@ -187,11 +286,11 @@ async function applySession(siteId, slot, targetMode = "normal") {
   }
 
   return {
-    state: nextState,
     tabId: targetTab.id,
     mode,
     restored,
     restoredStorage,
+    switchBackup: await getSwitchBackupInfo(site.id),
   };
 }
 

@@ -1,6 +1,6 @@
 export default [
   // Kit copies (symlinks before; ESLint never traversed them). Kept out of lint scope.
-  { ignores: ["src/shared/**", "worker/**"] },
+  { ignores: ["src/shared/**"] },
   {
     files: ["src/**/*.js"],
     languageOptions: {
@@ -224,7 +224,26 @@ export default [
         refreshCryptoStatus: "writable",
         ensureAudioContentScript: "writable",
         maybeInjectPacsScripts: "writable",
-        queueStateMutation: "writable"
+        queueStateMutation: "writable",
+        AbortController: "readonly",
+        navigator: "readonly",
+        // Shared across files (classic scripts)
+        siteCookieDomains: "writable",
+        sitePermissionOrigins: "writable",
+        restoreSite: "writable",
+        replaceSession: "writable",
+        restoreSwitchBackup: "writable",
+        cloudflareRestoreBackup: "writable",
+        fetchCloudflareBackup: "writable",
+        syncOnPopupOpen: "writable",
+        findActiveSite: "writable",
+        restoreCloudBackup: "writable",
+        restorePreviousLogin: "writable",
+        syncRestoreA: "writable",
+        syncRestoreB: "writable",
+        switchBackupRow: "writable",
+        switchBackupLabel: "writable",
+        restoreSwitchBackupBtn: "writable"
       }
     },
     rules: {
@@ -232,33 +251,6 @@ export default [
       "no-unused-vars": "off",
       "no-duplicate-case": "error",
       "no-unreachable": "error"
-    }
-  },
-  {
-    files: ["worker/src/**/*.js"],
-    languageOptions: {
-      ecmaVersion: "latest",
-      sourceType: "module",
-      globals: {
-        Response: "readonly",
-        Request: "readonly",
-        URL: "readonly",
-        Date: "readonly",
-        Number: "readonly",
-        String: "readonly",
-        Object: "readonly",
-        Error: "readonly",
-        JSON: "readonly",
-        console: "readonly",
-        TextEncoder: "readonly",
-        crypto: "readonly",
-        btoa: "readonly",
-        atob: "readonly"
-      }
-    },
-    rules: {
-      "no-undef": "error",
-      "no-unused-vars": "off"
     }
   },
   {
@@ -290,7 +282,8 @@ export default [
         TextEncoder: "readonly",
         TextDecoder: "readonly",
         btoa: "readonly",
-        atob: "readonly"
+        atob: "readonly",
+        AbortController: "readonly"
       }
     },
     rules: {

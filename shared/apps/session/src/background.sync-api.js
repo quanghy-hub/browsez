@@ -4,17 +4,51 @@ const sanitizeToken = typeof globalThis.sanitizeHeaderValue === "function"
   ? globalThis.sanitizeHeaderValue
   : (val) => String(val || "").trim();
 
+// Sync runs in the same queue as Save and Switch, so a request that never
+// answers must not hold them up.
+const SYNC_REQUEST_TIMEOUT_MS = 20000;
+
+async function syncFetch(workerUrl, apiCode, path, options = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), SYNC_REQUEST_TIMEOUT_MS);
+  try {
+    return await fetch(`${workerUrl.replace(/\/+$/, "")}/sync/${SYNC_APP_ID}/${path}`, {
+      ...options,
+      headers: {
+        Authorization: "Bearer " + sanitizeToken(apiCode),
+        "Content-Type": "application/json",
+      },
+      signal: controller.signal,
+    });
+  } catch (error) {
+    if (error?.name === "AbortError") {
+      throw new Error("The sync Worker did not answer in time.");
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function fetchCloudflareState(workerUrl, apiCode) {
-  const token = sanitizeToken(apiCode);
-  const endpoint = `${workerUrl.replace(/\/+$/, "")}/sync/${SYNC_APP_ID}/state`;
-  const res = await fetch(endpoint, {
+  const res = await syncFetch(workerUrl, apiCode, "state", { method: "GET" });
+
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}: ${res.statusText}`);
+  }
+
+  return res.json();
+}
+
+// Backup a (daily) or b (the state before a recent write), kept by the Worker.
+async function fetchCloudflareBackup(workerUrl, apiCode, slot) {
+  const res = await syncFetch(workerUrl, apiCode, `backup/${slot}`, {
     method: "GET",
-    headers: {
-      Authorization: "Bearer " + token,
-      "Content-Type": "application/json",
-    },
   });
 
+  if (res.status === 404) {
+    throw new Error(`The Worker has no backup ${slot.toUpperCase()} yet.`);
+  }
   if (!res.ok) {
     throw new Error(`HTTP ${res.status}: ${res.statusText}`);
   }
@@ -37,14 +71,8 @@ async function putCloudflareProfile(
     profile,
   };
 
-  const token = sanitizeToken(apiCode);
-  const endpoint = `${workerUrl.replace(/\/+$/, "")}/sync/${SYNC_APP_ID}/state`;
-  const res = await fetch(endpoint, {
+  const res = await syncFetch(workerUrl, apiCode, "state", {
     method: "PUT",
-    headers: {
-      Authorization: "Bearer " + token,
-      "Content-Type": "application/json",
-    },
     body: JSON.stringify(payload),
   });
 

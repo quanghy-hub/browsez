@@ -26,17 +26,22 @@ if (typeof importScripts === "function") {
 const MUTATING_COMMANDS = new Set([
   "addSite",
   "removeSite",
+  "restoreSite",
   "addSession",
   "removeSession",
   "restoreSession",
   "renameSession",
+  "replaceSession",
   "saveSession",
   "applySession",
+  "restoreSwitchBackup",
   "setPacsViewerTabsEnabled",
   "switchProfile",
   "cloudflareVerify",
   "cloudflarePull",
   "cloudflarePush",
+  "cloudflareRestoreBackup",
+  "syncOnOpen",
 ]);
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -53,6 +58,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     );
   return true;
 });
+
+// With the API code kept across restarts, pick up changes made on other
+// devices while this browser was closed.
+chrome.runtime.onStartup?.addListener(() => scheduleAutoSync());
 
 async function handleMessage(message, sender) {
   switch (message?.type) {
@@ -72,6 +81,8 @@ async function handleMessage(message, sender) {
       return addSite(message.input);
     case "removeSite":
       return removeSite(message.siteId);
+    case "restoreSite":
+      return restoreSite(message.site, message.index);
     case "addSession":
       return addSession(message.siteId);
     case "removeSession":
@@ -85,10 +96,19 @@ async function handleMessage(message, sender) {
       );
     case "renameSession":
       return renameSession(message.siteId, message.slot, message.name);
+    case "replaceSession":
+      return replaceSession(
+        message.siteId,
+        message.slot,
+        message.session,
+        message.activeSlot,
+      );
     case "saveSession":
       return saveSession(message.siteId, message.slot);
     case "applySession":
       return applySession(message.siteId, message.slot, message.targetMode);
+    case "restoreSwitchBackup":
+      return restoreSwitchBackup(message.siteId);
     case "getPacsViewerConfig":
       return getPacsViewerConfig(
         message.pageUrl || sender?.url || sender?.tab?.url || "",
@@ -111,6 +131,15 @@ async function handleMessage(message, sender) {
         message.apiCode,
         message.force === true,
       );
+    case "cloudflareRestoreBackup":
+      return cloudflareRestoreBackup(
+        message.workerUrl,
+        message.apiCode,
+        message.slot,
+        message.confirm === true,
+      );
+    case "syncOnOpen":
+      return syncOnPopupOpen();
     case "getActiveProfileId":
       return getActiveProfileId();
     case "getSyncCryptoState":

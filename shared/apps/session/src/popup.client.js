@@ -9,23 +9,21 @@ async function send(type, payload = {}) {
   return response.data;
 }
 
-async function ensureSitePermission(input) {
+// Asks for the site's host and its parent domains in one prompt (login
+// cookies often live on the parent). With `optional`, a refusal is not an
+// error: the site keeps working with the access it already has.
+async function ensureSitePermission(input, { optional = false } = {}) {
   const normalized = normalizeSiteInput(input);
   if (!normalized) {
     throw new Error("Active tab is not an http or https page.");
   }
-  const origins = globalThis.BrowsezUrl?.permissionOriginsForHost
-    ? globalThis.BrowsezUrl.permissionOriginsForHost(normalized.host)
-    : [
-        `http://${normalized.host}/*`,
-        `https://${normalized.host}/*`,
-      ];
+  const origins = sitePermissionOrigins(normalized.host);
   const hasPermission = await chrome.permissions.contains({ origins });
   if (hasPermission) {
     return;
   }
   const granted = await chrome.permissions.request({ origins });
-  if (!granted) {
+  if (!granted && !optional) {
     throw new Error("Site permission was not granted.");
   }
 }

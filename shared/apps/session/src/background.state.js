@@ -128,6 +128,15 @@ function normalizeSession(session, index) {
   };
 }
 
+// Takes a normalized session.
+function sessionHasData(session) {
+  return Boolean(
+    session.cookies.length ||
+      Object.keys(session.localStorage).length ||
+      Object.keys(session.sessionStorage).length,
+  );
+}
+
 function normalizeStorageSnapshot(snapshot) {
   return snapshot && typeof snapshot === "object" && !Array.isArray(snapshot)
     ? snapshot

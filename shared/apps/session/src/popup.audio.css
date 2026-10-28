@@ -103,6 +103,27 @@
   padding: 4px;
 }
 
+/* Bigger touch targets on Android. */
+html.is-android .audio-volume-control input[type="range"]::-webkit-slider-thumb {
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+  height: 20px;
+  margin-top: -8px;
+  width: 20px;
+}
+
+html.is-android .audio-volume-control input[type="range"]::-moz-range-thumb {
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+  height: 20px;
+  width: 20px;
+}
+
+html.is-android .audio-icon-button {
+  cursor: pointer;
+  min-height: 32px;
+  min-width: 32px;
+  touch-action: manipulation;
+}
+
 .audio-icon-button:hover:not(:disabled),
 .audio-icon-button.active {
   color: var(--accent);

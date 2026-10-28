@@ -222,8 +222,14 @@ async function syncTabAudioState(tabId, url) {
   if (!normalized) {
     return;
   }
-  await ensureAudioContentScript(tabId);
   const state = await readAudioVolumeState(tabId, normalized.host);
+  if (state.effectiveVolume === AUDIO_DEFAULT_VOLUME && !state.hasTabOverride) {
+    // A page at normal volume needs no script; only a capture left over
+    // from a boosted page in this tab has to be released.
+    await applyAudioCapture(state).catch(() => {});
+    return;
+  }
+  await ensureAudioContentScript(tabId);
   await notifyContentAudioState(state);
   await applyAudioCapture(state).catch(() => {});
 }

@@ -245,21 +245,149 @@ test("switchProfile switches profiles and isolates site states", async () => {
   assert.equal(state.sites[0].host, "mac-site.com");
 });
 
-test("getSyncApiCode retrieves from session storage and migrates legacy local storage token", async () => {
-  // Test local storage migration
+test("getSyncApiCode keeps the code in local storage and migrates the session-only copy", async () => {
   const harness = createSessionHarness({
-    localStore: { syncApiCode: "my-secret-token-123" },
-    sessionStore: {},
+    localStore: {},
+    sessionStore: { syncApiCode: "my-secret-token-123" },
   });
 
   const token = await harness.call("getSyncApiCode()");
   assert.equal(token, "my-secret-token-123");
-  assert.equal(harness.sessionStore.syncApiCode, "my-secret-token-123");
-  assert.equal(harness.localStore.syncApiCode, undefined);
+  assert.equal(harness.localStore.syncApiCode, "my-secret-token-123");
+  assert.equal(harness.sessionStore.syncApiCode, undefined);
 
-  // Test already migrated in session storage
+  // A browser restart clears session storage; the code is still there.
   const token2 = await harness.call("getSyncApiCode()");
   assert.equal(token2, "my-secret-token-123");
+});
+
+test("siteCookieDomains adds parent domains and stops at public suffixes", async () => {
+  const harness = createSessionHarness();
+  const domains = (host) =>
+    harness.call(`siteCookieDomains(${JSON.stringify(host)})`).join(" ");
+  assert.equal(domains("www.example.com"), "www.example.com example.com");
+  assert.equal(domains("mail.google.com"), "mail.google.com google.com");
+  assert.equal(
+    domains("a.b.example.co.uk"),
+    "a.b.example.co.uk b.example.co.uk example.co.uk",
+  );
+  assert.equal(domains("pacs.benhvien.gov.vn"), "pacs.benhvien.gov.vn benhvien.gov.vn");
+  assert.equal(domains("user.github.io"), "user.github.io");
+  assert.equal(domains("example.com"), "example.com");
+  assert.equal(domains("113.161.160.233"), "113.161.160.233");
+  assert.equal(domains("localhost"), "localhost");
+});
+
+test("saveSession captures the login cookie the parent domain holds", async () => {
+  const cookie = (name, domain, hostOnly) => ({
+    name,
+    value: `${name}-value`,
+    domain,
+    hostOnly,
+    path: "/",
+    secure: true,
+    httpOnly: true,
+  });
+  const harness = createSessionHarness({
+    url: "https://www.example.com/feed",
+    cookies: [
+      cookie("pref", "www.example.com", true),
+      cookie("auth", ".example.com", false),
+      // Sent only to its own host, not to www.
+      cookie("root_only", "example.com", true),
+      cookie("other_app", "shop.example.com", true),
+    ],
+  });
+
+  const added = await harness.call("addSite('https://www.example.com/feed')");
+  const saved = await harness.call(`saveSession('${added.site.id}', 0)`);
+  const site = saved.state.sites.find((item) => item.id === added.site.id);
+  assert.deepEqual(
+    Array.from(site.sessions[0].cookies, (item) => item.name).sort(),
+    ["auth", "pref"],
+  );
+  assert.equal(
+    harness.call("cookieBelongsToHost({ domain: '.example.com' }, 'www.example.com')"),
+    true,
+  );
+  assert.equal(
+    harness.call("cookieBelongsToHost({ domain: '.co.uk' }, 'www.example.co.uk')"),
+    false,
+  );
+});
+
+test("a Switch keeps the login it replaced so it can be put back", async () => {
+  const login = (value) => ({
+    name: "sid",
+    value,
+    domain: "example.com",
+    path: "/",
+    secure: true,
+    httpOnly: true,
+  });
+  const harness = createSessionHarness({ cookies: [login("account-a")] });
+  const added = await harness.call("addSite('https://example.com')");
+  const siteId = added.site.id;
+  await harness.call(`saveSession('${siteId}', 0)`);
+
+  // The user logs in as someone else and never saves that login.
+  harness.cookiesList.splice(0, harness.cookiesList.length, login("unsaved-c"));
+  const switched = await harness.call(`applySession('${siteId}', 0, 'current')`);
+  assert.equal(switched.switchBackup.cookies, 1);
+  assert.deepEqual(harness.cookiesList.map((item) => item.value), ["account-a"]);
+
+  const info = await harness.call("getActiveTabInfo()");
+  assert.equal(info.switchBackup.cookies, 1);
+
+  const restored = await harness.call(`restoreSwitchBackup('${siteId}')`);
+  assert.equal(restored.restored, 1);
+  assert.deepEqual(harness.cookiesList.map((item) => item.value), ["unsaved-c"]);
+});
+
+test("removing a site and saving over a slot can both be undone", async () => {
+  const harness = createSessionHarness({
+    cookies: [
+      { name: "sid", value: "new", domain: "example.com", path: "/", secure: true },
+    ],
+  });
+  const first = await harness.call("addSite('https://example.com')");
+  await harness.call("addSite('https://second.example')");
+  const site = structuredClone(first.site);
+  site.sessions[0] = {
+    name: "Work",
+    updatedAt: 1,
+    cookies: [{ name: "sid", value: "old", domain: "example.com" }],
+    localStorage: {},
+    sessionStorage: {},
+  };
+  harness.context.__site = site;
+  await harness.call("getState().then((s) => { s.sites[0] = globalThis.__site; return setState(s); })");
+
+  let state = await harness.call(`removeSite('${site.id}')`);
+  assert.equal(state.sites.length, 1);
+  state = await harness.call(`restoreSite(globalThis.__site, 0)`);
+  assert.deepEqual(Array.from(state.sites, (item) => item.host), ["example.com", "second.example"]);
+  state = await harness.call(`restoreSite(globalThis.__site, 0)`);
+  assert.equal(state.sites.length, 2, "a second undo does not duplicate the site");
+
+  const previous = structuredClone(site.sessions[0]);
+  await harness.call(`saveSession('${site.id}', 0)`);
+  harness.context.__previous = previous;
+  state = await harness.call(`replaceSession('${site.id}', 0, globalThis.__previous, null)`);
+  assert.equal(state.sites[0].sessions[0].name, "Work");
+  assert.equal(state.sites[0].sessions[0].cookies[0].value, "old");
+  assert.equal(state.sites[0].activeSlot, null);
+});
+
+test("Android browsers default to the mobile profile", async () => {
+  const android = createSessionHarness({
+    navigator: { userAgent: "Mozilla/5.0 (Linux; Android 14) Chrome/130.0 Mobile" },
+  });
+  assert.equal(await android.call("getActiveProfileId()"), "mobile");
+  const desktop = createSessionHarness({
+    navigator: { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/130.0" },
+  });
+  assert.equal(await desktop.call("getActiveProfileId()"), "macos");
 });
 
 function createSessionHarness(options = {}) {
@@ -416,12 +544,14 @@ function createSessionHarness(options = {}) {
     },
     console,
     crypto,
+    navigator: options.navigator,
   });
 
   vm.runInContext(sessionSources, context);
 
   return {
     call: (expression) => vm.runInContext(expression, context),
+    context,
     localStore,
     sessionStore,
     cookiesList,
