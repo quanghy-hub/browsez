@@ -1,4 +1,13 @@
 import { createDialogFocus } from './dialog-focus.js';
+import { isFirefox } from './platform.js';
+
+// Firefox grants host permissions only on request; without them it cannot read favicon bytes to
+// cache them offline. Chromium grants them at install, so the button never shows there.
+const FAVICON_ORIGINS = [
+  'https://www.google.com/*',
+  'https://*.gstatic.com/*',
+  'https://icons.duckduckgo.com/*'
+];
 
 export function createSettingsController({
   applySettings,
@@ -12,6 +21,8 @@ export function createSettingsController({
 }) {
   const {
     cleanupFaviconsBtn,
+    faviconPermHint,
+    grantFaviconPermsBtn,
     settingIconSize,
     settingIconSizeVal,
     settingsBtn,
@@ -26,6 +37,20 @@ export function createSettingsController({
   }
 
   const dialogFocus = createDialogFocus(settingsOverlay);
+  const permissionsApi = () => (typeof browser !== 'undefined' ? browser : chrome)?.permissions;
+
+  function showFaviconPermissionPrompt(visible) {
+    grantFaviconPermsBtn?.classList.toggle('hidden', !visible);
+    faviconPermHint?.classList.toggle('hidden', !visible);
+  }
+
+  function checkFaviconPermissions() {
+    const api = permissionsApi();
+    if (!isFirefox() || !grantFaviconPermsBtn || !api?.contains) return;
+    Promise.resolve(api.contains({ origins: FAVICON_ORIGINS }))
+      .then((granted) => showFaviconPermissionPrompt(!granted))
+      .catch(() => {});
+  }
 
   function isOpen() {
     return !settingsOverlay.classList.contains('hidden');
@@ -37,6 +62,7 @@ export function createSettingsController({
     settingsOverlay.querySelector('[role="dialog"]')?.focus();
     refreshControls();
     loadSyncCredentials();
+    checkFaviconPermissions();
   }
 
   function close() {
@@ -63,6 +89,20 @@ export function createSettingsController({
   cleanupFaviconsBtn.addEventListener('click', () => {
     clearFaviconCache();
     render();
+  });
+
+  grantFaviconPermsBtn?.addEventListener('click', () => {
+    const api = permissionsApi();
+    if (!api?.request) return;
+    // Must run straight from the click (user gesture) for Firefox to show the prompt.
+    Promise.resolve(api.request({ origins: FAVICON_ORIGINS }))
+      .then((granted) => {
+        if (!granted) return;
+        showFaviconPermissionPrompt(false);
+        clearFaviconCache();
+        render();
+      })
+      .catch(() => {});
   });
 
   return { close, isOpen, refreshControls };

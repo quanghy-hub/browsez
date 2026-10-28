@@ -35,11 +35,11 @@ The custom new tab page is now active. Open a new tab to see it!
 
 ### 2. Set Up Cloud Sync (Cloudflare Worker)
 
-To enable syncing across multiple devices, deploy the Cloudflare Worker in the `worker/` folder:
+To enable syncing across multiple devices, deploy the shared Cloudflare Worker in the monorepo's `shared/worker/` folder (one Worker serves every Browsez extension):
 
 1. Navigate to the worker directory and install dependencies:
    ```bash
-   cd worker
+   cd shared/worker
    npm install
    ```
 2. Log in to your Cloudflare account:
@@ -73,9 +73,6 @@ To enable syncing across multiple devices, deploy the Cloudflare Worker in the `
 ├── manifest.json            # Manifest V3 configuration
 ├── scripts/                 # Build tooling (cross-platform zip packaging)
 ├── tests/                   # Native Node.js unit tests
-├── worker/                  # Cloudflare Worker codebase
-│   ├── src/                 # Worker logic, storage and normalizers
-│   └── wrangler.toml        # Cloudflare Wrangler configuration
 └── src/                     # Frontend codebase
     ├── popup/               # Toolbar action popup (opens the new tab page)
     ├── shared/              # Shared constants and utility functions
@@ -93,7 +90,7 @@ To enable syncing across multiple devices, deploy the Cloudflare Worker in the `
 
 ## Running Unit Tests
 
-The project includes unit tests for both the extension controllers/utilities and the worker R2 synchronizer using the native Node.js test runner. No external dependencies are needed.
+The project includes unit tests for both the extension controllers/utilities and the shared worker's R2 synchronizer (`shared/worker`) using the native Node.js test runner. No external dependencies are needed.
 
 To run the unit tests:
 

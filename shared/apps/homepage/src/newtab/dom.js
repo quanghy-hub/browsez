@@ -40,6 +40,8 @@ export function getDomRefs() {
     settingIconSize: document.getElementById('setting-icon-size'),
     settingIconSizeVal: document.getElementById('setting-icon-size-val'),
     cleanupFaviconsBtn: document.getElementById('cleanup-favicons'),
+    grantFaviconPermsBtn: document.getElementById('grant-favicon-perms'),
+    faviconPermHint: document.getElementById('favicon-perm-hint'),
     settingsClose: document.getElementById('settings-close'),
     syncWorkerUrlInput: document.getElementById('setting-sync-worker-url'),
     syncApiCodeInput: document.getElementById('setting-sync-api-code'),

@@ -10,6 +10,8 @@ export const STORAGE_KEYS = {
   syncReady: 'syncReady',
   syncRevision: 'syncRevision',
   syncPending: 'syncPending',
+  // Time of the last successful pull, so opening many new tabs does not re-download the state each time.
+  syncLastPullAt: 'syncLastPullAt',
   syncStatus: 'syncStatus',
   syncStatusType: 'syncStatusType',
   syncVerifyStatus: 'syncVerifyStatus',

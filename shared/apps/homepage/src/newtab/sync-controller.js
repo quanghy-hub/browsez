@@ -2,11 +2,13 @@ import {
   bindSyncCredentialInputs,
   getSyncSettings,
   isValidWorkerUrl,
+  loadSyncLastPullAt,
   loadSyncPending,
   loadSyncReady,
   loadSavedSyncCredentials,
   loadSavedSyncRevision,
   loadSavedSyncStatuses,
+  saveSyncLastPullAt,
   saveSyncPending,
   saveSyncReady,
   saveSyncRevision,
@@ -27,6 +29,11 @@ import {
 export const AUTO_RESTORE_INTERVAL_MS = 60 * 1000;
 const VISIBLE_PULL_MIN_MS = 5 * 1000;
 const CONFLICT_RETRY_MS = 3 * 1000;
+// A new tab skips its startup pull when any tab pulled this recently (and nothing is pending).
+export const STARTUP_PULL_MIN_MS = 15 * 1000;
+// Restore replaces data on every device: the first click shows what the backup holds, a second
+// click within this window restores it.
+export const RESTORE_CONFIRM_MS = 8 * 1000;
 
 export function createSyncController({
   applyImportedState,
@@ -175,12 +182,13 @@ export function createSyncController({
   // Restore replaces local state with the backup (no merge), so deleting a
   // link after the backup and restoring brings it back, and links/groups added
   // since the backup go away — locally, in the cloud and on other devices.
-  async function restoreFromBackup(slot) {
+  async function restoreFromBackup(slot, prefetchedSnapshot = null) {
     const label = slot === 'a' ? 'A' : 'B';
     setSyncStatus(`Restoring backup ${label}...`);
 
     const config = getSyncSettings(dom);
-    const snapshot = await pullCloudflareBackup(config.workerUrl, config.apiCode, slot);
+    const snapshot =
+      prefetchedSnapshot || (await pullCloudflareBackup(config.workerUrl, config.apiCode, slot));
     const cloud = await pullCloudflareState(config.workerUrl, config.apiCode);
 
     clearTimeout(autoSyncTimer);
@@ -280,6 +288,7 @@ export function createSyncController({
       const remoteRevision = Number.isSafeInteger(remote?.revision) ? remote.revision : 0;
       const localRevision = Number.isSafeInteger(getRevision()) ? getRevision() : 0;
 
+      saveSyncLastPullAt();
       if (remoteRevision <= localRevision) return false;
 
       applyRemoteState(remote);
@@ -305,6 +314,10 @@ export function createSyncController({
     if (!config.workerUrl || !config.apiCode) {
       return false;
     }
+    if (options?.startup === true && syncReady && !hasUnpushedChanges()) {
+      const lastPullAt = await loadSyncLastPullAt();
+      if (Date.now() - lastPullAt < STARTUP_PULL_MIN_MS) return true;
+    }
 
     isBootstrapping = true;
     try {
@@ -313,6 +326,7 @@ export function createSyncController({
       await flushPendingPush();
 
       const remote = await pullCloudflareState(config.workerUrl, config.apiCode);
+      saveSyncLastPullAt();
       const remoteRevision = Number.isSafeInteger(remote?.revision) ? remote.revision : 0;
       const localRevision = Number.isSafeInteger(getRevision()) ? getRevision() : 0;
 
@@ -455,27 +469,65 @@ export function createSyncController({
       }
     });
 
-    dom.syncRestoreA?.addEventListener('click', async () => {
-      dom.syncRestoreA.disabled = true;
-      try {
-        await restoreFromBackup('a');
-      } catch (err) {
-        setSyncStatus('✗ Restore A error: ' + err.message, 'err');
-      } finally {
-        dom.syncRestoreA.disabled = false;
-      }
+    if (dom.syncPush) dom.syncPush.title = 'Copy the current cloud data into backup A now';
+    if (dom.syncRestoreA) dom.syncRestoreA.title = 'Daily backup (made around 01:00)';
+    if (dom.syncRestoreB) {
+      dom.syncRestoreB.title =
+        'Data from before your latest changes (refreshed at most once an hour)';
+    }
+    [
+      ['a', dom.syncRestoreA],
+      ['b', dom.syncRestoreB]
+    ].forEach(([slot, button]) => {
+      button?.addEventListener('click', async () => {
+        button.disabled = true;
+        try {
+          await onRestoreClick(slot, button);
+        } catch (err) {
+          disarmRestore();
+          setSyncStatus(`✗ Restore ${slot.toUpperCase()} error: ` + err.message, 'err');
+        } finally {
+          button.disabled = false;
+        }
+      });
     });
+  }
 
-    dom.syncRestoreB?.addEventListener('click', async () => {
-      dom.syncRestoreB.disabled = true;
-      try {
-        await restoreFromBackup('b');
-      } catch (err) {
-        setSyncStatus('✗ Restore B error: ' + err.message, 'err');
-      } finally {
-        dom.syncRestoreB.disabled = false;
-      }
-    });
+  let armedRestore = null;
+
+  function disarmRestore() {
+    if (!armedRestore) return;
+    clearTimeout(armedRestore.timer);
+    armedRestore.button.textContent = armedRestore.label;
+    armedRestore = null;
+  }
+
+  // First click: fetch the backup and say what it holds. Second click (same slot, in time): restore it.
+  async function onRestoreClick(slot, button) {
+    if (armedRestore?.slot === slot) {
+      const { snapshot } = armedRestore;
+      disarmRestore();
+      await restoreFromBackup(slot, snapshot);
+      return;
+    }
+    disarmRestore();
+    const config = getSyncSettings(dom);
+    const snapshot = await pullCloudflareBackup(config.workerUrl, config.apiCode, slot);
+    const label = slot.toUpperCase();
+    const savedAt = Date.parse(snapshot?.backupUpdatedAt || '');
+    const when = Number.isFinite(savedAt) ? formatSyncStamp(new Date(savedAt)) : 'an unknown time';
+    const linkCount = Array.isArray(snapshot?.links) ? snapshot.links.length : 0;
+    armedRestore = {
+      slot,
+      snapshot,
+      button,
+      label: button.textContent,
+      timer: setTimeout(disarmRestore, RESTORE_CONFIRM_MS)
+    };
+    button.textContent = `Confirm ${label}?`;
+    setSyncStatus(
+      `Backup ${label} is from ${when} (${linkCount} links) and replaces the links on every device. Click "Confirm ${label}?" to restore.`
+    );
   }
 
   return {

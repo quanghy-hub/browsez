@@ -253,7 +253,7 @@ test('a write that loses the ETag race is a 409 and never reaches backup b', asy
   );
   assert.equal(res.status, 409);
   assert.doesNotMatch(bucket.store.get(STATE_KEY).value, /bG9zZXI=/);
-  assert.doesNotMatch(bucket.store.get(BACKUP_B_KEY).value, /bG9zZXI=/);
+  assert.doesNotMatch(bucket.store.get(BACKUP_B_KEY)?.value || '', /bG9zZXI=/);
 });
 
 test('the very first write is guarded too (If-None-Match: *)', async () => {
@@ -439,7 +439,7 @@ test('a group deleted and later re-created stays alive', async () => {
   const deletedAgain = await put({
     groups: { list: ['Home'] },
     deletedGroupsMap: { Work: now },
-    groupsCreatedMap: { Ancient: now - 31 * 24 * 60 * 60 * 1000 }
+    groupsCreatedMap: { Ancient: now - 91 * 24 * 60 * 60 * 1000 }
   });
   assert.deepEqual(deletedAgain.groups.list, ['Home']);
   assert.equal('Ancient' in deletedAgain.groupsCreatedMap, false);
@@ -463,7 +463,7 @@ test('a thrown R2 precondition failure is a 409 and leaves backup b alone', asyn
   const bucket = createMockBucket();
   const env = { SYNC_API_KEY: 'secret-key', EXTENSION_BUCKET: bucket };
   assert.equal((await worker.fetch(authed('/sync/session-switcher/state', { method: 'PUT', body: encryptedPut(null) }), env)).status, 200);
-  const before = bucket.store.get(BACKUP_B_KEY).value;
+  const before = bucket.store.get(BACKUP_B_KEY)?.value;
 
   const throwingBucket = {
     ...bucket,
@@ -481,7 +481,7 @@ test('a thrown R2 precondition failure is a 409 and leaves backup b alone', asyn
     { ...env, EXTENSION_BUCKET: throwingBucket }
   );
   assert.equal(res.status, 409);
-  assert.equal(bucket.store.get(BACKUP_B_KEY).value, before);
+  assert.equal(bucket.store.get(BACKUP_B_KEY)?.value, before);
 });
 
 test('storage errors that were not raised on purpose never reach the client', async () => {
@@ -497,4 +497,40 @@ test('storage errors that were not raised on purpose never reach the client', as
   );
   assert.equal(res.status, 500);
   assert.equal((await res.json()).error, 'Internal error');
+});
+
+test('a reordered group list pushed on the current revision is kept, never silently reverted', async () => {
+  const env = { SYNC_API_KEY: 'secret-key', EXTENSION_BUCKET: createMockBucket() };
+  const put = async (body) =>
+    (await worker.fetch(authed('/sync/homepage/state', { method: 'PUT', body }), env)).json();
+
+  const first = await put({ groups: { list: ['G', 'H', 'K'] } });
+  const reordered = await put({ baseRevision: first.revision, groups: { list: ['G', 'K', 'H'] } });
+  assert.deepEqual(reordered.groups.list, ['G', 'K', 'H']);
+
+  // Without a base revision the newer order clock decides; groups only one side knows are kept.
+  const older = await put({ groups: { list: ['H', 'G', 'X'], orderUpdatedAt: 5 } });
+  assert.deepEqual(older.groups.list, ['H', 'G', 'X', 'K']);
+  const stale = await put({ groups: { list: ['K', 'G', 'H'], orderUpdatedAt: 1 } });
+  assert.deepEqual(stale.groups.list, ['H', 'G', 'X', 'K'], 'an older order does not win');
+});
+
+test('backup b holds the state from before a write and is refreshed at most hourly', async () => {
+  const bucket = createMockBucket();
+  const env = { SYNC_API_KEY: 'secret-key', EXTENSION_BUCKET: bucket };
+  const put = async (body) =>
+    (await worker.fetch(authed('/sync/homepage/state', { method: 'PUT', body }), env)).json();
+  const backupB = () => JSON.parse(bucket.store.get('apps/homepage/backup-b.v1.json')?.value || 'null');
+
+  const one = await put({ groups: { list: ['Work', 'Home'] }, links: [{ _id: 'a' }] });
+  assert.equal(backupB(), null, 'nothing to back up before the first write');
+
+  // The accidental delete is pushed: b keeps the state from before it, not the deletion itself.
+  const two = await put({ baseRevision: one.revision, groups: { list: ['Home'] }, links: [], deletedGroupsMap: { Work: Date.now() } });
+  assert.equal(backupB().revision, one.revision);
+  assert.deepEqual(backupB().groups.list, ['Work', 'Home']);
+
+  // Further writes within the hour do not overwrite b.
+  await put({ baseRevision: two.revision, groups: { list: ['Home', 'New'] } });
+  assert.equal(backupB().revision, one.revision);
 });

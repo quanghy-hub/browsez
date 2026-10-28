@@ -23,6 +23,7 @@
     "incognito": "spanning",
     "permissions": [
       "storage",
+      "unlimitedStorage",
       "tabs"
     ]
   },

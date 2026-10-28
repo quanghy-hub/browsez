@@ -246,3 +246,20 @@
 .modal:focus {
   outline: none;
 }
+
+/* ===== Android: modals fit small screens and scroll on their own ===== */
+html.is-android .modal-overlay {
+  padding: 16px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+
+html.is-android .modal {
+  padding: 20px 24px;
+  width: min(360px, calc(100vw - 28px));
+  max-width: calc(100vw - 28px);
+  max-height: 88dvh;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}

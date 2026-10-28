@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { readState, writeState } from '../worker/src/storage.js';
 import { getBackupEndpoint, getStateEndpoint, normalizeWorkerUrl } from '../src/newtab/sync-api.js';
+import { importWorker } from './test-globals.mjs';
+
+const { readState, writeState } = await importWorker('storage.js');
 
 class MemoryBucket {
   constructor() {
@@ -37,7 +39,12 @@ test('worker stores the active profile and creates revisioned state', async () =
   assert.deepEqual(state.profiles.macbook.pinned, ['A']);
   assert.equal(state.profiles.macbook.settings.iconSize, 56);
   assert.equal((await readState(bucket, 'homepage')).links[0]._id, 'one');
-  assert.equal(bucket.objects.has('apps/homepage/backup-b.v1.json'), true);
+  // Backup b is the state from before a write, so the very first write has nothing to keep.
+  assert.equal(bucket.objects.has('apps/homepage/backup-b.v1.json'), false);
+  await writeState(bucket, 'homepage', { baseRevision: 1, groups: { list: ['A'] }, links: [] });
+  const backupB = JSON.parse(bucket.objects.get('apps/homepage/backup-b.v1.json'));
+  assert.equal(backupB.revision, 1);
+  assert.equal(backupB.links[0]._id, 'one');
 });
 
 test('worker rejects writes based on a stale revision', async () => {
@@ -50,7 +57,7 @@ test('worker rejects writes based on a stale revision', async () => {
   );
 });
 
-test('worker merges deletedMap tombstones and prunes entries older than 30 days', async () => {
+test('worker merges deletedMap tombstones and prunes entries older than 90 days', async () => {
   const bucket = new MemoryBucket();
   const now = Date.now();
 
@@ -75,8 +82,8 @@ test('worker merges deletedMap tombstones and prunes entries older than 30 days'
   assert.equal(updated.deletedMap.one, now);
   assert.equal(updated.deletedMap.two, now + 5);
 
-  // Tombstones older than 30 days are pruned
-  const stale = Date.now() - 31 * 24 * 60 * 60 * 1000;
+  // Tombstones older than 90 days are pruned
+  const stale = Date.now() - 91 * 24 * 60 * 60 * 1000;
   const pruned = await writeState(bucket, 'homepage', {
     baseRevision: 2,
     groups: { list: ['A'] },

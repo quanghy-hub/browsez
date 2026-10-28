@@ -208,3 +208,29 @@
 .segment-option:hover span {
   color: #e6edf3;
 }
+
+/* ===== Android: the settings panel fits small screens ===== */
+html.is-android .settings-modal {
+  width: min(430px, calc(100vw - 28px));
+  max-width: calc(100vw - 28px);
+  -webkit-overflow-scrolling: touch;
+}
+
+.favicon-cache-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.favicon-perms-btn {
+  width: auto;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.favicon-perm-hint {
+  font-size: 11px;
+  color: #8b949e;
+  margin-top: 6px;
+  line-height: 1.4;
+}

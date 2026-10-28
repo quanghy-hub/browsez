@@ -1,0 +1,16 @@
+/**
+ * Marks the page with the platform it runs on (`is-firefox`, `is-android`) so the
+ * shared CSS and scripts can carry the few platform differences instead of
+ * per-platform copies of whole files. Classic script, loaded before the modules.
+ */
+(() => {
+  'use strict';
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+  const isFirefox =
+    (typeof browser !== 'undefined' && typeof browser.runtime?.getBrowserInfo === 'function') ||
+    /\bFirefox\//.test(ua);
+  const isAndroid = /Android/i.test(ua);
+  const root = document.documentElement;
+  root.classList.toggle('is-firefox', isFirefox);
+  root.classList.toggle('is-android', isAndroid);
+})();

@@ -4,6 +4,7 @@ import { bindDragDrop } from './drag-drop.js';
 import { bindEditModeActivation } from './edit-mode.js';
 import { createHomeRenderer } from './home-renderer.js';
 import { createModalController } from './modal-controller.js';
+import { isAndroid, isFirefox } from './platform.js';
 import { resolveRecentPage } from './recent-page.js';
 import { createSettingsController } from './settings-controller.js';
 import { createSyncController } from './sync-controller.js';
@@ -34,6 +35,12 @@ import { createUndoBar } from './undo-bar.js';
   store.onRender = render;
   store.onRefreshSettings = refreshSettingsControls;
   store.onScheduleSync = scheduleAutoSync;
+  store.onSaveError = (message) => {
+    setQuickActionStatus(
+      `Could not save your changes (${message}). Free some browser storage, then try again.`,
+      'err'
+    );
+  };
 
   function refreshSettingsControls() {
     settingsController?.refreshControls();
@@ -68,12 +75,58 @@ import { createUndoBar } from './undo-bar.js';
     homeRenderer.applySettings();
   }
 
+  /* ========== ANDROID SYSTEM BACK GESTURE / BUTTON ========== */
+  // Each open overlay (modal, settings, edit mode) owns one history entry, so
+  // the system Back gesture closes the newest overlay instead of leaving the
+  // page. A programmatic close pops its entry with history.back(); the popstate
+  // that pop causes is skipped so it cannot close anything else. Android only:
+  // desktop browsers keep their normal Back behaviour.
+  const USE_BACK_ENTRIES = isAndroid();
+  const backEntries = { modal: false, settings: false, editMode: false };
+  let skippedPopstates = 0;
+
+  function pushBackEntry(kind) {
+    if (!USE_BACK_ENTRIES || backEntries[kind]) return;
+    try {
+      history.pushState({ browsezView: kind }, '');
+      backEntries[kind] = true;
+    } catch (_) {
+      // Not fatal: the overlay still works, Back just will not close it.
+    }
+  }
+
+  function popBackEntry(kind) {
+    if (!backEntries[kind]) return;
+    backEntries[kind] = false;
+    skippedPopstates += 1;
+    history.back();
+  }
+
+  window.addEventListener('popstate', () => {
+    if (skippedPopstates > 0) {
+      skippedPopstates -= 1;
+      return;
+    }
+    // A system Back press consumed the newest entry: close the newest overlay.
+    if (backEntries.modal) {
+      backEntries.modal = false;
+      modalController.closeModal();
+    } else if (backEntries.settings) {
+      backEntries.settings = false;
+      settingsController.close();
+    } else if (backEntries.editMode) {
+      backEntries.editMode = false;
+      exitEditMode();
+    }
+  });
+
   const settingsController = createSettingsController({
     applySettings,
     clearFaviconCache: () => store.clearFaviconCache(),
     dom,
     getSettings: () => store.settings,
     loadSyncCredentials: () => syncController.loadSavedCredentials(),
+    onClose: () => popBackEntry('settings'),
     render,
     saveData: () => store.saveData()
   });
@@ -95,25 +148,28 @@ import { createUndoBar } from './undo-bar.js';
 
   function enterEditMode() {
     if (store.isEditMode) return;
+    pushBackEntry('editMode');
     setEditMode(true);
     render();
   }
 
   function exitEditMode() {
     if (!store.isEditMode) return;
+    popBackEntry('editMode');
     setEditMode(false);
     render();
   }
 
   const modalController = createModalController({
     dom,
-    deleteGroup: (groupName) => store.deleteGroup(groupName),
+    deleteGroup: (groupName) => deleteGroupWithUndo(groupName),
     deleteLink: (linkId) => deleteLinkWithUndo(linkId),
     getGroups: () => store.groups,
     getLinks: () => store.links,
     getLinksForGroup: (groupName) => store.getLinksForGroup(groupName),
     getSelectedGroup: () => store.selectedGroup,
     normalizeGroupOrders: (...groupNames) => store.normalizeGroupOrders(...groupNames),
+    onClose: () => popBackEntry('modal'),
     recordCreatedGroups: (...groupNames) => store.recordCreatedGroups(...groupNames),
     recordDeletedGroups: (...groupNames) => store.recordDeletedGroups(...groupNames),
     renameGroupInProfiles: (oldName, newName) => store.renameGroupInProfiles(oldName, newName),
@@ -123,15 +179,25 @@ import { createUndoBar } from './undo-bar.js';
     togglePinGroup: (groupName) => store.togglePinGroup(groupName)
   });
 
+  dom.settingsBtn?.addEventListener('click', () => pushBackEntry('settings'));
+
   function openLinkEditor(linkId) {
     if (!linkId) return;
     const link = store.links.find((item) => item._id === linkId);
-    if (link) modalController.openModal('edit-link', link);
+    if (!link) return;
+    pushBackEntry('modal');
+    modalController.openModal('edit-link', link);
   }
 
   function openGroupEditor(groupName) {
     if (!groupName) return;
+    pushBackEntry('modal');
     modalController.openModal('edit-group', groupName);
+  }
+
+  function openAddLinkModal(url, title, group) {
+    pushBackEntry('modal');
+    modalController.fillAddLinkModal(url, title, group);
   }
 
   const undoBar = createUndoBar();
@@ -140,6 +206,16 @@ import { createUndoBar } from './undo-bar.js';
     const removed = store.deleteLink(linkId);
     if (!removed) return;
     undoBar.show(`Deleted “${removed.title || removed.url}”`, () => store.restoreLink(removed));
+  }
+
+  function deleteGroupWithUndo(groupName) {
+    const removed = store.deleteGroup(groupName);
+    if (!removed) return;
+    const count = removed.links.length;
+    undoBar.show(
+      `Deleted group “${removed.name}”${count ? ` and ${count} link${count === 1 ? '' : 's'}` : ''}`,
+      () => store.restoreGroup(removed)
+    );
   }
 
   function focusAfterRender(selector) {
@@ -212,6 +288,7 @@ import { createUndoBar } from './undo-bar.js';
         if (tab.dataset.action === 'add-group') {
           e.preventDefault();
           enterEditMode();
+          pushBackEntry('modal');
           modalController.openModal('add-group');
           return;
         }
@@ -240,6 +317,8 @@ import { createUndoBar } from './undo-bar.js';
       }
     });
 
+    // Firefox keeps its native context menu on the new tab page.
+    if (isFirefox()) return;
     document.addEventListener('contextmenu', (e) => {
       const groupTarget = e.target.closest('.group-context-target');
       const linkTarget = e.target.closest('.link-item');
@@ -265,16 +344,12 @@ import { createUndoBar } from './undo-bar.js';
         'No recent page to add. Please open a website first, then return.',
         'err'
       );
-      modalController.fillAddLinkModal('', '', store.selectedGroup);
+      openAddLinkModal('', '', store.selectedGroup);
       return;
     }
 
     setQuickActionStatus(`Retrieved: ${recent.title || recent.url}`, 'ok');
-    modalController.fillAddLinkModal(
-      recent.url,
-      recent.title || autoTitle(recent.url),
-      store.selectedGroup
-    );
+    openAddLinkModal(recent.url, recent.title || autoTitle(recent.url), store.selectedGroup);
   });
 
   const syncController = createSyncController({
@@ -403,7 +478,7 @@ import { createUndoBar } from './undo-bar.js';
     .then(([, savedRevision]) => {
       store.syncRevision = savedRevision;
       render();
-      syncController.bootstrapCloud({ force: true }).catch(() => {});
+      syncController.bootstrapCloud({ force: true, startup: true }).catch(() => {});
       syncController.startAutoRestore();
       queueIdleTask(() => store.collectFaviconGarbage(), 5000);
     })

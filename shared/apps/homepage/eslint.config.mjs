@@ -6,7 +6,7 @@ export default [
   {
     ignores: [
             // Kit copies (symlinks before; ESLint never traversed them). Kept out of lint scope.
-            'src/shared/**','worker/node_modules/**']
+            'src/shared/**']
   },
   pluginJs.configs.recommended,
   {
@@ -29,17 +29,6 @@ export default [
       globals: {
         ...globals.browser,
         ...globals.webextensions
-      }
-    }
-  },
-  {
-    files: ['worker/src/**/*.js'],
-    languageOptions: {
-      ecmaVersion: 'latest',
-      sourceType: 'module',
-      globals: {
-        ...globals.worker,
-        ...globals.node
       }
     }
   },

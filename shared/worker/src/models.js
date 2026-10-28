@@ -1,6 +1,10 @@
 import { asArray, asObject, APP_ID_PATTERN, STATE_VERSION } from './utils.js';
 
-export const DELETED_MAP_TTL_MS = 1000 * 60 * 60 * 24 * 30; // 30 days
+// Tombstones must outlive the longest time a device can stay offline and still push its stale copy.
+export const DELETED_MAP_TTL_MS = 1000 * 60 * 60 * 24 * 90; // 90 days
+// Backup b is the state as it was before a write, refreshed at most this often, so it never holds the
+// latest (possibly accidental) change.
+export const BACKUP_B_MIN_AGE_MS = 1000 * 60 * 60;
 export const DEFAULT_BACKUP_A_HOUR = 1;
 export const DEFAULT_BACKUP_A_TIME_ZONE = 'Asia/Ho_Chi_Minh';
 
@@ -136,6 +140,7 @@ export function normalizeStoredState(value, appId) {
       list: asArray(groups.list),
       pinned: asArray(groups.pinned),
       selected: typeof groups.selected === 'string' ? groups.selected : '',
+      orderUpdatedAt: Number.isSafeInteger(groups.orderUpdatedAt) ? groups.orderUpdatedAt : 0,
     },
     profiles,
     deletedMap: normalizeDeletedMap(state.deletedMap),

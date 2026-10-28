@@ -7,6 +7,7 @@ import {
   STATE_VERSION,
 } from './utils.js';
 import {
+  BACKUP_B_MIN_AGE_MS,
   DELETED_MAP_TTL_MS,
   DEFAULT_BACKUP_A_HOUR,
   normalizeDeletedMap,
@@ -131,6 +132,16 @@ export async function maybeRunScheduledBackupA(bucket, appId, snapshot, now = ne
   await writeBackup(bucket, appId, 'a', snapshot, now);
 }
 
+// Backup b holds the state from before a write and is refreshed at most once per BACKUP_B_MIN_AGE_MS,
+// so an accidental change (a deleted group) that was just pushed can still be undone from it.
+export async function maybeRotateBackupB(bucket, appId, previous, now = new Date()) {
+  if (!previous || !(previous.revision > 0)) return;
+  const current = await readBackup(bucket, appId, 'b');
+  const updatedAt = Date.parse(current?.backupUpdatedAt || '');
+  if (Number.isFinite(updatedAt) && now.getTime() - updatedAt < BACKUP_B_MIN_AGE_MS) return;
+  await writeBackup(bucket, appId, 'b', previous, now);
+}
+
 export async function runScheduledBackups(bucket, now = new Date()) {
   const listed = await bucket.list({ prefix: 'apps/' });
   for (const obj of listed.objects || []) {
@@ -191,18 +202,21 @@ export async function writeState(bucket, appId, incoming) {
 
   let nextGroups;
   if (Object.prototype.hasOwnProperty.call(payload, 'groups')) {
-    const incomingList = asArray(groups.list);
-    const existingList = asArray(existing.groups?.list);
-    const mergedSet = new Set(existingList.filter(groupAlive));
-    incomingList.forEach((name) => {
-      if (typeof name === 'string' && name && groupAlive(name) && !mergedSet.has(name)) {
-        mergedSet.add(name);
-      }
-    });
+    const incomingList = asArray(groups.list).filter(
+      (name) => typeof name === 'string' && name && groupAlive(name)
+    );
+    const existingList = asArray(existing.groups?.list).filter(groupAlive);
+    const incomingOrderAt = Number.isSafeInteger(groups.orderUpdatedAt) ? groups.orderUpdatedAt : 0;
+    const existingOrderAt = existing.groups?.orderUpdatedAt || 0;
+    // The client's order wins when it was built on the current revision (a stale base is a 409 above)
+    // or when it is newer; groups only the other side has are appended, so none is ever dropped.
+    const clientOrderWins = Number.isSafeInteger(payload.baseRevision) || incomingOrderAt > existingOrderAt;
+    const [primary, secondary] = clientOrderWins ? [incomingList, existingList] : [existingList, incomingList];
     nextGroups = {
-      list: [...mergedSet],
+      list: [...new Set([...primary, ...secondary])],
       pinned: asArray(groups.pinned),
       selected: typeof groups.selected === 'string' ? groups.selected : '',
+      orderUpdatedAt: Math.max(incomingOrderAt, existingOrderAt),
     };
   } else {
     nextGroups = existing.groups;
@@ -261,7 +275,7 @@ export async function writeState(bucket, appId, incoming) {
   // The state is stored; a failed backup must not turn this into an error
   // (the client would retry and hit a revision conflict).
   try {
-    await writeBackup(bucket, appId, 'b', next);
+    await maybeRotateBackupB(bucket, appId, existing);
     await maybeRunScheduledBackupA(bucket, appId, next);
   } catch (err) {
     console.error('Backup after state write failed', err);

@@ -66,3 +66,21 @@ export function restoreGlobalsAfter(t, names) {
     });
   });
 }
+
+/**
+ * Imports a module of the shared sync Worker (`shared/worker/src`). Tests also run
+ * from the built copy in `dist/<platform>/homepage`, so the repo root is found by
+ * walking up instead of using a fixed relative path.
+ */
+export async function importWorker(file) {
+  const { existsSync } = await import('node:fs');
+  const { dirname, join } = await import('node:path');
+  const { fileURLToPath, pathToFileURL } = await import('node:url');
+  let dir = dirname(fileURLToPath(import.meta.url));
+  while (dir !== dirname(dir)) {
+    const candidate = join(dir, 'shared', 'worker', 'src', file);
+    if (existsSync(candidate)) return import(pathToFileURL(candidate).href);
+    dir = dirname(dir);
+  }
+  throw new Error(`shared/worker/src/${file} not found above ${fileURLToPath(import.meta.url)}`);
+}

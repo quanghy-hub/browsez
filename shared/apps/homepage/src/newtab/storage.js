@@ -21,7 +21,7 @@ export function normalizeSettings(settings) {
   };
 }
 
-export const DELETED_MAP_TTL_MS = 1000 * 60 * 60 * 24 * 30; // 30 days
+export const DELETED_MAP_TTL_MS = 1000 * 60 * 60 * 24 * 90; // 90 days, same as the worker
 
 export function normalizeDeletedMap(value, now = Date.now()) {
   const out = {};
@@ -123,8 +123,12 @@ export function loadAppData(state) {
         // for that name exists, and both expire together.
         state.groupsCreatedMap = normalizeDeletedMap(result[STORAGE_KEYS.groupsCreatedMap]);
 
-        if (result[STORAGE_KEYS.links] && result[STORAGE_KEYS.links].length > 0) {
-          state.links = normalizeLinks(result[STORAGE_KEYS.links]);
+        // Starter links only on a fresh install: a user who deleted every link keeps an empty page.
+        const storedLinks = result[STORAGE_KEYS.links];
+        const hasSavedData =
+          Array.isArray(storedLinks) && (storedLinks.length > 0 || !!result[STORAGE_KEYS.groups]);
+        if (hasSavedData) {
+          state.links = normalizeLinks(storedLinks);
           state.groups = result[STORAGE_KEYS.groups] || deepClone(DEFAULT_GROUPS);
           if (typeof state.groups.pinned === 'string') {
             state.groups.pinned = [state.groups.pinned];
@@ -156,6 +160,7 @@ export function loadAppData(state) {
 
 let writeSeq = 0;
 
+/** Resolves `{ ok, error }`; a failed write (e.g. storage quota) must not go unnoticed. */
 export function saveAppData(state, writerId = '') {
   const profiles = Object.assign({}, state.profiles || {});
   profiles[state.profileId || DEFAULT_PROFILE_ID] = getProfileFromState(state);
@@ -165,7 +170,8 @@ export function saveAppData(state, writerId = '') {
       {
         [STORAGE_KEYS.links]: state.links,
         [STORAGE_KEYS.groups]: {
-          list: state.groups.list
+          list: state.groups.list,
+          orderUpdatedAt: state.groups.orderUpdatedAt || 0
         },
         [STORAGE_KEYS.settings]: state.settings,
         [STORAGE_KEYS.profiles]: profiles,
@@ -176,8 +182,13 @@ export function saveAppData(state, writerId = '') {
         [STORAGE_KEYS.lastWriter]: { id: writerId, seq: (writeSeq += 1) }
       },
       () => {
+        const error = globalThis.chrome?.runtime?.lastError?.message || '';
+        if (error) {
+          resolve({ ok: false, error });
+          return;
+        }
         state.profiles = profiles;
-        resolve();
+        resolve({ ok: true });
       }
     );
   });

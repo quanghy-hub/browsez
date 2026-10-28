@@ -43,7 +43,8 @@ export function buildExportData(state, baseRevision = null) {
     baseRevision,
     links: state.links,
     groups: {
-      list: state.groups.list
+      list: state.groups.list,
+      orderUpdatedAt: state.groups.orderUpdatedAt || 0
     },
     profile: {
       pinned: state.groups.pinned,
@@ -84,6 +85,8 @@ export function isGroupAlive(groupName, deletedGroupsMap = {}, groupsCreatedMap 
  *
  * - New links/groups from either side are added (additive merge).
  * - Shared links use last-write-wins by `updatedAt` so local edits are not lost.
+ * - Order has its own clock (`orderUpdatedAt` on links and on the group list), so a
+ *   reorder survives a conflict even though it does not touch the links' content.
  * - Deletions recorded in either `deletedMap` (tombstones) win unless the live
  *   copy on the other side was edited after the deletion.
  */
@@ -116,7 +119,18 @@ export function mergeLocalAddsIntoRemote(remote, localState) {
     const localLink = localById.get(id);
     const localUpdatedAt = localLink?.updatedAt || 0;
     const remoteUpdatedAt = remoteLink.updatedAt || 0;
-    mergedLinks.push(localUpdatedAt > remoteUpdatedAt ? localLink : remoteLink);
+    const [winner, other] =
+      localUpdatedAt > remoteUpdatedAt ? [localLink, remoteLink] : [remoteLink, localLink];
+    // Content comes from the newer edit, the position within the same group from the newer reorder.
+    const takeOtherOrder =
+      other &&
+      other.parent === winner.parent &&
+      (other.orderUpdatedAt || 0) > (winner.orderUpdatedAt || 0);
+    mergedLinks.push(
+      takeOtherOrder
+        ? { ...winner, order: other.order, orderUpdatedAt: other.orderUpdatedAt }
+        : winner
+    );
     mergedIds.add(id);
   }
 
@@ -127,13 +141,20 @@ export function mergeLocalAddsIntoRemote(remote, localState) {
     }
   });
 
-  // Tombstoned groups (deleted/renamed on any device) are dropped up front.
-  const mergedGroups = (Array.isArray(remote?.groups?.list) ? remote.groups.list : []).filter(
-    (groupName) => !isGroupDeleted(groupName)
+  // Tombstoned groups (deleted/renamed on any device) are dropped up front. The side whose group
+  // order is newer goes first; groups only the other side has are appended.
+  const remoteList = Array.isArray(remote?.groups?.list) ? remote.groups.list : [];
+  const localList = Array.isArray(localState?.groups?.list) ? localState.groups.list : [];
+  const localOrderAt = localState?.groups?.orderUpdatedAt || 0;
+  const remoteOrderAt = remote?.groups?.orderUpdatedAt || 0;
+  const [primaryList, secondaryList] =
+    localOrderAt > remoteOrderAt ? [localList, remoteList] : [remoteList, localList];
+  const mergedGroups = primaryList.filter(
+    (groupName) => typeof groupName === 'string' && !isGroupDeleted(groupName)
   );
   const groupNames = new Set(mergedGroups);
 
-  (Array.isArray(localState?.groups?.list) ? localState.groups.list : []).forEach((groupName) => {
+  secondaryList.forEach((groupName) => {
     if (typeof groupName === 'string' && !groupNames.has(groupName) && !isGroupDeleted(groupName)) {
       mergedGroups.push(groupName);
       groupNames.add(groupName);
@@ -156,7 +177,8 @@ export function mergeLocalAddsIntoRemote(remote, localState) {
     links: mergedLinks,
     groups: {
       ...(localState?.groups || {}),
-      list: mergedGroups
+      list: mergedGroups,
+      orderUpdatedAt: Math.max(localOrderAt, remoteOrderAt)
     },
     deletedMap,
     deletedGroupsMap,
@@ -176,7 +198,7 @@ export function buildRestoredState(snapshot, { local = {}, cloud = {}, now = Dat
   const source = snapshot && typeof snapshot === 'object' ? snapshot : {};
   const links = (Array.isArray(source.links) ? source.links : [])
     .filter((link) => link && typeof link === 'object' && link._id)
-    .map((link) => ({ ...link, updatedAt: now }));
+    .map((link) => ({ ...link, updatedAt: now, orderUpdatedAt: now }));
   const keptIds = new Set(links.map((link) => link._id));
 
   const deletedMap = mergeDeletedMaps(source.deletedMap, local.deletedMap, cloud.deletedMap);
@@ -220,7 +242,7 @@ export function buildRestoredState(snapshot, { local = {}, cloud = {}, now = Dat
 
   return {
     links,
-    groups: { list: groupList },
+    groups: { list: groupList, orderUpdatedAt: now },
     profiles: source.profiles && typeof source.profiles === 'object' ? source.profiles : {},
     deletedMap,
     deletedGroupsMap,

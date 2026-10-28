@@ -517,3 +517,31 @@ body.edit-mode #edit-mode-btn {
   outline: 2px solid #58a6ff;
   outline-offset: 2px;
 }
+
+/* ===== Android (Quetta, Kiwi, Lemur…): safe areas and touch targets ===== */
+html.is-android body {
+  padding: max(20px, env(safe-area-inset-top, 20px)) max(16px, env(safe-area-inset-right, 16px))
+    max(28px, env(safe-area-inset-bottom, 28px)) max(16px, env(safe-area-inset-left, 16px));
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: contain;
+}
+
+html.is-android .floating-actions {
+  bottom: max(16px, env(safe-area-inset-bottom, 16px));
+  right: max(16px, env(safe-area-inset-right, 16px));
+  gap: 12px;
+}
+
+html.is-android #edit-mode-btn,
+html.is-android #settings-btn {
+  width: 44px;
+  height: 44px;
+  background: rgba(255, 255, 255, 0.08);
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Firefox has no `_favicon/` endpoint, so the Chrome icon source is not offered. */
+html.is-firefox .favicon-source-option-chrome {
+  display: none;
+}

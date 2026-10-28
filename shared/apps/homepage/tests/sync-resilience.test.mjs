@@ -153,7 +153,7 @@ test('mergeDeletedMaps unions maps and ignores invalid entries', () => {
 test('normalizeDeletedMap keeps only recent integer tombstones', () => {
   const now = 1_700_000_000_000;
   const result = normalizeDeletedMap(
-    { fresh: now - 1000, stale: now - 31 * 24 * 3600 * 1000, bad: 'x', nul: null },
+    { fresh: now - 1000, stale: now - 91 * 24 * 3600 * 1000, bad: 'x', nul: null },
     now
   );
 

@@ -222,3 +222,16 @@ export function loadSyncPending() {
 export function saveSyncPending(isPending) {
   chrome.storage.local.set({ [STORAGE_KEYS.syncPending]: isPending === true });
 }
+
+export function loadSyncLastPullAt() {
+  return new Promise((resolve) => {
+    chrome.storage.local.get([STORAGE_KEYS.syncLastPullAt], (result) => {
+      const value = Number(result?.[STORAGE_KEYS.syncLastPullAt]);
+      resolve(Number.isFinite(value) ? value : 0);
+    });
+  });
+}
+
+export function saveSyncLastPullAt(at = Date.now()) {
+  chrome.storage.local.set({ [STORAGE_KEYS.syncLastPullAt]: at });
+}

@@ -1,6 +1,6 @@
 import { DEFAULT_PROFILE_ID } from '../shared/constants/home-defaults.js';
 import { STORAGE_KEYS } from '../shared/constants/storage-keys.js';
-import { getFaviconCacheKey } from '../shared/utils/link-utils.js';
+import { getFaviconCacheKey, supportsChromeFavicon } from '../shared/utils/link-utils.js';
 import {
   getProfileFromState,
   loadAppData,
@@ -32,6 +32,30 @@ function faviconStorageKey(key) {
   return STORAGE_KEYS.faviconEntryPrefix + key;
 }
 
+// Firefox (no `_favicon/` endpoint, host permissions optional) may have cached a remote Google URL
+// it could not read, or Google's placeholder globe; drop those so they are fetched again.
+function isStaleFirefoxFavicon(entry) {
+  if (supportsChromeFavicon()) return false;
+  return (
+    typeof entry?.dataUrl === 'string' &&
+    (entry.dataUrl.includes('google.com/s2/favicons') ||
+      entry.dataUrl.includes('iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9h'))
+  );
+}
+
+/**
+ * Renumbers a group's links 0..n-1. When the order changed, every link of the
+ * group gets the same order clock, so a sync merge takes the whole group's order
+ * from one side instead of interleaving two reorders.
+ */
+function assignGroupOrder(groupLinks, now = Date.now()) {
+  const changed = groupLinks.some((link, index) => link.order !== index);
+  groupLinks.forEach((link, index) => {
+    link.order = index;
+    if (changed) link.orderUpdatedAt = now;
+  });
+}
+
 export class StateStore {
   constructor() {
     this.links = [];
@@ -55,6 +79,7 @@ export class StateStore {
     this.onRender = () => {};
     this.onRefreshSettings = () => {};
     this.onScheduleSync = () => {};
+    this.onSaveError = (message) => console.error('Homepage could not save', message);
   }
 
   loadData() {
@@ -94,10 +119,14 @@ export class StateStore {
         [STORAGE_KEYS.faviconCache, ...keys.map(faviconStorageKey)],
         (result) => {
           const cache = {};
+          const stale = [];
           keys.forEach((key) => {
             const entry = result?.[faviconStorageKey(key)];
-            if (entry && typeof entry === 'object') cache[key] = entry;
+            if (!entry || typeof entry !== 'object') return;
+            if (isStaleFirefoxFavicon(entry)) stale.push(faviconStorageKey(key));
+            else cache[key] = entry;
           });
+          if (stale.length) chrome.storage.local.remove(stale);
           const legacy = result?.[STORAGE_KEYS.faviconCache];
           if (legacy && typeof legacy === 'object') {
             this.migrateLegacyFaviconCache(legacy, cache, new Set(keys));
@@ -113,6 +142,7 @@ export class StateStore {
     const entries = {};
     Object.entries(legacy).forEach(([key, entry]) => {
       if (!liveKeys.has(key) || !entry || typeof entry !== 'object') return;
+      if (isStaleFirefoxFavicon(entry)) return;
       entries[faviconStorageKey(key)] = entry;
       if (!cache[key]) cache[key] = entry;
     });
@@ -124,19 +154,30 @@ export class StateStore {
   }
 
   saveData(options = {}) {
-    saveAppData(
-      {
-        links: this.links,
-        groups: this.groups,
-        settings: this.settings,
-        profiles: this.profiles,
-        profileId: this.profileId,
-        deletedMap: this.deletedMap,
-        deletedGroupsMap: this.deletedGroupsMap,
-        groupsCreatedMap: this.groupsCreatedMap
-      },
-      this.writerId
-    );
+    const write = () =>
+      saveAppData(
+        {
+          links: this.links,
+          groups: this.groups,
+          settings: this.settings,
+          profiles: this.profiles,
+          profileId: this.profileId,
+          deletedMap: this.deletedMap,
+          deletedGroupsMap: this.deletedGroupsMap,
+          groupsCreatedMap: this.groupsCreatedMap
+        },
+        this.writerId
+      );
+    // A failed write (storage full) is retried once after dropping icons of
+    // deleted links; if it still fails the UI is told instead of losing edits silently.
+    write().then((result) => {
+      if (result?.ok !== false) return;
+      this.collectFaviconGarbage({ force: true }, () => {
+        write().then((retry) => {
+          if (retry?.ok === false) this.onSaveError(retry.error);
+        });
+      });
+    });
     if (!options.skipAutoSync) {
       // Remember that the cloud may be stale until a push confirms otherwise,
       // so a reload/kill before the debounce fires cannot silently lose edits.
@@ -190,18 +231,23 @@ export class StateStore {
   }
 
   /** Removes cached icons of deleted links; runs at most once a day unless forced. */
-  collectFaviconGarbage({ force = false } = {}) {
+  collectFaviconGarbage({ force = false } = {}, done = () => {}) {
     chrome.storage.local.get([STORAGE_KEYS.faviconGcAt], (meta) => {
       const lastRun = Number(meta?.[STORAGE_KEYS.faviconGcAt]) || 0;
-      if (!force && Date.now() - lastRun < FAVICON_GC_INTERVAL_MS) return;
+      if (!force && Date.now() - lastRun < FAVICON_GC_INTERVAL_MS) {
+        done();
+        return;
+      }
 
       chrome.storage.local.get(null, (all) => {
         const live = new Set(this.getFaviconKeysForLinks().map(faviconStorageKey));
         const stale = Object.keys(all || {}).filter(
           (key) => key.startsWith(STORAGE_KEYS.faviconEntryPrefix) && !live.has(key)
         );
-        if (stale.length) chrome.storage.local.remove(stale);
-        chrome.storage.local.set({ [STORAGE_KEYS.faviconGcAt]: Date.now() });
+        const finish = () =>
+          chrome.storage.local.set({ [STORAGE_KEYS.faviconGcAt]: Date.now() }, done);
+        if (stale.length) chrome.storage.local.remove(stale, finish);
+        else finish();
       });
     });
   }
@@ -316,10 +362,9 @@ export class StateStore {
   }
 
   normalizeGroupOrders(...groupNames) {
+    const now = Date.now();
     [...new Set(groupNames.filter(Boolean))].forEach((groupName) => {
-      this.getLinksForGroup(groupName).forEach((link, index) => {
-        link.order = index;
-      });
+      assignGroupOrder(this.getLinksForGroup(groupName), now);
     });
   }
 
@@ -416,7 +461,7 @@ export class StateStore {
       filtered.push(dragged);
     }
 
-    filtered.forEach((l, i) => (l.order = i));
+    assignGroupOrder(filtered);
     this.normalizeGroupOrders(sourceGroup, dragged.parent);
 
     this.saveData();
@@ -434,9 +479,7 @@ export class StateStore {
 
     siblings.splice(index, 1);
     siblings.splice(next, 0, link);
-    siblings.forEach((item, order) => {
-      item.order = order;
-    });
+    assignGroupOrder(siblings);
     this.saveData();
     this.onRender();
     return true;
@@ -461,6 +504,7 @@ export class StateStore {
         this.groups.list[to],
         this.groups.list[from]
       ];
+      this.groups.orderUpdatedAt = Date.now();
     }
     this.saveData();
     this.onRender();
@@ -474,6 +518,7 @@ export class StateStore {
 
     this.groups.list.splice(draggedIdx, 1);
     this.groups.list.splice(targetIdx, 0, draggedName);
+    this.groups.orderUpdatedAt = Date.now();
 
     this.saveData();
     this.onRender();
@@ -511,8 +556,23 @@ export class StateStore {
     this.onRender();
   }
 
+  /** Deletes a group with its links; returns a snapshot for restoreGroup (undo). */
   deleteGroup(groupName) {
-    if (!groupName || this.groups.list.length <= MIN_GROUP_COUNT) return;
+    if (!groupName || this.groups.list.length <= MIN_GROUP_COUNT) return null;
+
+    const snapshot = {
+      name: groupName,
+      listIndex: this.groups.list.indexOf(groupName),
+      wasSelected: this.selectedGroup === groupName,
+      // Whole pin lists: deleting can also reshuffle another profile's pins (normalizeProfile).
+      pinnedByProfile: { [this.profileId]: [...this.groups.pinned] },
+      links: this.getLinksForGroup(groupName).map((link) => ({ ...link }))
+    };
+    Object.entries(this.profiles).forEach(([id, profile]) => {
+      if (id !== this.profileId && Array.isArray(profile?.pinned)) {
+        snapshot.pinnedByProfile[id] = [...profile.pinned];
+      }
+    });
 
     const deletedAt = Date.now();
     this.recordDeletedGroups(groupName);
@@ -537,6 +597,41 @@ export class StateStore {
     this.removeGroupFromProfiles(groupName);
     this.saveData();
     this.onRender();
+    return snapshot;
+  }
+
+  /** Undo for deleteGroup: the group and its links come back newer than their tombstones. */
+  restoreGroup(snapshot) {
+    const name = snapshot?.name;
+    if (!name || this.groups.list.includes(name)) return false;
+    const now = Date.now();
+
+    this.recordCreatedGroups(name);
+    const listIndex = Math.min(Math.max(snapshot.listIndex, 0), this.groups.list.length);
+    this.groups.list.splice(listIndex, 0, name);
+
+    const restorePins = (pinned) => pinned.filter((group) => this.groups.list.includes(group));
+    Object.entries(snapshot.pinnedByProfile || {}).forEach(([id, pinned]) => {
+      if (!Array.isArray(pinned)) return;
+      if (id === this.profileId) {
+        this.groups.pinned = restorePins(pinned);
+      } else if (this.profiles[id]) {
+        this.profiles[id] = { ...this.profiles[id], pinned: restorePins(pinned) };
+      }
+    });
+
+    const existingIds = new Set(this.links.map((link) => link._id));
+    (snapshot.links || []).forEach((link) => {
+      if (!link?._id || existingIds.has(link._id)) return;
+      delete this.deletedMap[link._id];
+      this.links.push({ ...link, parent: name, updatedAt: now });
+    });
+    if (snapshot.wasSelected) this.setSelectedGroup(name);
+    this.groups.selected = this.selectedGroup;
+
+    this.saveData();
+    this.onRender();
+    return true;
   }
 
   deleteLink(linkId) {
@@ -547,10 +642,7 @@ export class StateStore {
     const snapshot = { ...target };
     this.deletedMap[linkId] = Date.now();
     this.links = this.links.filter((l) => l._id !== linkId);
-    const sameGroup = this.getLinksForGroup(target.parent);
-    sameGroup.forEach((item, idx) => {
-      item.order = idx;
-    });
+    assignGroupOrder(this.getLinksForGroup(target.parent));
     this.saveData();
     this.onRender();
     return snapshot;
@@ -571,9 +663,7 @@ export class StateStore {
       siblings.length
     );
     siblings.splice(position, 0, link);
-    siblings.forEach((item, order) => {
-      item.order = order;
-    });
+    assignGroupOrder(siblings);
     this.links.push(link);
     this.saveData();
     this.onRender();
@@ -619,8 +709,9 @@ export class StateStore {
       }
 
       if (Array.isArray(imported.groups?.list)) {
-        // merged.groups.list is already union-filtered; keep it
+        // merged.groups.list is already union-filtered (newer order first); keep it
         this.groups.list = merged.groups.list.filter((name) => !isGroupDeleted(name));
+        this.groups.orderUpdatedAt = merged.groups.orderUpdatedAt || 0;
       }
     }
 
@@ -656,7 +747,11 @@ export class StateStore {
     });
 
     this.links = normalizeLinks(restored.links);
-    this.groups = { ...this.groups, list: restored.groups.list };
+    this.groups = {
+      ...this.groups,
+      list: restored.groups.list,
+      orderUpdatedAt: restored.groups.orderUpdatedAt
+    };
     this.deletedMap = restored.deletedMap;
     this.deletedGroupsMap = restored.deletedGroupsMap;
     this.groupsCreatedMap = restored.groupsCreatedMap;

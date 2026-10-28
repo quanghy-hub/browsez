@@ -142,6 +142,9 @@ export function bindEditModeActivation({ enterEditMode, exitEditMode, isEditMode
 
   document.addEventListener('mousedown', (e) => {
     if (e.button !== 0) return;
+    // Holding the mouse on a link or tab is how a drag (e.g. to the bookmarks bar) starts, so
+    // only a press on the page background enters edit mode; touch long-press is unchanged.
+    if (e.target?.closest?.('.link-item, a[href], #group-tabs .tab, button')) return;
     startLongPress(e.target, e.clientX, e.clientY, 480);
   });
 
@@ -154,4 +157,3 @@ export function bindEditModeActivation({ enterEditMode, exitEditMode, isEditMode
     cancelLongPress();
   });
 }
-

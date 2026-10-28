@@ -8,8 +8,8 @@
   },
   "scripts": {
     "test": "node --test tests/*.test.mjs",
-    "lint": "eslint \"src/**/*.js\" \"worker/src/**/*.js\" \"scripts/**/*.mjs\" \"tests/**/*.mjs\"",
-    "lint:fix": "eslint \"src/**/*.js\" \"worker/src/**/*.js\" \"scripts/**/*.mjs\" \"tests/**/*.mjs\" --fix",
+    "lint": "eslint \"src/**/*.js\" \"scripts/**/*.mjs\" \"tests/**/*.mjs\"",
+    "lint:fix": "eslint \"src/**/*.js\" \"scripts/**/*.mjs\" \"tests/**/*.mjs\" --fix",
     "format": "prettier --write .",
     "prepare": "husky",
     "build:zip": "node scripts/build-zip.mjs"

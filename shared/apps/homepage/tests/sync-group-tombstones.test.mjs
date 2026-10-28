@@ -3,8 +3,10 @@ import test from 'node:test';
 
 import { mergeLocalAddsIntoRemote } from '../src/newtab/sync-api.js';
 import { createId } from '../src/shared/utils/id.js';
-import { readState, writeState } from '../worker/src/storage.js';
-import { normalizeDeletedNamesMap, normalizeStoredState } from '../worker/src/normalizers.js';
+import { importWorker } from './test-globals.mjs';
+
+const { readState, writeState } = await importWorker('storage.js');
+const { normalizeDeletedNamesMap, normalizeStoredState } = await importWorker('normalizers.js');
 
 class MemoryBucket {
   constructor() {
@@ -59,7 +61,7 @@ test('normalizeDeletedNamesMap keeps bounded non-empty string keys with fresh ti
       'Work Stuff': now,
       '': now, // empty name dropped
       ok: now - 1000,
-      stale: now - 31 * 24 * 60 * 60 * 1000, // older than TTL dropped
+      stale: now - 91 * 24 * 60 * 60 * 1000, // older than TTL dropped
       badType: 'nope', // non-integer timestamp dropped
       longName: 'x'.repeat(201) // over 200 chars dropped
     },

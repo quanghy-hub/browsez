@@ -50,6 +50,26 @@ export function createModalController({
   let modalMode = null;
   const dialogFocus = createDialogFocus(modalOverlay);
 
+  // Deleting a group takes all of its links (and syncs to every device), so a group
+  // with links needs a second click within DELETE_CONFIRM_MS.
+  const DELETE_CONFIRM_MS = 4000;
+  let deleteArmed = false;
+  let deleteArmTimer = null;
+
+  function disarmDelete() {
+    clearTimeout(deleteArmTimer);
+    deleteArmTimer = null;
+    deleteArmed = false;
+    modalDelete.textContent = 'Delete';
+  }
+
+  function armDelete(linkCount) {
+    deleteArmed = true;
+    modalDelete.textContent = `Delete ${linkCount} link${linkCount === 1 ? '' : 's'}?`;
+    clearTimeout(deleteArmTimer);
+    deleteArmTimer = setTimeout(disarmDelete, DELETE_CONFIRM_MS);
+  }
+
   const faviconPicker = createFaviconSourcePicker({
     inputs: faviconSourceInputs,
     previews: [
@@ -61,6 +81,7 @@ export function createModalController({
   function openModal(mode, link = null, defaultGroup = null) {
     const groups = getGroups();
     modalMode = mode;
+    disarmDelete();
     dialogFocus.activate();
     modalOverlay.classList.remove('hidden');
     modalPin.classList.add('hidden');
@@ -248,6 +269,12 @@ export function createModalController({
 
     if (modalMode === 'edit-group' && editingGroupName) {
       const groupName = editingGroupName;
+      const linkCount = getLinksForGroup(groupName).length;
+      if (linkCount > 0 && !deleteArmed) {
+        armDelete(linkCount);
+        return;
+      }
+      disarmDelete();
       closeModal();
       deleteGroup(groupName);
     }

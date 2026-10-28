@@ -2,12 +2,13 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>New Tab</title>
     <link rel="icon" type="image/png" href="../../assets/icons/icon128.png?v=2" />
     <link rel="stylesheet" href="index.css" />
     <link rel="stylesheet" href="modal.css" />
     <link rel="stylesheet" href="settings.css" />
+    <script src="platform-flags.js"></script>
     <script src="cloak-polyfill.js"></script>
   </head>
 
@@ -122,7 +123,7 @@
               <img id="favicon-preview-google" alt="" width="24" height="24" />
               <span>Google S2</span>
             </label>
-            <label class="favicon-source-option">
+            <label class="favicon-source-option favicon-source-option-chrome">
               <input type="radio" name="favicon-source" value="chrome" />
               <img id="favicon-preview-chrome" alt="" width="24" height="24" />
               <span>Chrome favicon</span>
@@ -177,16 +178,31 @@
         <div class="settings-section">
           <div class="settings-inline-row">
             <h4>Favicon Cache</h4>
-            <button
-              id="cleanup-favicons"
-              class="icon-action-btn"
-              type="button"
-              title="Clear Cached Favicons"
-              aria-label="Clear cached favicons"
-            >
-              🗑
-            </button>
+            <div class="favicon-cache-actions">
+              <!-- Firefox only, while its optional favicon host permissions are not granted. -->
+              <button
+                id="grant-favicon-perms"
+                class="icon-action-btn favicon-perms-btn hidden"
+                type="button"
+                title="Cấp quyền lưu favicon offline (Base64)"
+              >
+                ⚡ Bật Offline Cache
+              </button>
+              <button
+                id="cleanup-favicons"
+                class="icon-action-btn"
+                type="button"
+                title="Clear Cached Favicons"
+                aria-label="Clear cached favicons"
+              >
+                🗑
+              </button>
+            </div>
           </div>
+          <p id="favicon-perm-hint" class="settings-hint favicon-perm-hint hidden">
+            Cấp quyền để Firefox tải và lưu favicon trực tiếp thành dạng Base64 offline (mở tab mới
+            siêu nhanh, không cần mạng).
+          </p>
         </div>
 
         <div class="settings-section">
