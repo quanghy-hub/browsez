@@ -16,6 +16,7 @@
         '/shared/foundation-kit/index.global.js',
         '/shared/url-kit/index.global.js',
         '/shared/offscreen-runtime/index.global.js',
+        '/shared/sync-core/client.global.js',
         '/shared/messaging.js',
         '/shared/api-services.js',
         '/shared/config-utils.js',

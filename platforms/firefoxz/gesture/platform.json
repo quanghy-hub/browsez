@@ -5,6 +5,7 @@
       "scripts": [
         "shared/namespace.js",
         "background/imports.js",
+        "shared/sync-core/client.global.js",
         "shared/messaging.js",
         "shared/api-services.js",
         "shared/config-utils.js",

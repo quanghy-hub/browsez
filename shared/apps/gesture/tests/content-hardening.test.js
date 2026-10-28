@@ -813,7 +813,7 @@ module.exports = async ({ runTest, assert }) => {
             return !!event.immediateStopped;
         };
         const copyOnlyPage = (doc) => {
-            doc.oncopy = () => false;
+            doc.body.setAttribute('oncopy', 'return false');
         };
         assert.equal(
             run(() => {}, 'copy'),
@@ -828,7 +828,7 @@ module.exports = async ({ runTest, assert }) => {
         const run = ({ forceAll = false, protect = false } = {}) => {
             const sandbox = createSandbox();
             load(sandbox, 'content/unblock-copy/index.js');
-            if (protect) sandbox.document.oncontextmenu = () => false;
+            if (protect) sandbox.document.body.setAttribute('oncontextmenu', 'return false');
             const controller = sandbox.GestureExtension.unblockCopy.createController({
                 getConfig: () => ({ unblockCopy: { enabled: true, forceAll } })
             });
@@ -844,7 +844,7 @@ module.exports = async ({ runTest, assert }) => {
             const result = {
                 stopped: !!event.immediateStopped,
                 dragIntercepted: sandbox.document.hasListener('dragstart') || !!(sandbox.listeners.dragstart || []).length,
-                handlerCleared: protect ? sandbox.document.oncontextmenu === null : undefined
+                handlerCleared: protect ? !sandbox.document.body.hasAttribute('oncontextmenu') : undefined
             };
             controller.destroy();
             return result;

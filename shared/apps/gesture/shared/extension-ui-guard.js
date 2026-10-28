@@ -26,15 +26,8 @@
         return matchesExtensionUi(eventOrTarget, selector);
     };
 
-    const containsExtensionUi = (root, extraSelectors = []) => {
-        if (!(root instanceof Element || root instanceof Document || root instanceof ShadowRoot)) return false;
-        const selector = getSelectorList(extraSelectors).join(', ');
-        return !!selector && !!root.querySelector?.(selector);
-    };
-
     ext.shared.extensionUiGuard = {
         BASE_EXTENSION_UI_SELECTORS,
-        containsExtensionUi,
         getSelectorList,
         isExtensionUiTarget
     };

@@ -6,6 +6,13 @@ Tất cả những thay đổi quan trọng của dự án **Gesture Suite Exten
 
 ## [Unreleased]
 
+### 🐛 Fix + 🧹 Dọn code thừa
+
+- **Thông báo (toast) không bao giờ hiện**: `toast-core` chỉ gọi `BrowsezToast` nhưng toast-kit không nằm trong bundle, nên mọi thông báo ("Đã chép", lỗi OCR, "Đã lưu ảnh chụp video", "Đã mở khoá copy"…) bị nuốt. Giờ toast-kit được nạp trước `toast-core`.
+- **`sanitizeHeaderValue` chưa từng chạy**: sync-core không được nạp nên API key/API code dán kèm ký tự vô hình có thể làm request lỗi. Giờ nạp `sync-core/client.global.js` ở service worker (Chromium, Firefox) và popup (cả 3 nền tảng).
+- Xoá ~120 KB bản sao kit không được nạp ở đâu (browser-compat, media-detector, platform-mac, storage-kit, JS của popup-kit, bản ESM của foundation/url/offscreen-runtime/sync-core/toast-kit); các file này trước đây vẫn bị đóng gói vào cả 3 bản build.
+- Unblock copy bỏ đường dò handler qua property (`document.oncontextmenu`): từ isolated world nó luôn đọc ra `null`, chỉ chạy được trong test. Còn lại thuộc tính inline, CSS và phát hiện theo hành vi.
+
 ### 🐛 Fix — các tính năng còn lại (review 6.2)
 
 - **Forum**: bài XenForo chèn sau khi trang đã tải (trả lời nhanh, "tin nhắn mới") rơi vào container gốc đang ẩn nên không hiện; giờ được xếp vào cột thấp hơn. Dời bài bằng `moveBefore` nên YouTube/tweet nhúng trong bài không tải lại; resize chỉ cân lại cột thay vì dựng lại toàn bộ; bài trang đã xoá không bị trả lại khi tắt layout.

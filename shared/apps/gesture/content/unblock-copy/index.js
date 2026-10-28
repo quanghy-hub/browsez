@@ -33,29 +33,16 @@
     const CONTEXT_MENU_PROBE_MS = 300;
     const BLOCKED_HANDLER_SELECTOR = BLOCKED_HANDLER_NAMES.map((name) => `[${name}]`).join(',');
 
-    const canPatchNode = (node) => node instanceof Element || node instanceof Document || node instanceof Window;
-
+    // Only inline handler ATTRIBUTES are visible from this isolated world: handlers the page assigns with
+    // JavaScript (`document.oncontextmenu = …`) read as null here, so they are handled by stopping the event
+    // (unblockEvent) and detected from their outcome (see the outcome handlers below).
     const clearBlockingHandlers = (root) => {
-        if (!canPatchNode(root)) return;
-        const nodes = [root];
-        if (root instanceof Element || root instanceof Document) {
-            root.querySelectorAll?.(BLOCKED_HANDLER_SELECTOR).forEach((node) => nodes.push(node));
-        }
-
+        if (!(root instanceof Element || root instanceof Document)) return;
+        const nodes = root instanceof Element ? [root] : [];
+        root.querySelectorAll?.(BLOCKED_HANDLER_SELECTOR).forEach((node) => nodes.push(node));
         for (const node of nodes) {
             if (UI_GUARD?.isExtensionUiTarget?.(node)) continue;
-            for (const name of BLOCKED_HANDLER_NAMES) {
-                try {
-                    if (node instanceof Element && node.hasAttribute(name)) {
-                        node.removeAttribute(name);
-                    }
-                    if (name in node && node[name]) {
-                        node[name] = null;
-                    }
-                } catch {
-                    // Some native objects expose read-only handler properties.
-                }
-            }
+            BLOCKED_HANDLER_NAMES.forEach((name) => node.removeAttribute(name));
         }
     };
 
@@ -89,18 +76,8 @@
         document.documentElement?.classList.toggle('gesture-unblock-copy', enabled);
     };
 
-    const hasHandlerProperty = (node, names = BLOCKED_HANDLER_NAMES) => {
-        if (!node) return false;
-        for (const name of names) {
-            try {
-                if (node instanceof Element && node.hasAttribute(name)) return true;
-                if (name in node && typeof node[name] === 'function') return true;
-            } catch {
-                // Ignore exotic objects.
-            }
-        }
-        return false;
-    };
+    const hasInlineHandler = (node, names = BLOCKED_HANDLER_NAMES) =>
+        node instanceof Element && names.some((name) => node.hasAttribute(name));
 
     const isSelectionBlockedByCss = (node) => {
         if (!(node instanceof Element)) return false;
@@ -112,19 +89,16 @@
         }
     };
 
-    // Copy-protection scripts almost always use inline/property handlers on the document
-    // root (`oncontextmenu="return false"`, `document.onselectstart = ...`) and/or
-    // `user-select: none` on <html>/<body>. Real web apps (Docs, Figma, Gmail) use
-    // addEventListener for their own menus/clipboard, so we leave those alone unless the
-    // user forces the feature on every site.
+    // Static signatures visible from this world: inline handler attributes (`oncontextmenu="return false"`)
+    // and `user-select: none` on <html>/<body>. Script-assigned blockers are caught by the outcome handlers.
     // Returns the set of event types the page blocks (empty set = nothing to unblock).
     const detectCopyProtection = () => {
         const blocked = new Set();
-        const roots = [window, document, document.documentElement, document.body];
+        const roots = [document.documentElement, document.body];
         for (const type of ALL_TYPES) {
             const names = HANDLERS_BY_TYPE[type];
             const selector = names.map((name) => `[${name}]`).join(',');
-            if (roots.some((node) => hasHandlerProperty(node, names)) || document.querySelector?.(selector)) blocked.add(type);
+            if (roots.some((node) => hasInlineHandler(node, names)) || document.querySelector?.(selector)) blocked.add(type);
         }
         // user-select:none on the page is the other common signature: it blocks selection, copy and cut.
         if (isSelectionBlockedByCss(document.body) || isSelectionBlockedByCss(document.documentElement)) {
@@ -192,7 +166,7 @@
             const names = HANDLERS_BY_TYPE[event.type];
             if (!names || !isEnabled() || blockedTypes.has(event.type)) return;
             const path = typeof event.composedPath === 'function' ? event.composedPath() : [event.target, document, window];
-            if (path.some((node) => hasHandlerProperty(node, names)) || detectCopyProtection().has(event.type)) {
+            if (path.some((node) => hasInlineHandler(node, names)) || detectCopyProtection().has(event.type)) {
                 activate([event.type]);
             }
         };

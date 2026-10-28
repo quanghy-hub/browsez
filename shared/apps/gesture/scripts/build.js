@@ -29,6 +29,7 @@ const ISOLATED_FILES = [
     'shared/floating-ui.js',
     'shared/floating-core.js',
     'shared/touch-core.js',
+    'shared/toast-kit/index.global.js',
     'shared/toast-core.js',
     'shared/selection-query.js',
     'shared/selection-snapshot.js',
