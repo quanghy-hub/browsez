@@ -2,10 +2,13 @@
 /**
  * Mobile Extensions Packaging Script for Android (Quetta, Kiwi, Lemur)
  *
- * Compiles bundles and creates Android-optimized zip packages for:
- *   - mobile-gesture.zip
- *   - mobile-homepage.zip
- *   - mobile-session.zip
+ * Compiles bundles and creates Android-optimized zip + CRX3 packages for:
+ *   - mobile-gesture.zip / .crx
+ *   - mobile-homepage.zip / .crx
+ *   - mobile-session.zip / .crx
+ *
+ * Each CRX is signed with its own private key kept outside the repo (BROWSEZ_CRX_KEY_DIR, default
+ * ~/.config/browsez/<name>.pem; generated on first run). Same key = same extension ID.
  *
  * Output: dist-mobile/ (or custom directory passed as argv[2])
  */
@@ -17,6 +20,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { packZip, resolveBuildDate } from './pack-zip.mjs';
+import { loadOrCreateKey, packCrx } from './pack-crx.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -95,9 +99,18 @@ export async function buildMobilePackages(outDir = DEFAULT_OUT_DIR) {
     const sha256 = crypto.createHash('sha256').update(fileBuffer).digest('hex');
     checksums.push(`${sha256}  ${ext.zipFileName}`);
 
+    const crxFileName = ext.zipFileName.replace(/\.zip$/, '.crx');
+    const crxPath = path.join(outDir, crxFileName);
+    const { key, keyPath, created } = await loadOrCreateKey(ext.name);
+    console.log(`  🔑 CRX key: ${keyPath}${created ? ' (mới tạo, hãy sao lưu)' : ''}`);
+    const crxResult = await packCrx({ zipPath, crxPath, privateKey: key });
+    checksums.push(`${crypto.createHash('sha256').update(await readFile(crxPath)).digest('hex')}  ${crxFileName}`);
+
     results.push({
       ...ext,
       zipPath,
+      crxFileName,
+      extensionId: crxResult.extensionId,
       byteSize: packResult.byteSize,
       entryCount: packResult.entryCount,
       sha256,
@@ -105,6 +118,9 @@ export async function buildMobilePackages(outDir = DEFAULT_OUT_DIR) {
 
     console.log(
       `  \x1b[32m✔ Built ${ext.zipFileName}\x1b[0m (${packResult.entryCount} entries, ${(packResult.byteSize / 1024).toFixed(1)} KB)`,
+    );
+    console.log(
+      `  \x1b[32m✔ Built ${crxFileName}\x1b[0m (${(crxResult.byteSize / 1024).toFixed(1)} KB, id ${crxResult.extensionId})`,
     );
     console.log(`    SHA256: ${sha256}\n`);
   }
@@ -119,7 +135,7 @@ export async function buildMobilePackages(outDir = DEFAULT_OUT_DIR) {
   console.log('================================================================');
   for (const res of results) {
     console.log(
-      `- ${res.zipFileName.padEnd(22)}: ${(res.byteSize / 1024).toFixed(1).padStart(7)} KB (${res.entryCount} files)`,
+      `- ${res.zipFileName.padEnd(22)}: ${(res.byteSize / 1024).toFixed(1).padStart(7)} KB (${res.entryCount} files) | ${res.crxFileName} id ${res.extensionId}`,
     );
   }
 
