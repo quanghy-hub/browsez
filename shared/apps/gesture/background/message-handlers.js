@@ -47,6 +47,27 @@
         return { ok: true };
     };
 
+    // Văn bản ngắn hơn ngưỡng này thì bộ nhận diện của trình duyệt không đủ tin cậy.
+    const MIN_DETECT_CHARS = 12;
+
+    // Ưu tiên bộ nhận diện offline sẵn có của trình duyệt (CLD); không chắc chắn hoặc không có thì dùng luật thủ công.
+    const detectSourceLanguage = async (text, targetLanguage) => {
+        const heuristic = ext.background.translateApi?.detectSourceLanguage?.(text, targetLanguage) || '';
+        if (heuristic === 'vi' || text.length < MIN_DETECT_CHARS || typeof chrome.i18n?.detectLanguage !== 'function') {
+            return heuristic;
+        }
+        try {
+            const result = await chrome.i18n.detectLanguage(text);
+            const top = result?.isReliable ? result.languages?.[0]?.language : '';
+            const code = String(top || '')
+                .split(/[-_]/)[0]
+                .toLowerCase();
+            return code && code !== 'und' ? code : heuristic;
+        } catch {
+            return heuristic;
+        }
+    };
+
     const handleTranslateText = async (payload) => {
         const text = String(payload?.text ?? '').trim();
         if (!text) {
@@ -55,7 +76,7 @@
 
         const registry = ext.background.apiServiceRegistry;
         let targetLanguage = payload?.targetLanguage ?? registry.detectTargetLanguage(text);
-        const detectedSource = payload?.sourceLanguage || ext.background.translateApi?.detectSourceLanguage?.(text, targetLanguage) || '';
+        const detectedSource = payload?.sourceLanguage || (await detectSourceLanguage(text, targetLanguage));
 
         // Offline-first: model Bergamot en→vi chạy local (nếu đã tải +
         // bật) giúp hội thoại nhanh không phụ thuộc mạng; lỗi thì lặng lẽ rơi online.

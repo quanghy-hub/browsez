@@ -89,6 +89,12 @@ module.exports = async ({ runTest, assert }) => {
         assert.equal(utils.detectSourceLanguage('東京は日本の首都です', 'vi'), 'auto');
     });
 
+    await runTest('detectSourceLanguage: câu tiếng Anh ngắn gọn, ít từ chức năng vẫn là en (để đi đường offline)', () => {
+        assert.equal(utils.detectSourceLanguage('Researchers say new scanners detect tumors earlier', 'vi'), 'en');
+        assert.equal(utils.detectSourceLanguage('Doctors could soon predict outcomes with simple imaging scores', 'vi'), 'en');
+        assert.equal(utils.detectSourceLanguage('Esta es una frase corta en español que debe ir online', 'vi'), 'auto');
+    });
+
     await runTest('detectSourceLanguage: nhận diện đúng tiếng Anh và tiếng Việt', () => {
         assert.equal(utils.detectSourceLanguage('The weather is nice today', 'vi'), 'en');
         assert.equal(utils.detectSourceLanguage('Hello', 'vi'), 'en');
@@ -216,7 +222,8 @@ module.exports = async ({ runTest, assert }) => {
     // ============================================================================
     // 5. handleTranslateText: budget tới offline và thử lại chiều ngược lại
     // ============================================================================
-    const { ext: handlerExt } = loadScripts(['background/message-handlers.js']);
+    const handlerChrome = {};
+    const { ext: handlerExt } = loadScripts(['background/message-handlers.js'], { globals: { chrome: handlerChrome } });
     const { handleTranslateText } = handlerExt.background.messageHandlers;
 
     await runTest('handleTranslateText: offlineBudgetMs được truyền tới tryTranslate', async () => {
@@ -239,6 +246,46 @@ module.exports = async ({ runTest, assert }) => {
         assert.equal(budgetSeen, 2500);
         assert.equal(res.result.provider, 'bergamot-offline');
         assert.equal(res.result.translatedText, 'Xin chào');
+    });
+
+    await runTest('handleTranslateText: nguồn lấy từ chrome.i18n.detectLanguage; không chắc thì dùng luật thủ công', async () => {
+        const sources = [];
+        handlerExt.background.apiServiceRegistry = {
+            detectTargetLanguage: () => 'vi',
+            executeTranslate: async () => ({ provider: 'google', translatedText: 'Dịch online' })
+        };
+        handlerExt.background.translateApi = { detectSourceLanguage: () => 'en' };
+        handlerExt.background.offlineTranslation = {
+            isPairSupported: (source) => {
+                sources.push(source);
+                return false;
+            },
+            isEnabled: async () => true,
+            tryTranslate: async () => null
+        };
+        try {
+            const detect = (languages, isReliable = true) => ({ i18n: { detectLanguage: async () => ({ isReliable, languages }) } });
+            handlerChrome.i18n = detect([{ language: 'fr', percentage: 98 }]).i18n;
+            await handleTranslateText({ text: 'Bonjour, comment allez-vous aujourd’hui ?' });
+            handlerChrome.i18n = detect([{ language: 'zh-CN', percentage: 90 }]).i18n;
+            await handleTranslateText({ text: '今天天气很好我们去公园散步吧' });
+            handlerChrome.i18n = detect([{ language: 'en', percentage: 99 }]).i18n;
+            await handleTranslateText({ text: 'Researchers say new scanners detect tumors earlier' });
+            handlerChrome.i18n = detect([{ language: 'fr', percentage: 40 }], false).i18n;
+            await handleTranslateText({ text: 'Researchers say new scanners detect tumors earlier' });
+            handlerChrome.i18n = {
+                detectLanguage: async () => {
+                    throw new Error('không hỗ trợ');
+                }
+            };
+            await handleTranslateText({ text: 'Researchers say new scanners detect tumors earlier' });
+            handlerChrome.i18n = detect([{ language: 'en', percentage: 99 }]).i18n;
+            await handleTranslateText({ text: 'Hello' });
+        } finally {
+            delete handlerChrome.i18n;
+            delete handlerExt.background.translateApi;
+        }
+        assert.deepEqual(sources, ['fr', 'zh', 'en', 'en', 'en', 'en']);
     });
 
     await runTest('handleTranslateText: kết quả giống input khi tự chọn chiều thì thử chiều ngược lại đúng một lần', async () => {

@@ -11,6 +11,7 @@ const BLOCK_TAGS = new Set(['P', 'DIV', 'BODY', 'HTML', 'ARTICLE', 'LI', 'UL', '
 const OCR_KEY_ERROR = 'Thiếu API key OCR. Vào popup → API Services → OCR để nhập key của bạn.';
 
 const QUICK_SEARCH_UI_FILES = [
+    'shared/messaging.js',
     'content/quick-search/constants.js',
     'content/quick-search/ui.js',
     'content/quick-search/action-menu.js',
@@ -83,6 +84,13 @@ class FakeElement {
         siblings.splice(siblings.indexOf(this) + 1, 0, element);
         element.parentElement = this.parentElement;
         return element;
+    }
+
+    replaceWith(node) {
+        const siblings = this.parentElement.children;
+        siblings[siblings.indexOf(this)] = node;
+        node.parentElement = this.parentElement;
+        this.parentElement = null;
     }
 
     remove() {
@@ -415,7 +423,7 @@ module.exports = async ({ runTest, assert }) => {
         assert.equal(env.toasts.length, 0);
     });
 
-    await runTest('quickSearch: DEFAULT_SETTINGS không còn icon từ xa, mọi provider có badge 1–2 ký tự và color hex', () => {
+    await runTest('quickSearch: DEFAULT_SETTINGS lấy favicon theo domain (không gắn URL từ xa), badge 1–2 ký tự + color hex là fallback', () => {
         const env = createEnv();
         loadFiles(env.sandbox, QUICK_SEARCH_UI_FILES);
         const { DEFAULT_SETTINGS } = env.sandbox.GestureExtension.quickSearch;
@@ -424,13 +432,22 @@ module.exports = async ({ runTest, assert }) => {
         assert.ok(providers.length > 0);
         for (const provider of providers) {
             assert.ok(!/^https?:/i.test(String(provider.icon || '')), `${provider.id} vẫn có icon từ xa`);
+            assert.match(provider.domain, /^[a-z0-9.-]+\.[a-z]+$/i, `${provider.id} thiếu domain`);
             assert.ok(provider.badge && provider.badge.length >= 1 && provider.badge.length <= 2, `${provider.id} thiếu badge`);
             assert.match(provider.color, /^#[0-9a-f]{6}$/i, `${provider.id} thiếu color`);
         }
     });
 
-    await runTest('quickSearch: menu truyền badge và color của provider, bubble vẽ badge màu và không tạo thẻ <img>', () => {
-        const env = createEnv();
+    await runTest('quickSearch: bubble hiện badge ngay, rồi thay bằng favicon Google tải qua background (không <img> trỏ URL từ xa)', async () => {
+        const requested = [];
+        const env = createEnv({
+            replies: {
+                'gesture-ext/fetch-image-data-url': (payload) => {
+                    requested.push(payload.url);
+                    return { ok: true, dataUrl: 'data:image/png;base64,AAAA' };
+                }
+            }
+        });
         loadFiles(env.sandbox, QUICK_SEARCH_UI_FILES);
         const { quickSearch } = env.sandbox.GestureExtension;
         let items = [];
@@ -455,11 +472,11 @@ module.exports = async ({ runTest, assert }) => {
         const google = items.find((item) => item.label === 'Google');
         assert.equal(google.badge, 'G');
         assert.equal(google.color, '#4285f4');
+        assert.equal(google.domain, 'google.com');
         assert.equal(google.icon, undefined);
 
         quickSearch.ui.createBubble('text').show(items, 10, 10, 5);
 
-        assert.equal(env.created.filter((element) => element.tagName === 'IMG').length, 0);
         const badges = env.created.filter((element) => element.className === 'gesture-quick-search-badge');
         assert.deepEqual(
             badges.map((element) => [element.textContent, element.style.background]),
@@ -468,6 +485,32 @@ module.exports = async ({ runTest, assert }) => {
                 ['C', '#10a37f']
             ]
         );
+
+        await new Promise((resolve) => setImmediate(resolve));
+
+        assert.deepEqual(requested, [
+            'https://www.google.com/s2/favicons?domain=google.com&sz=64',
+            'https://www.google.com/s2/favicons?domain=chatgpt.com&sz=64'
+        ]);
+        const images = env.created.filter((element) => element.tagName === 'IMG');
+        assert.deepEqual(
+            images.map((element) => element.src),
+            ['data:image/png;base64,AAAA', 'data:image/png;base64,AAAA']
+        );
+        assert.ok(badges.every((badge) => badge.parentElement === null), 'badge phải được thay bằng favicon');
+    });
+
+    await runTest('quickSearch: không tải được favicon thì giữ badge', async () => {
+        const env = createEnv({ replies: { 'gesture-ext/fetch-image-data-url': () => ({ ok: false, error: 'offline' }) } });
+        loadFiles(env.sandbox, QUICK_SEARCH_UI_FILES);
+        const { quickSearch } = env.sandbox.GestureExtension;
+        quickSearch.ui.createBubble('text').show([{ label: 'Google', domain: 'google.com', badge: 'G', color: '#4285f4' }], 10, 10, 5);
+
+        await new Promise((resolve) => setImmediate(resolve));
+
+        assert.equal(env.created.filter((element) => element.tagName === 'IMG').length, 0);
+        const badge = env.created.find((element) => element.className === 'gesture-quick-search-badge');
+        assert.ok(badge.parentElement);
     });
 
     await runTest('quickSearch: dọn vùng chọn không blur nút đang focus, nhưng blur và thu gọn ô input', () => {

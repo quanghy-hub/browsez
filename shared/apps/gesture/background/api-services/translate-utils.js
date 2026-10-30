@@ -59,7 +59,13 @@
     const VI_ACCENTED_WORD = /[àáảãạăằắẳẵặâầấẩẫậđèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵ]/iu;
     const VI_DISTINCT_WORD = /[đăơưạảặẳẵằắậẩẫầấẹẻẽệểễềếịỉĩọỏộổỗồốợởỡờớụủũựửữừứỳỵỷỹ]/iu;
     const ENGLISH_STOPWORDS = new Set(
-        'the and of to is in that it for with on are this you be was as at by from have not or an a'.split(' ')
+        (
+            'the and of to is in that it for with on are this you be was as at by from have not or an a ' +
+            'but if do does did has had been were will would can could should may might must ' +
+            'we she they my our your his her their its what which who whom when where why how ' +
+            'there these those than then just into about after before over more most some any ' +
+            'new now out up one two'
+        ).split(' ')
     );
 
     // Tiếng Việt khi ≥30% từ có dấu và có ít nhất một từ mang dấu riêng của tiếng Việt

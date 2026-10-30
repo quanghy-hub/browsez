@@ -74,6 +74,12 @@
             // Offline translation toggle
             registerAutoSave(els.featureOfflineTranslateEnabled, 'change');
 
+            // Read aloud (YouTube subtitles TTS): without a listener the controls render but never save.
+            registerAutoSave(safeGetElementById('youtube-subtitles-tts-enabled'), 'change');
+            registerAutoSave(safeGetElementById('youtube-subtitles-tts-voice'), 'change');
+            registerAutoSave(safeGetElementById('youtube-subtitles-tts-rate'), 'change', { restoreWhenEmpty: true });
+            registerAutoSave(safeGetElementById('youtube-subtitles-tts-duck'), 'change', { restoreWhenEmpty: true });
+
             // Platform selector: nạp lại giá trị gestures của platform mới chọn
             // (desktop/mobile có config độc lập), không cần lưu config.
             if (els.gPlatform) {

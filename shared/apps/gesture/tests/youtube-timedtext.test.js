@@ -125,6 +125,96 @@ module.exports = async ({ runTest, assert }) => {
         }
     );
 
+    await runTest(
+        'youtubeSubtitles timedtext: track đang hiện đã bằng ngôn ngữ đích (audio lồng tiếng) thì lấy track gốc tiếng Anh',
+        async () => {
+            const dubbedUrl = 'https://www.youtube.com/api/timedtext?v=abc&lang=vi&fmt=srv3&pot=TOKEN123&caps=asr&signature=SIG';
+            const events = (text) => [{ tStartMs: 1000, dDurationMs: 2000, segs: [{ utf8: text }] }];
+            const serve = (url) => {
+                const params = new URL(url).searchParams;
+                const key = `${params.get('lang')}|${params.get('kind') || ''}`;
+                const table = { 'vi|': 'Xin chào các bạn', 'en|': 'Hello everyone', 'en|asr': 'hello everyone asr' };
+                return Promise.resolve(json3(table[key] ? events(table[key]) : []));
+            };
+            const run = async ({ avoid, fetchImpl = serve, url = dubbedUrl }) => {
+                const env = createSandbox({ bufferedEntries: [{ name: url }], fetchImpl });
+                env.ns.timedtextSource.setAvoidLanguage(avoid);
+                env.ns.timedtextSource.startCapture();
+                const cues = await env.ns.timedtextSource.ensureCuesForVideo(null, { videoId: 'abc' });
+                return { env, cues: cues.map((cue) => cue.text), lang: env.ns.timedtextSource.getTrackLanguage('abc') };
+            };
+
+            const swapped = await run({ avoid: 'vi' });
+            assert.deepEqual(swapped.cues, ['Hello everyone'], 'dùng track gốc tiếng Anh thay vì track Việt');
+            assert.equal(swapped.lang, 'en', 'nguồn dịch là tiếng Anh');
+            const first = new URL(swapped.env.fetched[0].url).searchParams;
+            assert.equal(first.get('lang'), 'en');
+            assert.equal(first.get('pot'), 'TOKEN123', 'giữ nguyên token của player');
+            assert.equal(first.get('kind'), null);
+
+            const asrOnly = await run({
+                avoid: 'vi',
+                fetchImpl: (url) => serve(url.replace('lang=en&', 'lang=zz&').replace(/lang=en$/, 'lang=zz'))
+            });
+            assert.deepEqual(asrOnly.cues, ['Xin chào các bạn'], 'không có track gốc nào thì giữ track đang hiện');
+            assert.equal(asrOnly.lang, 'vi');
+
+            const onlyAsr = await run({
+                avoid: 'vi',
+                fetchImpl: (url) =>
+                    serve(url).then((r) =>
+                        new URL(url).searchParams.get('lang') === 'en' && !new URL(url).searchParams.get('kind') ? json3([]) : r
+                    )
+            });
+            assert.deepEqual(onlyAsr.cues, ['hello everyone asr'], 'track tiếng Anh thủ công trống thì thử track tự động');
+
+            const noAvoid = await run({ avoid: '' });
+            assert.deepEqual(noAvoid.cues, ['Xin chào các bạn'], 'không bật tránh ngôn ngữ thì giữ nguyên hành vi cũ');
+            const otherLang = await run({ avoid: 'vi', url: dubbedUrl.replace('lang=vi', 'lang=en') });
+            assert.deepEqual(otherLang.cues, ['Hello everyone'], 'track đang hiện không phải ngôn ngữ đích thì không đổi track');
+            assert.equal(otherLang.env.fetched.length, 1);
+        }
+    );
+
+    await runTest('youtubeSubtitles timedtext: đổi ngôn ngữ đích thì xoá cache transcript để chọn lại track', () => {
+        const { ns } = createSandbox();
+        ns.timedtextSource.setCuesForVideo('v1', [{ startTime: 1, endTime: 2, text: 'xin chào' }]);
+        ns.timedtextSource.setAvoidLanguage('vi');
+        assert.equal(ns.timedtextSource.hasCues('v1'), false);
+        ns.timedtextSource.setCuesForVideo('v1', [{ startTime: 1, endTime: 2, text: 'xin chào' }]);
+        ns.timedtextSource.setAvoidLanguage('vi-VN');
+        assert.equal(ns.timedtextSource.hasCues('v1'), true, 'cùng ngôn ngữ thì giữ cache');
+    });
+
+    await runTest(
+        'youtubeSubtitles prefetch: chỉ đọc (không hiện khung) thì dịch trước cả cue đang phát, có khung thì chừa vùng 4 giây',
+        async () => {
+            const run = async (display) => {
+                const { ns } = createSandbox();
+                ns.timedtextSource.setCuesForVideo('abc', [
+                    { startTime: 100, endTime: 103, text: 'current cue is playing now' },
+                    { startTime: 110, endTime: 113, text: 'next cue after a while' }
+                ]);
+                const created = [];
+                const translator = {
+                    hasCached: () => false,
+                    async translateCaption(key) {
+                        created.push(key);
+                        return { text: 'ok', error: '' };
+                    }
+                };
+                const state = { enabled: true, video: { currentTime: 100, dataset: { videoId: 'abc' }, textTracks: [] } };
+                if (display !== undefined) state.display = display;
+                ns.createPrefetcher({ state, settings: () => ({}), translator }).pump({ force: true });
+                await flush();
+                return created;
+            };
+            assert.deepEqual([...(await run(false))], ['current cue is playing now', 'next cue after a while']);
+            assert.deepEqual([...(await run(true))], ['next cue after a while']);
+            assert.deepEqual([...(await run(undefined))], ['next cue after a while'], 'không đặt display thì giữ hành vi cũ');
+        }
+    );
+
     await runTest('youtubeSubtitles timedtext: getCueAt chọn đúng cue, cue chồng nhau lấy dòng mới nhất', () => {
         const { ns } = createSandbox();
         ns.timedtextSource.setCuesForVideo('v1', [

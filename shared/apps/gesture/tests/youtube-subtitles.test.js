@@ -65,6 +65,12 @@ class FakeElement {
     addEventListener(type, fn) {
         (this.listeners[type] = this.listeners[type] || []).push(fn);
     }
+    append(...nodes) {
+        nodes.forEach((node) => this.appendChild(node));
+    }
+    setAttribute(name, value) {
+        (this.attributes = this.attributes || {})[name] = String(value);
+    }
     set innerHTML(markup) {
         // Only the static subtitle markup is ever assigned here.
         this.children = [];
@@ -305,6 +311,56 @@ module.exports = async ({ runTest, assert }) => {
         assert.equal(container.style.left, '40px', 'a box the user placed stays where it was put');
         assert.equal(container.style.top, '300px');
     });
+
+    await runTest(
+        'youtubeSubtitles: nút đọc phụ đề trong khung — trạng thái bật/đang đọc/lỗi, bấm gọi handler, không kích hoạt kéo thả',
+        () => {
+            const h = createManagerHarness();
+            const { ns } = h.env;
+            let toggles = 0;
+            ns.dom.setTtsToggleHandler(() => {
+                toggles += 1;
+            });
+            // Đặt trạng thái trước khi khung tồn tại: khung tạo ra sau vẫn đúng trạng thái.
+            ns.dom.setTtsButtonState({ enabled: true, available: true, speaking: false, error: '' });
+            const container = ns.dom.ensureSubtitleContainer();
+            const button = container.querySelector('.sub-tts');
+            assert.ok(button, 'khung phụ đề có nút .sub-tts');
+            assert.equal(button.classList.contains('is-active'), true);
+            assert.equal(button.attributes['aria-pressed'], 'true');
+
+            ns.dom.setTtsButtonState({ speaking: true });
+            assert.equal(button.title, 'Đang đọc phụ đề (bấm để tắt)', 'đang đọc chỉ đổi tooltip, không nhấp nháy');
+            ns.dom.setTtsButtonState({ speaking: false, error: 'không bắt đầu đọc' });
+            assert.equal(button.classList.contains('is-error'), true);
+            assert.match(button.title, /lỗi: không bắt đầu đọc/);
+            ns.dom.setTtsButtonState({ enabled: false });
+            assert.equal(button.classList.contains('is-active'), false);
+            assert.equal(button.classList.contains('is-error'), false, 'tắt thì không còn báo lỗi');
+            ns.dom.setTtsButtonState({ available: false });
+            assert.equal(button.hidden, true, 'không có speechSynthesis thì ẩn nút');
+
+            let stopped = false;
+            button.listeners.pointerdown.forEach((fn) => fn({ stopPropagation: () => (stopped = true) }));
+            assert.equal(stopped, true, 'pointerdown không lan lên khung (tránh kéo thả)');
+            button.listeners.click.forEach((fn) => fn({ preventDefault() {}, stopPropagation() {} }));
+            assert.equal(toggles, 1);
+
+            // Nút tốc độ: hiện mức hiện tại, bấm gọi handler riêng.
+            let rateClicks = 0;
+            ns.dom.setTtsRateHandler(() => {
+                rateClicks += 1;
+            });
+            ns.dom.setTtsButtonState({ available: true, enabled: true, rate: 1.75 });
+            const rateButton = container.querySelector('.sub-tts-rate');
+            assert.ok(rateButton, 'khung phụ đề có nút tốc độ');
+            assert.equal(rateButton.textContent, '1.75×');
+            assert.match(rateButton.title, /1\.75×/);
+            rateButton.listeners.click.forEach((fn) => fn({ preventDefault() {}, stopPropagation() {} }));
+            assert.equal(rateClicks, 1);
+            assert.equal(button.attributes['data-sub-control'], '', 'nút con đánh dấu để khung không bắt kéo thả từ đây');
+        }
+    );
 
     await runTest('youtubeSubtitles: chỉ ghi biến CSS lên <html> khi giá trị đổi', () => {
         const h = createManagerHarness();

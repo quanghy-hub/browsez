@@ -14,23 +14,56 @@
         return fallback;
     };
 
+    const FAVICON_SIZE = 64;
+    // domain -> Promise<dataUrl|''>; một lần tải cho mọi lần mở bubble.
+    const faviconCache = new Map();
+
+    // Tải qua background: <img> trực tiếp bị CSP img-src của trang chặn.
+    const loadFavicon = (domain) => {
+        if (!faviconCache.has(domain)) {
+            const url = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=${FAVICON_SIZE}`;
+            const send = ext.shared.messaging?.sendRuntimeMessage;
+            const request = (send ? send('gesture-ext/fetch-image-data-url', { url }, { alwaysResolve: true }) : Promise.resolve(null))
+                .then((response) => (response?.ok && response.dataUrl ? response.dataUrl : ''))
+                .catch(() => '');
+            faviconCache.set(domain, request);
+            request.then((dataUrl) => {
+                if (!dataUrl) faviconCache.delete(domain);
+            });
+        }
+        return faviconCache.get(domain);
+    };
+
+    const createBadgeIcon = (item) => {
+        if (!item.badge) {
+            return createFallbackIcon(item.label);
+        }
+        const badge = document.createElement('span');
+        badge.className = 'gesture-quick-search-badge';
+        badge.textContent = item.badge;
+        if (item.color) {
+            badge.style.background = item.color;
+        }
+        return badge;
+    };
+
     const createIconElement = (item) => {
         if (item.glyph) {
             return createFallbackIcon(item.glyph);
         }
 
-        // Provider không tải favicon từ xa (lộ origin trang, bị CSP chặn): hiện badge chữ trên nền màu.
-        if (item.badge) {
-            const badge = document.createElement('span');
-            badge.className = 'gesture-quick-search-badge';
-            badge.textContent = item.badge;
-            if (item.color) {
-                badge.style.background = item.color;
-            }
-            return badge;
+        const fallback = createBadgeIcon(item);
+        if (item.domain) {
+            loadFavicon(item.domain).then((dataUrl) => {
+                if (!dataUrl || !fallback.parentElement) return;
+                const image = document.createElement('img');
+                image.className = 'gesture-quick-search-favicon';
+                image.alt = '';
+                image.src = dataUrl;
+                fallback.replaceWith(image);
+            });
         }
-
-        return createFallbackIcon(item.label);
+        return fallback;
     };
 
     const UI_STYLES = `
@@ -93,6 +126,16 @@
         }
         .gesture-quick-search-item:hover {
             background: rgba(255, 255, 255, 0.15);
+        }
+        .gesture-quick-search-favicon {
+            width: 18px;
+            height: 18px;
+            display: block;
+            flex: 0 0 auto;
+            object-fit: contain;
+            margin: 0;
+            padding: 0;
+            border: 0;
         }
         .gesture-quick-search-glyph {
             display: flex;

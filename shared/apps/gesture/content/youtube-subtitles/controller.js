@@ -5,7 +5,10 @@
     youtubeSubtitles.createController = ({ getConfig, storage }) => {
         let settings = getConfig().youtubeSubtitles;
         const state = {
+            // enabled: bộ máy dịch đang chạy (transcript, dịch trước, đọc); display: khung phụ đề dịch có đang hiện không.
+            // Hai việc độc lập: có thể chỉ hiện chữ dịch, chỉ đọc (không hiện khung), hoặc cả hai.
             enabled: false,
+            display: false,
             lastSource: '',
             lastRenderedSource: '',
             consumedWordCount: 0,
@@ -62,6 +65,55 @@
             shouldDefer: () => !!state.liveTranslatePending
         });
 
+        const ttsSpeaker = youtubeSubtitles.createTtsSpeaker();
+        const ttsScheduler = youtubeSubtitles.createTtsScheduler({
+            state,
+            settings: () => settings,
+            translator: youtubeSubtitles.translator,
+            speaker: ttsSpeaker,
+            normalizeCueText: (text) => youtubeSubtitles.captionSource.normalizeCueText(text),
+            onStatus: (status) => youtubeSubtitles.dom.setTtsButtonState(status),
+            // Cue của transcript đầy đủ; không có transcript (chỉ có phụ đề đang hiện) thì không đọc.
+            getCues: (video) => {
+                const timedtext = youtubeSubtitles.timedtextSource;
+                const videoId = timedtext?.getVideoId?.(video);
+                return videoId && timedtext?.hasCues?.(videoId) ? timedtext.getCachedCues(videoId) : [];
+            }
+        });
+
+        // Ngôn ngữ của track phụ đề đang xem: dịch đúng nguồn, và không dịch phụ đề đã bằng ngôn ngữ đích.
+        youtubeSubtitles.translator.setSourceLanguageProvider(() => {
+            const timedtext = youtubeSubtitles.timedtextSource;
+            const videoId = state.video ? timedtext?.getVideoId?.(state.video) : '';
+            return videoId ? timedtext?.getTrackLanguage?.(videoId) || '' : '';
+        });
+
+        const syncTts = () => {
+            youtubeSubtitles.dom.setTtsButtonState({
+                enabled: !!settings?.ttsEnabled,
+                available: ttsSpeaker.isAvailable(),
+                rate: Number(settings?.ttsRate) || 1.5,
+                error: ''
+            });
+            if (state.enabled && settings?.ttsEnabled && state.video) {
+                ttsScheduler.start(state.video);
+            } else {
+                ttsScheduler.stop();
+            }
+        };
+
+        // Nút tốc độ: các mức hay dùng, vòng lại mức nhỏ nhất sau mức lớn nhất. Áp dụng từ câu kế tiếp.
+        const TTS_RATE_STEPS = [1, 1.25, 1.5, 1.75, 2, 2.5];
+        youtubeSubtitles.dom.setTtsRateHandler(() => {
+            const current = Number(settings?.ttsRate) || 1.5;
+            const next = TTS_RATE_STEPS.find((step) => step > current + 0.01) ?? TTS_RATE_STEPS[0];
+            persistSettings({ ttsRate: next }).catch(() => {});
+            youtubeSubtitles.dom.setTtsButtonState({ rate: next });
+        });
+
+        // Nút trong khung phụ đề: bật/tắt đọc ngay, lưu vào cài đặt (popup đọc lại cùng giá trị).
+        youtubeSubtitles.dom.setTtsToggleHandler(() => toggleTts());
+
         const videoSync = youtubeSubtitles.createVideoSync({
             state,
             renderCurrentCaption: captionManager.renderCurrentCaption,
@@ -81,9 +133,12 @@
             }
         });
 
+        // Dừng cả bộ máy (khi đổi trang, huỷ extension, hoặc không còn gì để chạy).
         const stopTranslationMode = () => {
             observer?.stop();
             state.enabled = false;
+            state.display = false;
+            ttsScheduler.stop();
             prefetcher.reset();
             captionManager.resetCaptionState();
             invalidatePendingRender();
@@ -101,16 +156,13 @@
             youtubeSubtitles.dom.setTranslateButtonState(false);
         };
 
-        const startTranslationMode = () => {
+        const startEngine = () => {
             const video = captionManager.getCurrentVideo();
             if (!video) {
                 return false;
             }
             state.enabled = true;
-            observer?.start();
             videoSync.bindVideoSync(video);
-            youtubeSubtitles.dom.setTranslateButtonState(true);
-            captionManager.renderCurrentCaption().catch(() => {});
             // Track/cues nạp bất đồng bộ sau khi bật: quét prefetch sớm thêm
             // một nhịp nữa để dịch được trước đoạn sắp phát.
             window.setTimeout(() => {
@@ -121,20 +173,57 @@
             return true;
         };
 
-        const toggleTranslationMode = () => {
-            if (state.enabled) {
-                stopTranslationMode();
-                persistSettings({ enabled: false }).catch(() => {});
-                return;
+        // Đưa trạng thái thật về đúng hai công tắc độc lập: settings.enabled (hiện khung phụ đề dịch) và
+        // settings.ttsEnabled (đọc to). Bộ máy chạy khi ít nhất một công tắc bật.
+        // Trả về false khi cần chạy mà chưa thấy <video> (caller thử lại).
+        const applyMode = () => {
+            const wantDisplay = !!settings?.enabled;
+            const wantTts = !!settings?.ttsEnabled;
+            if (!wantDisplay && !wantTts) {
+                if (state.enabled) stopTranslationMode();
+                else syncTts();
+                return true;
             }
-            startTranslationMode();
-            persistSettings({ enabled: true }).catch(() => {});
+            if (!state.enabled && !startEngine()) {
+                return false;
+            }
+            const wasDisplaying = state.display;
+            state.display = wantDisplay;
+            youtubeSubtitles.dom.setTranslateButtonState(wantDisplay);
+            if (wantDisplay) {
+                observer?.start();
+                captionManager.renderCurrentCaption().catch(() => {});
+            } else {
+                observer?.stop();
+                if (wasDisplaying) {
+                    // Tắt hiện chữ: gỡ khung và trả lại phụ đề gốc của YouTube, nhưng vẫn dịch trước để đọc.
+                    invalidatePendingRender();
+                    captionManager.resetCaptionState();
+                    youtubeSubtitles.dom.removeSubtitleContainer();
+                    youtubeSubtitles.dom.setPlayerTranslating(false);
+                }
+            }
+            syncTts();
+            return true;
+        };
+
+        const startTranslationMode = applyMode;
+
+        const toggleTranslationMode = () => {
+            persistSettings({ enabled: !settings?.enabled }).catch(() => {});
+            applyMode();
+        };
+
+        const toggleTts = () => {
+            persistSettings({ ttsEnabled: !settings?.ttsEnabled }).catch(() => {});
+            applyMode();
         };
 
         const pageEvents = youtubeSubtitles.createPageEvents({
             state,
             settings: () => settings,
             toggleTranslationMode,
+            toggleTts,
             stopTranslationMode,
             startTranslationMode
         });
@@ -151,6 +240,8 @@
         // Player tự gọi /api/timedtext (kèm token pot) khi bật CC: bắt lấy URL đó để tải transcript đầy
         // đủ, rồi hiện cue nguyên vẹn và dịch trước cả đoạn phía trước.
         const timedtext = youtubeSubtitles.timedtextSource;
+        // Track đang hiện đã bằng ngôn ngữ đích thì lấy track gốc làm nguồn dịch.
+        timedtext?.setAvoidLanguage?.(settings?.targetLang);
         timedtext?.startCapture?.();
         const unsubscribeCapture =
             timedtext?.onCaptureChange?.((videoId) => {
@@ -171,6 +262,7 @@
             startTranslationMode,
             stopTranslationMode,
             toggleTranslationMode,
+            toggleTts,
             renderCurrentCaption: captionManager.renderCurrentCaption,
             bindVideoSync: videoSync.bindVideoSync,
             persistSettings,
@@ -181,12 +273,28 @@
                 // Đổi ngôn ngữ đích → bỏ bản dịch cache/prefetch của ngôn ngữ cũ.
                 if (settings?.targetLang !== previousTargetLang) {
                     youtubeSubtitles.translator.setTargetLanguage?.(settings?.targetLang);
+                    timedtext?.setAvoidLanguage?.(settings?.targetLang);
+                    // setAvoidLanguage xoá cache transcript: nạp lại theo ngôn ngữ đích mới.
+                    const video = state.video;
+                    const videoId = video ? timedtext?.getVideoId?.(video) : '';
+                    if (state.enabled && videoId) {
+                        Promise.resolve(timedtext.ensureCuesForVideo(video, { videoId }))
+                            .then(() => {
+                                if (!state.enabled) return;
+                                captionManager.renderCurrentCaption().catch(() => {});
+                                prefetcher.pump({ force: true });
+                            })
+                            .catch(() => {});
+                    }
                     prefetcher.reset();
                     invalidatePendingRender();
                     captionManager.resetCaptionState();
                 }
-                if (!settings.enabled && state.enabled) {
-                    stopTranslationMode();
+                // Công tắc đổi từ popup hay tab khác: đưa bộ máy về đúng trạng thái (chỉ trên trang xem video).
+                if (state.enabled || (youtubeSubtitles.mounted && youtubeSubtitles.isWatchPage())) {
+                    applyMode();
+                } else {
+                    syncTts();
                 }
             },
             destroy() {

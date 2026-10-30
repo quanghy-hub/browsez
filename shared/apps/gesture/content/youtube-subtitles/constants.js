@@ -5,6 +5,7 @@
     youtubeSubtitles.SELECTORS = Object.freeze({
         player: '#movie_player, .html5-video-player',
         translateButton: '#gesture-youtube-subtitles-toggle',
+        ttsButton: '#gesture-youtube-subtitles-tts-toggle',
         container: '#yt-bilingual-subtitles'
     });
 
@@ -43,5 +44,13 @@
     // Trần chờ kết quả dịch trên đường hiển thị: request bị treo (provider
     // chậm/bị chặn) không được phép đóng băng phụ đề vĩnh viễn.
     youtubeSubtitles.LIVE_TRANSLATE_TIMEOUT_MS = 15000;
+    // Đọc phụ đề (TTS giọng hệ thống): nhịp kiểm tra vị trí phát, thời gian cho phép vào cue muộn mà vẫn đọc,
+    // trần tốc độ nói khi câu dịch dài hơn khung thời gian, và tốc độ nói của giọng ở rate 1 (ký tự/giây, đo trên giọng Linh
+    // của macOS: ~12) dùng trước khi có số liệu đo thật.
+    youtubeSubtitles.TTS_TICK_MS = 120;
+    youtubeSubtitles.TTS_START_GRACE_SECONDS = 0.7;
+    youtubeSubtitles.TTS_MAX_RATE = 2.5;
+    youtubeSubtitles.TTS_DEFAULT_CHARS_PER_SECOND = 12;
+    youtubeSubtitles.TTS_START_TIMEOUT_MS = 4000;
     youtubeSubtitles.isWatchPage = () => /\/watch|[?&]v=/.test(window.location.href);
 })();

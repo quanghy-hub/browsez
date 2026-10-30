@@ -30,7 +30,10 @@
 
     const sendRuntimeMessage = (type, payload = {}) => ext.shared.messaging.sendRuntimeMessage(type, payload, { unwrapResult: true });
 
-    const translateDetailed = async (text, { cache, provider, targetLanguage, cleanResult = false, offlineBudgetMs } = {}) => {
+    const translateDetailed = async (
+        text,
+        { cache, provider, targetLanguage, cleanResult = false, offlineBudgetMs, sourceLanguage } = {}
+    ) => {
         const key = String(text || '').trim();
         if (!key) {
             return {
@@ -63,6 +66,7 @@
             text: key,
             ...(provider ? { provider } : {}),
             ...(targetLanguage ? { targetLanguage } : {}),
+            ...(sourceLanguage ? { sourceLanguage } : {}),
             ...(Number.isFinite(offlineBudgetMs) ? { offlineBudgetMs } : {})
         });
 

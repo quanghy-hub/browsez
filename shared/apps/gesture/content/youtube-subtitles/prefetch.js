@@ -32,18 +32,28 @@
         //   enumerateDisplayChunks để mô phỏng đúng cách chia chunk của đường hiển thị.
         const collectCandidates = (video) => {
             const currentTime = Number(video.currentTime) || 0;
-            const fromTime = currentTime + (youtubeSubtitles.PREFETCH_MIN_LEAD_SECONDS || 4);
-            const toTime = currentTime + lookaheadSeconds();
+            // Có khung phụ đề: chừa vùng cue đang hiện (ASR hay viết lại text). Chỉ đọc: cần cả cue đang phát.
+            const lead = state.display === false ? 0 : youtubeSubtitles.PREFETCH_MIN_LEAD_SECONDS || 4;
+            const fromTime = currentTime + lead;
+            // Model offline chạy trên máy: dịch luôn cả transcript một lần (phần phía sau vị trí phát trước,
+            // rồi tới phần đã qua để tua lại vẫn có sẵn). Provider online giữ cửa sổ hẹp để không dập quota.
+            const wholeVideo = !!translator.isOffline?.();
+            const toTime = wholeVideo ? Number.MAX_SAFE_INTEGER : currentTime + lookaheadSeconds();
             const timedtext = youtubeSubtitles.timedtextSource;
             const videoId = timedtext?.getVideoId?.(video);
 
             if (videoId && timedtext?.hasCues?.(videoId)) {
                 const seenKeys = new Set();
                 return timedtext
-                    .getCuesForWindow(fromTime, toTime, { videoId, video })
-                    .map((cue) => ({ key: normalizeCueText(cue.text), startTime: Number(cue.startTime) || fromTime }))
+                    .getCuesForWindow(wholeVideo ? 0 : fromTime, toTime, { videoId, video })
+                    .map((cue) => ({ key: normalizeCueText(cue.text), startTime: Number(cue.startTime) || 0 }))
                     .filter((candidate) => candidate.key && !seenKeys.has(candidate.key) && seenKeys.add(candidate.key))
-                    .sort((a, b) => a.startTime - b.startTime);
+                    .sort((a, b) => {
+                        // Phía trước vị trí phát trước (tăng dần), phần đã qua sau.
+                        const aAhead = a.startTime >= fromTime;
+                        const bAhead = b.startTime >= fromTime;
+                        return aAhead === bAhead ? a.startTime - b.startTime : aAhead ? -1 : 1;
+                    });
             }
             if (videoId && timedtext?.ensureCuesForVideo) {
                 Promise.resolve(timedtext.ensureCuesForVideo(video, { videoId }))

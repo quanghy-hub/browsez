@@ -204,6 +204,22 @@
             config.youtubeSubtitles.containerPosition.x !== '5%' ||
             config.youtubeSubtitles.containerPosition.y !== '70px';
         config.youtubeSubtitles.enabled = !!config.youtubeSubtitles.enabled;
+        config.youtubeSubtitles.ttsEnabled = config.youtubeSubtitles.ttsEnabled === true;
+        config.youtubeSubtitles.ttsVoice =
+            typeof config.youtubeSubtitles.ttsVoice === 'string' ? config.youtubeSubtitles.ttsVoice.trim() : '';
+        // Chỉ nhận số: khoá `ttsRate` của bản TTS cũ là chuỗi ('3') và có nghĩa khác.
+        config.youtubeSubtitles.ttsRate = clampNumber(
+            typeof config.youtubeSubtitles.ttsRate === 'number' ? config.youtubeSubtitles.ttsRate : 1.5,
+            1.5,
+            0.5,
+            2.5
+        );
+        config.youtubeSubtitles.ttsDuckPercent = clampNumber(config.youtubeSubtitles.ttsDuckPercent, 30, 0, 100);
+        // Khoá của các bản TTS cũ (engine/giọng/server riêng) không còn dùng.
+        delete config.youtubeSubtitles.ttsEngine;
+        delete config.youtubeSubtitles.ttsEdgeVoice;
+        delete config.youtubeSubtitles.ttsServerUrl;
+        delete config.youtubeSubtitles.ttsVoiceName;
 
         config.apiServices = config.apiServices && typeof config.apiServices === 'object' ? config.apiServices : {};
         config.apiServices.translate = normalizeApiServiceConfig('translate', config.apiServices.translate);

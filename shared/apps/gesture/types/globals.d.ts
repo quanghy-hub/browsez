@@ -159,6 +159,11 @@ declare global {
             showOriginal?: boolean;
             containerPosition?: { x?: string; y?: string };
             containerAlignment?: string;
+            containerPinned?: boolean;
+            ttsEnabled?: boolean;
+            ttsVoice?: string;
+            ttsRate?: number;
+            ttsDuckPercent?: number;
             enabled?: boolean;
         };
         apiServices?: ApiServicesConfig;

@@ -6,6 +6,15 @@ Tất cả những thay đổi quan trọng của dự án **Gesture Suite Exten
 
 ## [Unreleased]
 
+### ✨ Đọc phụ đề YouTube bằng giọng hệ thống (TTS) + 🐛 Fix dịch phụ đề
+
+- **Đọc phụ đề** (`speechSynthesis`, không gửi nội dung ra ngoài): đọc bản dịch đã có trong cache đúng theo dòng thời gian của video. Vào cue thì đọc, tua thì ngắt và bỏ cue đang dở, tạm dừng thì dừng đọc, bản dịch về quá hạn thì bỏ thay vì đọc trễ. Hạ âm lượng video khi đọc (mặc định còn 30%, không ghi đè nếu người dùng tự chỉnh). Tốc độ nền chỉnh được (0,5–2,5×, mặc định 1,5×); câu dài hơn khung thời gian của cue tự nói nhanh thêm tới 2,5×, tốc độ nói của giọng được đo lại sau mỗi câu.
+- **Hai công tắc độc lập**: hiện chữ dịch (nút dịch / Alt+T) và đọc giọng (nút loa nổi riêng, kéo được). Chỉ đọc thì không vẽ khung và giữ nguyên phụ đề gốc của YouTube; tắt cả hai thì bộ máy dừng hẳn. Trong khung phụ đề có nút loa và nút tốc độ; popup có mục Read aloud (bật/tắt, giọng, tốc độ, âm lượng nền).
+- **Fix popup**: các ô mới phải đăng ký tự lưu, nếu không bật công tắc trong popup không ghi gì vào cấu hình. **Fix khung phụ đề**: bấm nút con trong khung không còn bị kéo thả nuốt mất (`bindDragBehavior` nhận thêm `shouldStart`).
+- **Phụ đề không bị dịch nhầm**: mặc định nguồn là tiếng Anh để đi thẳng model offline (bỏ bước nhận diện), nhưng dùng ngôn ngữ của track phụ đề đang xem khi biết; phụ đề đã bằng ngôn ngữ đích (video lồng tiếng Việt) không dịch lại, và track tiếng Việt thì tự lấy track gốc tiếng Anh làm nguồn dịch. Khi dịch bằng model offline, cả transcript được dịch trước một lần (provider online vẫn giữ cửa sổ 90 giây để không dập quota).
+- **Dịch offline ổn định hơn**: bộ nhận diện tiếng Anh nhận ra nhiều câu ngắn hơn (mở rộng danh sách từ chức năng) và dùng `chrome.i18n.detectLanguage` khi đủ tin cậy, nên ít câu rơi nhầm về dịch online (chậm, dễ bị 429). Ô "Dịch offline" trong popup mặc định bật như cấu hình.
+- **Quick search**: icon nhà cung cấp lấy favicon Google (tải qua background, không bị CSP của trang chặn), badge chữ chỉ còn là dự phòng.
+
 ### 🐛 Fix + 🧹 Dọn code thừa
 
 - **Thông báo (toast) không bao giờ hiện**: `toast-core` chỉ gọi `BrowsezToast` nhưng toast-kit không nằm trong bundle, nên mọi thông báo ("Đã chép", lỗi OCR, "Đã lưu ảnh chụp video", "Đã mở khoá copy"…) bị nuốt. Giờ toast-kit được nạp trước `toast-core`.

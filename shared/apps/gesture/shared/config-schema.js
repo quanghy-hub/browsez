@@ -117,6 +117,10 @@
             containerPosition: { x: '5%', y: '70px' },
             containerAlignment: 'left',
             containerPinned: false,
+            ttsEnabled: false,
+            ttsVoice: '',
+            ttsRate: 1.5,
+            ttsDuckPercent: 30,
             enabled: true
         },
         apiServices: DEFAULT_API_SERVICES,

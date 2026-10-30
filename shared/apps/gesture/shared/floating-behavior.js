@@ -4,7 +4,7 @@
     const utils = ext.shared.floatingUtils;
 
     ext.shared.floatingBehavior = {
-        bindDragBehavior: ({ target, threshold = 6, getInitialPosition, onMove, onClick, onDragEnd }) => {
+        bindDragBehavior: ({ target, threshold = 6, getInitialPosition, onMove, onClick, onDragEnd, shouldStart }) => {
             if (!target || typeof target.addEventListener !== 'function' || typeof target.removeEventListener !== 'function') {
                 return () => {};
             }
@@ -64,6 +64,8 @@
 
             const onPointerDown = (event) => {
                 if (event.button !== 0) return;
+                // Nút con của khung (vd. bật/tắt đọc phụ đề): bắt pointer ở đây sẽ nuốt luôn sự kiện click của nút.
+                if (shouldStart && !shouldStart(event)) return;
                 pointerId = event.pointerId;
                 startX = event.clientX;
                 startY = event.clientY;

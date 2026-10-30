@@ -19,21 +19,22 @@
     });
 
     quickSearch.DEFAULT_SETTINGS = Object.freeze({
-        // Không tải favicon từ bên thứ ba: mỗi provider hiện badge chữ với màu riêng (xem ui.js).
+        // Icon là favicon Google theo `domain` (ui.js tải qua background); badge chữ chỉ là fallback khi chưa tải được.
         providers: [
-            { id: 'google', name: 'Google', url: 'https://www.google.com/search?q={{q}}', badge: 'G', color: '#4285f4' },
-            { id: 'perplexity', name: 'Perplexity', url: 'https://www.perplexity.ai/search?q={{q}}', badge: 'P', color: '#20808d' },
-            { id: 'chatgpt', name: 'ChatGPT', url: 'https://chatgpt.com/?q={{q}}', badge: 'C', color: '#10a37f' },
-            { id: 'gemini', name: 'Gemini', url: 'https://gemini.google.com/app?q={{q}}', badge: '✦', color: '#8e75ff' },
-            { id: 'claude', name: 'Claude', url: 'https://claude.ai/new?q={{q}}', badge: 'Cl', color: '#d97757' },
-            { id: 'copilot', name: 'Copilot', url: 'https://copilot.microsoft.com/?q={{q}}', badge: 'Co', color: '#0078d4' },
-            { id: 'bing', name: 'Bing', url: 'https://www.bing.com/search?q={{q}}', badge: 'B', color: '#008373' },
-            { id: 'duckduckgo', name: 'DuckDuckGo', url: 'https://duckduckgo.com/?q={{q}}', badge: 'D', color: '#de5833' },
-            { id: 'youtube', name: 'YouTube', url: 'https://www.youtube.com/results?search_query={{q}}', badge: '▶', color: '#ff0000' },
+            { id: 'google', name: 'Google', url: 'https://www.google.com/search?q={{q}}', domain: 'google.com', badge: 'G', color: '#4285f4' },
+            { id: 'perplexity', name: 'Perplexity', url: 'https://www.perplexity.ai/search?q={{q}}', domain: 'perplexity.ai', badge: 'P', color: '#20808d' },
+            { id: 'chatgpt', name: 'ChatGPT', url: 'https://chatgpt.com/?q={{q}}', domain: 'chatgpt.com', badge: 'C', color: '#10a37f' },
+            { id: 'gemini', name: 'Gemini', url: 'https://gemini.google.com/app?q={{q}}', domain: 'gemini.google.com', badge: '✦', color: '#8e75ff' },
+            { id: 'claude', name: 'Claude', url: 'https://claude.ai/new?q={{q}}', domain: 'claude.ai', badge: 'Cl', color: '#d97757' },
+            { id: 'copilot', name: 'Copilot', url: 'https://copilot.microsoft.com/?q={{q}}', domain: 'copilot.microsoft.com', badge: 'Co', color: '#0078d4' },
+            { id: 'bing', name: 'Bing', url: 'https://www.bing.com/search?q={{q}}', domain: 'bing.com', badge: 'B', color: '#008373' },
+            { id: 'duckduckgo', name: 'DuckDuckGo', url: 'https://duckduckgo.com/?q={{q}}', domain: 'duckduckgo.com', badge: 'D', color: '#de5833' },
+            { id: 'youtube', name: 'YouTube', url: 'https://www.youtube.com/results?search_query={{q}}', domain: 'youtube.com', badge: '▶', color: '#ff0000' },
             {
                 id: 'google-images',
                 name: 'Ảnh Google',
                 url: 'https://www.google.com/search?tbm=isch&q={{q}}',
+                domain: 'google.com',
                 badge: 'Im',
                 color: '#34a853'
             }
@@ -43,6 +44,7 @@
                 id: 'google-lens',
                 name: 'Google Lens',
                 url: 'https://lens.google.com/uploadbyurl?url={{img}}',
+                domain: 'lens.google.com',
                 badge: 'L',
                 color: '#4285f4'
             },
@@ -50,6 +52,7 @@
                 id: 'bing-visual',
                 name: 'Bing Visual',
                 url: 'https://www.bing.com/images/search?view=detailv2&iss=sbi&form=SBIIDP&q=imgurl:{{img}}',
+                domain: 'bing.com',
                 badge: 'B',
                 color: '#008373'
             },
@@ -57,6 +60,7 @@
                 id: 'yandex-images',
                 name: 'Yandex Images',
                 url: 'https://yandex.com/images/search?rpt=imageview&url={{img}}',
+                domain: 'yandex.com',
                 badge: 'Y',
                 color: '#fc3f1d'
             }

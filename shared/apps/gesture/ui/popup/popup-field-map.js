@@ -9,7 +9,7 @@
      */
     const FIELD_MAP = [
         // Feature toggles
-        { elementId: 'feature-offline-translate-enabled', configPath: 'offlineTranslation.enabled', type: 'checkbox', fallback: false },
+        { elementId: 'feature-offline-translate-enabled', configPath: 'offlineTranslation.enabled', type: 'checkbox', fallback: true },
         { elementId: 'feature-unblock-copy-enabled', configPath: 'unblockCopy.enabled', type: 'checkbox', fallback: true },
         { elementId: 'unblock-copy-force-all', configPath: 'unblockCopy.forceAll', type: 'checkbox', fallback: false },
         { elementId: 'feature-video-floating-enabled', configPath: 'videoFloating.enabled', type: 'checkbox', fallback: true },
@@ -56,6 +56,10 @@
             type: 'color',
             fallback: '#0e8cef'
         },
+        { elementId: 'youtube-subtitles-tts-enabled', configPath: 'youtubeSubtitles.ttsEnabled', type: 'checkbox', fallback: false },
+        { elementId: 'youtube-subtitles-tts-voice', configPath: 'youtubeSubtitles.ttsVoice', type: 'text', fallback: '' },
+        { elementId: 'youtube-subtitles-tts-rate', configPath: 'youtubeSubtitles.ttsRate', type: 'number', fallback: 1.5 },
+        { elementId: 'youtube-subtitles-tts-duck', configPath: 'youtubeSubtitles.ttsDuckPercent', type: 'number', fallback: 30 },
 
         // API services — simple selects/checkboxes (not the dynamic apiKey fields)
         { elementId: 'api-translate-provider', configPath: 'apiServices.translate.activeProvider', type: 'select', fallback: 'google' },

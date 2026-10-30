@@ -260,6 +260,25 @@ async function runAllTests() {
     // ============================================================================
     // 2. normalizeConfig() Tests
     // ============================================================================
+    runTest('normalizeConfig: TTS phụ đề — tốc độ là số trong khoảng cho phép, bỏ khoá TTS của các bản cũ', () => {
+        const legacy = normalizeConfig({
+            youtubeSubtitles: {
+                ttsEngine: 'edge',
+                ttsEdgeVoice: 'vi-VN-HoaiMyNeural',
+                ttsServerUrl: 'http://127.0.0.1:18765',
+                ttsRate: '3',
+                ttsVoiceName: 'x'
+            }
+        }).youtubeSubtitles;
+        assert.equal(legacy.ttsRate, 1.5, 'ttsRate cũ là chuỗi nên không được hiểu thành tốc độ mới');
+        for (const key of ['ttsEngine', 'ttsEdgeVoice', 'ttsServerUrl', 'ttsVoiceName']) {
+            assert.equal(key in legacy, false, `${key} không còn dùng`);
+        }
+        assert.equal(normalizeConfig({ youtubeSubtitles: { ttsRate: 2 } }).youtubeSubtitles.ttsRate, 2);
+        assert.equal(normalizeConfig({ youtubeSubtitles: { ttsRate: 9 } }).youtubeSubtitles.ttsRate, 2.5);
+        assert.equal(normalizeConfig({ youtubeSubtitles: { ttsRate: 0.1 } }).youtubeSubtitles.ttsRate, 0.5);
+    });
+
     runTest('normalizeConfig: khôi phục giá trị mặc định cho cấu hình rỗng', () => {
         const config = toMainContext(normalizeConfig({}));
         assert.equal(config.version, 1);
@@ -696,6 +715,123 @@ async function runAllTests() {
         assert.equal(translator.hasCached('Hello'), false);
     });
 
+    await runTest('youtubeSubtitles translator: isOffline theo provider của bản dịch gần nhất, đổi ngôn ngữ đích thì reset', async () => {
+        const translatorSource = fs.readFileSync(path.resolve(__dirname, '..', 'content/youtube-subtitles/translator.js'), 'utf8');
+        const translateCoreSource = fs.readFileSync(path.resolve(__dirname, '..', 'shared/translate-core.js'), 'utf8');
+        const ctx = { console: { log() {}, warn() {}, error() {} }, setTimeout, clearTimeout };
+        ctx.globalThis = ctx;
+        let provider = 'bergamot-offline';
+        ctx.GestureExtension = {
+            shared: {
+                messaging: { sendRuntimeMessage: async (type, payload) => ({ translatedText: `dịch:${payload.text}`, provider }) }
+            }
+        };
+        vm.runInNewContext(translateCoreSource, ctx);
+        vm.runInNewContext(translatorSource, ctx);
+        const translator = ctx.GestureExtension.youtubeSubtitles.translator;
+        assert.equal(translator.isOffline(), false);
+        await translator.translateCaption('Hello', { targetLang: 'vi' });
+        assert.equal(translator.isOffline(), true);
+        provider = 'google';
+        await translator.translateCaption('World', { targetLang: 'vi' });
+        assert.equal(translator.isOffline(), false);
+        provider = 'bergamot-offline';
+        await translator.translateCaption('Again', { targetLang: 'vi' });
+        translator.setTargetLanguage('ja');
+        assert.equal(translator.isOffline(), false);
+    });
+
+    await runTest('youtubeSubtitles translator: mặc định nguồn là tiếng Anh, trừ chữ không phải Latin hoặc đích là tiếng Anh', async () => {
+        const translatorSource = fs.readFileSync(path.resolve(__dirname, '..', 'content/youtube-subtitles/translator.js'), 'utf8');
+        const translateCoreSource = fs.readFileSync(path.resolve(__dirname, '..', 'shared/translate-core.js'), 'utf8');
+        const sources = [];
+        const ctx = { console: { log() {}, warn() {}, error() {} }, setTimeout, clearTimeout };
+        ctx.globalThis = ctx;
+        ctx.GestureExtension = {
+            shared: {
+                messaging: {
+                    sendRuntimeMessage: async (type, payload) => {
+                        sources.push(payload.sourceLanguage);
+                        return { translatedText: `dịch:${payload.text}` };
+                    }
+                }
+            }
+        };
+        vm.runInNewContext(translateCoreSource, ctx);
+        vm.runInNewContext(translatorSource, ctx);
+        const translator = ctx.GestureExtension.youtubeSubtitles.translator;
+        await translator.translateCaption('Hello there', { targetLang: 'vi' });
+        await translator.translateCaption('Hello again', { targetLang: '' });
+        await translator.translateCaption('これは日本語です', { targetLang: 'vi' });
+        await translator.translateCaption('Привет, как дела', { targetLang: 'vi' });
+        translator.setTargetLanguage('en');
+        await translator.translateCaption('Hello there', { targetLang: 'en' });
+        assert.deepEqual(sources, ['en', 'en', undefined, undefined, undefined]);
+    });
+
+    await runTest(
+        'youtubeSubtitles translator: phụ đề đã bằng ngôn ngữ đích (video lồng tiếng Việt) thì không dịch, chỉ một dòng',
+        async () => {
+            const translatorSource = fs.readFileSync(path.resolve(__dirname, '..', 'content/youtube-subtitles/translator.js'), 'utf8');
+            const translateCoreSource = fs.readFileSync(path.resolve(__dirname, '..', 'shared/translate-core.js'), 'utf8');
+            const requests = [];
+            const ctx = { console: { log() {}, warn() {}, error() {} }, setTimeout, clearTimeout };
+            ctx.globalThis = ctx;
+            ctx.GestureExtension = {
+                shared: {
+                    messaging: {
+                        sendRuntimeMessage: async (type, payload) => {
+                            requests.push({ text: payload.text, source: payload.sourceLanguage });
+                            return { translatedText: `dịch:${payload.text}` };
+                        }
+                    }
+                }
+            };
+            vm.runInNewContext(translateCoreSource, ctx);
+            vm.runInNewContext(translatorSource, ctx);
+            const translator = ctx.GestureExtension.youtubeSubtitles.translator;
+            const vietnamese = 'Cùng thiết kế, cùng cổng kết nối, cùng bàn phím, cùng thời lượng pin';
+
+            // Chưa biết track: chữ Việt vẫn nhận ra, không gửi đi dịch (trước đây bị coi là tiếng Anh → ra chữ rác).
+            const same = await translator.translateCaption(vietnamese, { targetLang: 'vi' });
+            assert.equal(same.text, vietnamese);
+            assert.equal(requests.length, 0);
+            assert.equal(translator.getCached(vietnamese), vietnamese, 'nhớ là giống gốc để khung ẩn dòng dịch và prefetch bỏ qua');
+
+            // Track lồng tiếng Việt: câu Latin không dấu (tên riêng, số…) cũng không dịch.
+            let hint = 'vi';
+            translator.setSourceLanguageProvider(() => hint);
+            assert.equal((await translator.translateCaption('MacBook Pro', { targetLang: 'vi' })).text, 'MacBook Pro');
+            assert.equal(requests.length, 0);
+
+            // Track tiếng Tây Ban Nha: gửi đúng nguồn 'es', không giả định tiếng Anh.
+            hint = 'es-419';
+            await translator.translateCaption('Hola a todos los amigos', { targetLang: 'vi' });
+            // Track tiếng Anh: nguồn 'en'.
+            hint = 'en';
+            await translator.translateCaption('Hello to all my friends', { targetLang: 'vi' });
+            assert.deepEqual(requests, [
+                { text: 'Hola a todos los amigos', source: 'es' },
+                { text: 'Hello to all my friends', source: 'en' }
+            ]);
+
+            // Đích tiếng Anh, track tiếng Anh: không dịch.
+            translator.setTargetLanguage('en');
+            assert.equal((await translator.translateCaption('Nothing to do here', { targetLang: 'en' })).text, 'Nothing to do here');
+            assert.equal(requests.length, 2);
+        }
+    );
+
+    await runTest('youtubeSubtitles timedtext: getTrackLanguage lấy ngôn ngữ chữ của track (tlang nếu là track dịch tự động)', () => {
+        const ns = sandbox.globalThis.GestureExtension.youtubeSubtitles;
+        ns.timedtextSource.clearCache();
+        ns.timedtextSource.setCuesForVideo('vid-lang-1', [{ startTime: 1, endTime: 2, text: 'xin chào' }], { trackKey: 'vi|asr|' });
+        ns.timedtextSource.setCuesForVideo('vid-lang-2', [{ startTime: 1, endTime: 2, text: 'hello' }], { trackKey: 'en||vi' });
+        assert.equal(ns.timedtextSource.getTrackLanguage('vid-lang-1'), 'vi');
+        assert.equal(ns.timedtextSource.getTrackLanguage('vid-lang-2'), 'vi', 'track dịch tự động hiển thị bằng tlang');
+        assert.equal(ns.timedtextSource.getTrackLanguage('unknown'), '');
+    });
+
     await runTest('offscreen engine: đang xử lý thì không hẹn đóng; rảnh đủ 5 phút thì báo service worker đóng document', async () => {
         const source = fs.readFileSync(path.resolve(__dirname, '..', 'offscreen/engine.js'), 'utf8');
         const timers = [];
@@ -909,6 +1045,36 @@ async function runAllTests() {
         for (let i = 0; i < 12; i += 1) await Promise.resolve();
         assert.deepEqual(toMainContext(created), ['timedtext cue one alpha beta', 'timedtext cue two gamma delta']);
     });
+
+    runTest(
+        'youtubeSubtitles prefetch: model offline thì dịch cả transcript (phía trước trước, phần đã qua sau); online giữ cửa sổ 90s',
+        async () => {
+            const ns = sandbox.globalThis.GestureExtension.youtubeSubtitles;
+            ns.timedtextSource.clearCache();
+            ns.timedtextSource.setCuesForVideo('vid-all', [
+                { startTime: 5, endTime: 8, text: 'early cue before playhead' },
+                { startTime: 120, endTime: 124, text: 'cue after playhead' },
+                { startTime: 4000, endTime: 4004, text: 'cue far away near the end' }
+            ]);
+            const run = async (offline) => {
+                const created = [];
+                const translator = {
+                    hasCached: () => false,
+                    isOffline: () => offline,
+                    async translateCaption(key) {
+                        created.push(key);
+                        return { text: 'ok', error: '' };
+                    }
+                };
+                const state = { enabled: true, video: { currentTime: 100, dataset: { videoId: 'vid-all' }, textTracks: [] } };
+                ns.createPrefetcher({ state, settings: () => ({}), translator }).pump({ force: true });
+                for (let i = 0; i < 20; i += 1) await Promise.resolve();
+                return toMainContext(created);
+            };
+            assert.deepEqual(await run(true), ['cue after playhead', 'cue far away near the end', 'early cue before playhead']);
+            assert.deepEqual(await run(false), ['cue after playhead']);
+        }
+    );
 
     runTest('youtubeSubtitles prefetch: khoá prefetch khớp đúng chunk hiển thị thật (rolling ASR), tôn trọng cache', async () => {
         const ns = sandbox.globalThis.GestureExtension.youtubeSubtitles;
@@ -1324,6 +1490,8 @@ async function runAllTests() {
     await require('./youtube-caption-source.test.js')({ runTest, assert });
     await require('./youtube-timedtext.test.js')({ runTest, assert });
     await require('./youtube-subtitles.test.js')({ runTest, assert });
+    await require('./youtube-tts.test.js')({ runTest, assert });
+    await require('./youtube-controller-modes.test.js')({ runTest, assert });
     await require('./gestures-behavior.test.js')({ runTest, assert });
     await require('./forum-layout.test.js')({ runTest, assert });
     await require('./unblock-google.test.js')({ runTest, assert });

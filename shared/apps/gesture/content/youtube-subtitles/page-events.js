@@ -3,7 +3,7 @@
     const youtubeSubtitles = (ext.youtubeSubtitles = ext.youtubeSubtitles || {});
 
     youtubeSubtitles.createPageEvents = (deps) => {
-        const { state, settings, toggleTranslationMode, stopTranslationMode, startTranslationMode } = deps;
+        const { state, settings, toggleTranslationMode, toggleTts, stopTranslationMode, startTranslationMode } = deps;
 
         let locationHref = window.location.href;
         let pageEventCleanup = null;
@@ -70,7 +70,7 @@
                         state.navigateTimer = 0;
                         if (youtubeSubtitles.isWatchPage()) {
                             youtubeSubtitles.mounted = true;
-                            youtubeSubtitles.dom.mountControlButtons({ onToggleTranslate: toggleTranslationMode });
+                            youtubeSubtitles.dom.mountControlButtons({ onToggleTranslate: toggleTranslationMode, onToggleTts: toggleTts });
                             youtubeSubtitles.dom.applySettingsStyles(settings());
                             if (shouldResume && !startTranslationMode() && attempt < MAX_NAVIGATION_RETRY_ATTEMPTS) {
                                 scheduleNavigationResume(shouldResume, attempt + 1);
@@ -86,7 +86,7 @@
 
             const onNavigateFinish = () => {
                 locationHref = window.location.href;
-                const shouldResume = state.enabled || settings()?.enabled;
+                const shouldResume = state.enabled || settings()?.enabled || settings()?.ttsEnabled;
                 stopTranslationMode();
                 youtubeSubtitles.translator.clearCache();
                 scheduleNavigationResume(shouldResume);

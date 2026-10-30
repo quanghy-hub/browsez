@@ -59,6 +59,7 @@
                 ...getEnabledTextProviders().map((provider) => ({
                     label: provider.name,
                     title: provider.name,
+                    domain: provider.domain,
                     badge: provider.badge,
                     color: provider.color,
                     onClick: () => {
@@ -113,6 +114,7 @@
                 ...getImageProviders().map((provider) => ({
                     label: provider.name,
                     title: provider.name,
+                    domain: provider.domain,
                     badge: provider.badge,
                     color: provider.color,
                     onClick: () => {

@@ -20,6 +20,19 @@
             .replace(/\s+/g, ' ')
             .trim();
 
+    const baseLang = (lang) =>
+        String(lang || '')
+            .toLowerCase()
+            .split(/[-_]/)[0];
+
+    // Ngôn ngữ đích của dịch: track phụ đề đang hiện đã bằng ngôn ngữ này (vd. video có audio lồng tiếng Việt, player
+    // chọn track Việt) thì không có gì để dịch, nên lấy track gốc thay thế (xem ORIGINAL_TRACK_CANDIDATES).
+    let avoidLanguage = '';
+    const ORIGINAL_TRACK_CANDIDATES = [
+        { lang: 'en', kind: '' },
+        { lang: 'en', kind: 'asr' }
+    ];
+
     const getVideoId = (video) => {
         const candidates = [
             video?.dataset?.videoId,
@@ -47,6 +60,21 @@
 
     // Định danh track: đổi CC sang ngôn ngữ/kind khác là một transcript khác, phải tải lại.
     const trackKeyOf = (track) => [track.lang, track.kind, track.tlang].join('|');
+
+    // Cùng URL (chữ ký không phụ thuộc lang) nhưng sang track khác; bỏ tlang để lấy đúng track gốc.
+    const toTrackUrl = (rawUrl, { lang, kind }) => {
+        try {
+            const url = new URL(rawUrl, globalThis.location?.href || 'https://www.youtube.com/');
+            url.searchParams.set('fmt', 'json3');
+            url.searchParams.set('lang', lang);
+            url.searchParams.delete('tlang');
+            if (kind) url.searchParams.set('kind', kind);
+            else url.searchParams.delete('kind');
+            return url.toString();
+        } catch {
+            return '';
+        }
+    };
 
     const toJson3Url = (rawUrl) => {
         try {
@@ -116,6 +144,12 @@
 
     const hasCues = (videoId) => getCachedCues(videoId).length > 0;
 
+    // Ngôn ngữ của chữ trong track đang dùng: track dịch tự động (tlang) hiển thị bằng tlang, còn lại là lang của track.
+    const getTrackLanguage = (videoId) => {
+        const [lang = '', , tlang = ''] = String(getCacheEntry(videoId)?.trackKey || '').split('|');
+        return (tlang || lang).toLowerCase();
+    };
+
     const getCuesForWindow = (startTime, endTime, options = {}) => {
         const videoId = options.videoId || getVideoId(options.video);
         const from = Number(startTime);
@@ -169,7 +203,7 @@
             captured.set(videoId, track);
             // Đổi track (lang/kind/tlang): bỏ cues của track cũ để không hiển thị hay dịch nhầm ngôn ngữ.
             const cached = cache.get(videoId);
-            if (cached && cached.trackKey !== trackKeyOf(track)) cache.delete(videoId);
+            if (cached && (cached.sourceKey ?? cached.trackKey) !== trackKeyOf(track)) cache.delete(videoId);
             notifyCaptureChange(videoId, track);
         }
     };
@@ -212,6 +246,25 @@
         return parseTimedTextEvents(await response.json());
     };
 
+    // Track player đang hiện đã bằng ngôn ngữ đích thì thử các track gốc; không có track nào có cue thì giữ track đang hiện.
+    const loadCues = async (track, url) => {
+        const shown = baseLang(track.tlang || track.lang);
+        if (avoidLanguage && shown === avoidLanguage) {
+            for (const candidate of ORIGINAL_TRACK_CANDIDATES) {
+                if (candidate.lang === avoidLanguage) continue;
+                const candidateUrl = toTrackUrl(track.url, candidate);
+                if (!candidateUrl) continue;
+                try {
+                    const cues = await requestCues(candidateUrl);
+                    if (cues.length) return { cues, trackKey: [candidate.lang, candidate.kind, ''].join('|') };
+                } catch {
+                    // Video không có track này: thử track kế tiếp.
+                }
+            }
+        }
+        return { cues: await requestCues(url), trackKey: trackKeyOf(track) };
+    };
+
     const ensureCuesForVideo = (video, options = {}) => {
         const videoId = options.videoId || getVideoId(video);
         if (!videoId) return Promise.resolve([]);
@@ -222,20 +275,21 @@
         // sau dùng được ngay.
         if (!url) return Promise.resolve(current?.cues || []);
 
-        const trackKey = trackKeyOf(track);
-        if (current?.trackKey === trackKey) {
+        const sourceKey = trackKeyOf(track);
+        if ((current?.sourceKey ?? current?.trackKey) === sourceKey) {
             if (current.pending) return current.pending;
             if (!current.failed) return Promise.resolve(current.cues);
             // Cùng URL vừa lỗi: chờ đủ 5 giây mới thử lại. URL mới (player vừa cấp pot mới) thì thử ngay.
             if (current.url === url && Date.now() - current.fetchedAt < FAILED_RETRY_MS) return Promise.resolve([]);
         }
 
-        const entry = { cues: [], fetchedAt: Date.now(), failed: false, pending: null, trackKey, url };
+        // sourceKey: track player đang gọi (để biết khi nào đổi track); trackKey: track thật sự đã lấy cue (có thể là track gốc).
+        const entry = { cues: [], fetchedAt: Date.now(), failed: false, pending: null, trackKey: sourceKey, sourceKey, url };
         cache.set(videoId, entry);
-        entry.pending = requestCues(url).then(
-            (cues) => {
+        entry.pending = loadCues(track, url).then(
+            ({ cues, trackKey }) => {
                 // Trong lúc tải, track đã đổi hoặc cache đã bị xoá: không ghi đè kết quả mới hơn.
-                if (cache.get(videoId) === entry) Object.assign(entry, { cues, fetchedAt: Date.now(), pending: null });
+                if (cache.get(videoId) === entry) Object.assign(entry, { cues, trackKey, fetchedAt: Date.now(), pending: null });
                 return cues;
             },
             () => {
@@ -254,6 +308,14 @@
         getCueAt,
         getCachedCues,
         hasCues,
+        getTrackLanguage,
+        // Đổi ngôn ngữ đích thì bỏ cache để chọn lại track (track gốc hay track đang hiện).
+        setAvoidLanguage(lang) {
+            const next = baseLang(lang);
+            if (next === avoidLanguage) return;
+            avoidLanguage = next;
+            cache.clear();
+        },
         setCuesForVideo,
         ensureCuesForVideo,
         getVideoId,

@@ -177,6 +177,8 @@
         };
 
         const doRenderCurrentCaption = () => {
+            // Chỉ đọc (không hiện khung phụ đề dịch): không vẽ gì, phụ đề gốc của YouTube giữ nguyên.
+            if (state.display === false) return;
             const video = state.video || getCurrentVideo();
             if (!video || !isNativeCaptionEnabled(video)) {
                 clearSubtitles();

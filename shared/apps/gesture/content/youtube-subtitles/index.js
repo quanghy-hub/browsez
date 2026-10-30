@@ -21,10 +21,13 @@
 
             ext.youtubeSubtitles.mounted = true;
 
-            ext.youtubeSubtitles.dom.mountControlButtons({ onToggleTranslate: controller.toggleTranslationMode });
+            ext.youtubeSubtitles.dom.mountControlButtons({
+                onToggleTranslate: controller.toggleTranslationMode,
+                onToggleTts: controller.toggleTts
+            });
             ext.youtubeSubtitles.dom.applySettingsStyles(settings);
 
-            if (settings.enabled) {
+            if (settings.enabled || settings.ttsEnabled) {
                 controller.startTranslationMode();
             }
 
