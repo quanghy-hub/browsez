@@ -77,5 +77,8 @@ jobs:
       - name: Run all test suites
         run: npm test
 
+      # Smoke test không có secrets (PR từ fork cũng chạy): ký bằng khoá tạm, không bao giờ phát hành.
       - name: Mobile Packaging Smoke Test
+        env:
+          BROWSEZ_CRX_EPHEMERAL: '1'
         run: npm run build:mobile

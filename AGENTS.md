@@ -17,7 +17,7 @@ Monorepo extension cho Helium (Chromium), Firefox và app Android. Mỗi app có
 - `npm test`: test shared, worker và mọi app (chạy trong `dist/<p>/<app>`).
 - `npm run lint`, `npm run typecheck`, `npm run check:manifests`: `check:manifests` cần `build:all` chạy trước.
 - `npm run install:firefox`: build app Firefox từ `dist/` và cài vào profile dev-edition.
-- `npm run build:mobile`: zip Android vào `dist-mobile/`.
+- `npm run build:mobile`: zip, CRX3 ký sẵn, `SHA256SUMS.txt` và `release.json` cho Android vào `dist-mobile/`. Khoá ký lấy từ `~/.config/browsez/<name>.pem` hoặc secret `BROWSEZ_CRX_KEY_<NAME>`; ID phải khớp `platforms/mobile/crx-ids.json`, lệch là build thất bại. Smoke test dùng `BROWSEZ_CRX_EPHEMERAL=1` (khoá tạm, không phát hành).
 - Lint và typecheck cần dependency của từng app: `npm --prefix shared/apps/<app> ci`.
 
 ## Quy tắc
@@ -29,6 +29,12 @@ Monorepo extension cho Helium (Chromium), Firefox và app Android. Mỗi app có
 - Không đưa `.env`, token hay dữ liệu cá nhân vào prompt, commit hay file trong repo.
 - Không tạo file hướng dẫn agent khác trong repo (`CLAUDE.md`, `.cursor/`, ...). Mọi hướng dẫn nằm trong file này.
 - Trả lời chủ repo bằng tiếng Việt.
+
+## Phát hành mobile
+
+- Push lên `main` (chạm `shared/**` hoặc `platforms/mobile/**`) cập nhật release `mobile-latest`. Tag `mobile-vX.Y.Z` hoặc `vX.Y.Z` tạo release có version.
+- Điện thoại cài đè `.crx` mới từ trang release (repo private nên cần đăng nhập GitHub). Cài đè chỉ được khi ID không đổi và `version` trong manifest của app cao hơn bản đang cài, nên nhớ tăng version của app trước khi phát hành.
+- Không tạo lại khoá ký và không đổi `crx-ids.json` trừ khi chủ repo đồng ý. Sao lưu `~/.config/browsez/*.pem`, mất khoá là đổi ID.
 
 ## Sau khi build
 

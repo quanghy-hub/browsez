@@ -71,7 +71,13 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build mobile zip packages
+      # Khoá ký nằm trong secrets để ID extension không đổi giữa các bản; thiếu khoá thì build thất bại.
+      # ID phải khớp platforms/mobile/crx-ids.json.
+      - name: Build mobile zip + signed CRX packages
+        env:
+          BROWSEZ_CRX_KEY_MOBILE_GESTURE: ${{ secrets.BROWSEZ_CRX_KEY_MOBILE_GESTURE }}
+          BROWSEZ_CRX_KEY_MOBILE_HOMEPAGE: ${{ secrets.BROWSEZ_CRX_KEY_MOBILE_HOMEPAGE }}
+          BROWSEZ_CRX_KEY_MOBILE_SESSION: ${{ secrets.BROWSEZ_CRX_KEY_MOBILE_SESSION }}
         run: npm run build:mobile
 
       - name: Determine Release Tag
@@ -95,6 +101,15 @@ jobs:
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
+      - name: Generate release notes
+        env:
+          REPO: ${{ github.repository }}
+          TAG: ${{ steps.release_info.outputs.tag }}
+        run: |
+          node shared/scripts/release-notes.mjs \
+            --release dist-mobile/release.json --repo "$REPO" --tag "$TAG" \
+            --out dist-mobile/RELEASE_NOTES.md
+
       - name: Upload Artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -107,6 +122,7 @@ jobs:
             dist-mobile/mobile-session.zip
             dist-mobile/mobile-session.crx
             dist-mobile/SHA256SUMS.txt
+            dist-mobile/release.json
           retention-days: 90
 
       - name: Publish GitHub Release
@@ -125,23 +141,5 @@ jobs:
             dist-mobile/mobile-session.zip
             dist-mobile/mobile-session.crx
             dist-mobile/SHA256SUMS.txt
-          body: |
-            ## 📱 Browsez Extensions dành cho Android (Quetta, Kiwi, Lemur Browser)
-
-            Bộ tiện ích mở rộng được tối ưu hóa đặc thù cho điện thoại Android chạy nhân Chromium.
-
-            **Build từ commit:** [`${{ github.sha }}`](https://github.com/${{ github.repository }}/commit/${{ github.sha }})
-
-            ---
-
-            ### 📦 Danh sách file tải về trực tiếp:
-            - **Gesture** (Quản lý cử chỉ chạm, vuốt cạnh màn hình): [`mobile-gesture.crx`](https://github.com/${{ github.repository }}/releases/download/${{ steps.release_info.outputs.tag }}/mobile-gesture.crx) | [`.zip`](https://github.com/${{ github.repository }}/releases/download/${{ steps.release_info.outputs.tag }}/mobile-gesture.zip)
-            - **Homepage** (Trang tab mới tùy biến nhóm lối tắt): [`mobile-homepage.crx`](https://github.com/${{ github.repository }}/releases/download/${{ steps.release_info.outputs.tag }}/mobile-homepage.crx) | [`.zip`](https://github.com/${{ github.repository }}/releases/download/${{ steps.release_info.outputs.tag }}/mobile-homepage.zip)
-            - **Session** (Quản lý đa tài khoản, âm lượng tab): [`mobile-session.crx`](https://github.com/${{ github.repository }}/releases/download/${{ steps.release_info.outputs.tag }}/mobile-session.crx) | [`.zip`](https://github.com/${{ github.repository }}/releases/download/${{ steps.release_info.outputs.tag }}/mobile-session.zip)
-            - **`SHA256SUMS.txt`**: Mã băm kiểm tra tính toàn vẹn của file zip và crx.
-
-            ---
-
-            ### 📲 Hướng dẫn cài đặt trên điện thoại:
-            - **Cách 1 (Nhanh nhất qua CRX):** Tải file `.crx` về, mở trình duyệt (Quetta / Kiwi / Lemur) bấm cài đặt trực tiếp.
-            - **Cách 2 (Qua ZIP):** Tải file `.zip` ➡️ Vào `Extensions` bật Developer Mode ➡️ Chọn `+(from .zip/.crx/.user.js)` hoặc `Load unpacked`.
+            dist-mobile/release.json
+          body_path: dist-mobile/RELEASE_NOTES.md

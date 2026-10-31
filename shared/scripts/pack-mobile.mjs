@@ -7,10 +7,12 @@
  *   - mobile-homepage.zip / .crx
  *   - mobile-session.zip / .crx
  *
- * Each CRX is signed with its own private key kept outside the repo (BROWSEZ_CRX_KEY_DIR, default
- * ~/.config/browsez/<name>.pem; generated on first run). Same key = same extension ID.
+ * Each CRX is signed with its own private key kept outside the repo: env BROWSEZ_CRX_KEY_<NAME> (CI secret),
+ * else BROWSEZ_CRX_KEY_DIR/<name>.pem (default ~/.config/browsez). Same key = same extension ID, and the ID
+ * must match platforms/mobile/crx-ids.json or the build fails.
+ * BROWSEZ_CRX_EPHEMERAL=1 signs with a throwaway key and skips the pin check (smoke test only, never released).
  *
- * Output: dist-mobile/ (or custom directory passed as argv[2])
+ * Output: dist-mobile/ (or custom directory passed as argv[2]): zip, crx, SHA256SUMS.txt, release.json
  */
 
 import { execSync } from 'node:child_process';
@@ -20,12 +22,13 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { packZip, resolveBuildDate } from './pack-zip.mjs';
-import { loadOrCreateKey, packCrx } from './pack-crx.mjs';
+import { assertPinnedId, loadPinnedIds, loadSigningKey, packCrx } from './pack-crx.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..', '..');
 const DEFAULT_OUT_DIR = path.join(ROOT_DIR, 'dist-mobile');
+const PINNED_IDS_FILE = path.join(ROOT_DIR, 'platforms', 'mobile', 'crx-ids.json');
 
 // Prebuilds get the same commit-based epoch as the zips, so a build step can stamp
 // a deterministic time instead of `new Date()` (SHA256SUMS then stays stable).
@@ -64,6 +67,16 @@ export const MOBILE_EXTENSIONS = [
   },
 ];
 
+// CI không bao giờ tự tạo khoá: khoá mới sẽ đổi ID. Máy local chỉ tạo khi extension chưa ghim ID.
+async function resolveSigningKey(name, pins) {
+  if (process.env.BROWSEZ_CRX_EPHEMERAL === '1') {
+    const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+    return { key: privateKey, source: 'khoá tạm (BROWSEZ_CRX_EPHEMERAL)', created: false, ephemeral: true };
+  }
+  const allowCreate = process.env.CI !== 'true' && !pins[name];
+  return { ...(await loadSigningKey(name, { allowCreate })), ephemeral: false };
+}
+
 export async function buildMobilePackages(outDir = DEFAULT_OUT_DIR) {
   console.log('================================================================');
   console.log('📦 BROWSEZ MOBILE EXTENSIONS PACKAGER (ANDROID CHROMIUM)');
@@ -74,6 +87,8 @@ export async function buildMobilePackages(outDir = DEFAULT_OUT_DIR) {
 
   const results = [];
   const checksums = [];
+  const manifest = [];
+  const pins = await loadPinnedIds(PINNED_IDS_FILE);
 
   for (const ext of MOBILE_EXTENSIONS) {
     console.log(`▶ Processing [${ext.name}]...`);
@@ -101,10 +116,21 @@ export async function buildMobilePackages(outDir = DEFAULT_OUT_DIR) {
 
     const crxFileName = ext.zipFileName.replace(/\.zip$/, '.crx');
     const crxPath = path.join(outDir, crxFileName);
-    const { key, keyPath, created } = await loadOrCreateKey(ext.name);
-    console.log(`  🔑 CRX key: ${keyPath}${created ? ' (mới tạo, hãy sao lưu)' : ''}`);
-    const crxResult = await packCrx({ zipPath, crxPath, privateKey: key });
-    checksums.push(`${crypto.createHash('sha256').update(await readFile(crxPath)).digest('hex')}  ${crxFileName}`);
+    const signing = await resolveSigningKey(ext.name, pins);
+    console.log(`  🔑 CRX key: ${signing.source}${signing.created ? ' (mới tạo, hãy sao lưu và ghim ID)' : ''}`);
+    const crxResult = await packCrx({ zipPath, crxPath, privateKey: signing.key });
+    if (!signing.ephemeral) assertPinnedId(ext.name, crxResult.extensionId, pins);
+    const crxSha256 = crypto.createHash('sha256').update(await readFile(crxPath)).digest('hex');
+    checksums.push(`${crxSha256}  ${crxFileName}`);
+
+    const { version } = JSON.parse(await readFile(path.join(ext.dir, 'manifest.json'), 'utf8'));
+    manifest.push({
+      name: ext.name,
+      version,
+      extensionId: crxResult.extensionId,
+      zip: { file: ext.zipFileName, sha256, bytes: packResult.byteSize },
+      crx: { file: crxFileName, sha256: crxSha256, bytes: crxResult.byteSize },
+    });
 
     results.push({
       ...ext,
@@ -129,6 +155,14 @@ export async function buildMobilePackages(outDir = DEFAULT_OUT_DIR) {
   const checksumPath = path.join(outDir, 'SHA256SUMS.txt');
   await writeFile(checksumPath, checksums.join('\n') + '\n', 'utf8');
   console.log(`✔ Generated checksums at: ${checksumPath}`);
+
+  const releaseInfo = {
+    commit: process.env.GITHUB_SHA ?? null,
+    builtAt: resolveBuildDate(ROOT_DIR).toISOString(),
+    extensions: manifest,
+  };
+  await writeFile(path.join(outDir, 'release.json'), JSON.stringify(releaseInfo, null, 2) + '\n', 'utf8');
+  console.log('✔ Generated release.json');
 
   console.log('\n================================================================');
   console.log('🎉 TẤT CẢ 3 EXTENSION MOBILE ĐÃ ĐƯỢC ĐÓNG GÓI THÀNH CÔNG!');
