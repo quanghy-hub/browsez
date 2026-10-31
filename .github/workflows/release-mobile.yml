@@ -101,8 +101,11 @@ jobs:
           name: browsez-mobile-android
           path: |
             dist-mobile/mobile-gesture.zip
+            dist-mobile/mobile-gesture.crx
             dist-mobile/mobile-homepage.zip
+            dist-mobile/mobile-homepage.crx
             dist-mobile/mobile-session.zip
+            dist-mobile/mobile-session.crx
             dist-mobile/SHA256SUMS.txt
           retention-days: 90
 
@@ -116,8 +119,11 @@ jobs:
           prerelease: ${{ github.event.inputs.prerelease || false }}
           files: |
             dist-mobile/mobile-gesture.zip
+            dist-mobile/mobile-gesture.crx
             dist-mobile/mobile-homepage.zip
+            dist-mobile/mobile-homepage.crx
             dist-mobile/mobile-session.zip
+            dist-mobile/mobile-session.crx
             dist-mobile/SHA256SUMS.txt
           body: |
             ## 📱 Browsez Extensions dành cho Android (Quetta, Kiwi, Lemur Browser)
@@ -129,17 +135,13 @@ jobs:
             ---
 
             ### 📦 Danh sách file tải về trực tiếp:
-            - **[`mobile-gesture.zip`](https://github.com/${{ github.repository }}/releases/download/${{ steps.release_info.outputs.tag }}/mobile-gesture.zip)**: Quản lý cử chỉ chạm, vuốt cạnh màn hình (edge swipe), giữ link mở tab, tương thích cử chỉ Back của Android.
-            - **[`mobile-homepage.zip`](https://github.com/${{ github.repository }}/releases/download/${{ steps.release_info.outputs.tag }}/mobile-homepage.zip)**: Trang tab mới tùy biến nhóm lối tắt, chống pull-to-refresh vô ý, tích hợp phím Back đóng modal.
-            - **[`mobile-session.zip`](https://github.com/${{ github.repository }}/releases/download/${{ steps.release_info.outputs.tag }}/mobile-session.zip)**: Quản lý đăng nhập nhiều tài khoản qua cookie/session, điều khiển âm lượng tab/domain với thanh trượt cảm ứng 20px.
-            - **`SHA256SUMS.txt`**: Mã băm kiểm tra tính toàn vẹn của file zip.
+            - **Gesture** (Quản lý cử chỉ chạm, vuốt cạnh màn hình): [`mobile-gesture.crx`](https://github.com/${{ github.repository }}/releases/download/${{ steps.release_info.outputs.tag }}/mobile-gesture.crx) | [`.zip`](https://github.com/${{ github.repository }}/releases/download/${{ steps.release_info.outputs.tag }}/mobile-gesture.zip)
+            - **Homepage** (Trang tab mới tùy biến nhóm lối tắt): [`mobile-homepage.crx`](https://github.com/${{ github.repository }}/releases/download/${{ steps.release_info.outputs.tag }}/mobile-homepage.crx) | [`.zip`](https://github.com/${{ github.repository }}/releases/download/${{ steps.release_info.outputs.tag }}/mobile-homepage.zip)
+            - **Session** (Quản lý đa tài khoản, âm lượng tab): [`mobile-session.crx`](https://github.com/${{ github.repository }}/releases/download/${{ steps.release_info.outputs.tag }}/mobile-session.crx) | [`.zip`](https://github.com/${{ github.repository }}/releases/download/${{ steps.release_info.outputs.tag }}/mobile-session.zip)
+            - **`SHA256SUMS.txt`**: Mã băm kiểm tra tính toàn vẹn của file zip và crx.
 
             ---
 
             ### 📲 Hướng dẫn cài đặt trên điện thoại:
-            1. Tải file `.zip` của tiện ích muốn dùng về điện thoại.
-            2. Mở trình duyệt hỗ trợ Extension (như **Quetta**, **Kiwi Browser**, hoặc **Lemur Browser**).
-            3. Vào menu **Tiện ích mở rộng (Extensions)**:
-               - Bật **Chế độ dành cho nhà phát triển (Developer mode)**.
-               - Bấm chọn **+(from .zip/.crx/.user.js)** hoặc **Load unpacked**.
-               - Chọn file `.zip` vừa tải trong máy để cài đặt.
+            - **Cách 1 (Nhanh nhất qua CRX):** Tải file `.crx` về, mở trình duyệt (Quetta / Kiwi / Lemur) bấm cài đặt trực tiếp.
+            - **Cách 2 (Qua ZIP):** Tải file `.zip` ➡️ Vào `Extensions` bật Developer Mode ➡️ Chọn `+(from .zip/.crx/.user.js)` hoặc `Load unpacked`.
