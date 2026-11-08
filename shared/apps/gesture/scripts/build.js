@@ -5,9 +5,20 @@ import vm from 'node:vm';
 const ROOT_DIR = process.cwd();
 const DIST_DIR = path.join(ROOT_DIR, 'dist');
 // Pin the banner time to SOURCE_DATE_EPOCH (set by pack-mobile.mjs) so rebuilds are byte-identical.
-const BUILD_TIME = new Date(
-    process.env.SOURCE_DATE_EPOCH ? Number(process.env.SOURCE_DATE_EPOCH) * 1000 : Date.now()
-).toISOString();
+const BUILD_TIME = new Date(process.env.SOURCE_DATE_EPOCH ? Number(process.env.SOURCE_DATE_EPOCH) * 1000 : Date.now()).toISOString();
+
+// Một nền tảng có thể bỏ cả tính năng khỏi bundle: overlay đặt `build-excludes.json` ở gốc app, ví dụ
+// {"excludePrefixes": ["content/forum/"]}. Source vẫn nằm trong thư mục (test nạp trực tiếp) nhưng không vào bundle.
+function loadExcludedPrefixes() {
+    const file = path.join(ROOT_DIR, 'build-excludes.json');
+    if (!fs.existsSync(file)) return [];
+    const { excludePrefixes } = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (!Array.isArray(excludePrefixes) || excludePrefixes.some((prefix) => typeof prefix !== 'string' || !prefix)) {
+        throw new Error('build-excludes.json: excludePrefixes must be an array of non-empty strings');
+    }
+    return excludePrefixes;
+}
+const EXCLUDED_PREFIXES = loadExcludedPrefixes();
 
 const ISOLATED_FILES = [
     'shared/namespace.js',
@@ -189,6 +200,7 @@ function buildBundle(fileList, outputFileName) {
     contents.push(`/**\n * Gesture Extension Bundle: ${outputFileName}\n * Generated: ${BUILD_TIME}\n */\n`);
 
     for (const relativePath of fileList) {
+        if (EXCLUDED_PREFIXES.some((prefix) => relativePath.startsWith(prefix))) continue;
         const absolutePath = path.join(ROOT_DIR, relativePath);
         if (!fs.existsSync(absolutePath)) {
             throw new Error(`Source file missing: ${relativePath}`);

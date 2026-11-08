@@ -1,6 +1,6 @@
 {
   "manifestPatch": {
-    "description": "Forum layout plus gestures optimized for mobile Chromium browsers (Quetta, Kiwi, Lemur)."
+    "description": "Gestures optimized for mobile Chromium browsers (Quetta, Kiwi, Lemur)."
   },
   "deleteKeys": [],
   "remove": [

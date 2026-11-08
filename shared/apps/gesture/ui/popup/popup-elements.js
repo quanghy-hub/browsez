@@ -75,7 +75,8 @@
     ext.ui.popupElements.quickSearchCard = ext.ui.popupElements.featureQuickSearchEnabled.closest('.card');
     ext.ui.popupElements.inlineTranslateCard = ext.ui.popupElements.featureInlineTranslateEnabled.closest('.card');
     ext.ui.popupElements.youtubeSubtitlesCard = ext.ui.popupElements.featureYoutubeSubtitlesEnabled.closest('.card');
-    ext.ui.popupElements.forumCard = ext.ui.popupElements.featureForumEnabled.closest('.card');
+    // Nền tảng không có tính năng forum (mobile) thì popup không có thẻ Forum.
+    ext.ui.popupElements.forumCard = ext.ui.popupElements.featureForumEnabled?.closest('.card') ?? null;
 
     ext.ui.popupElements.quickSearchProviderIds = [
         'google',

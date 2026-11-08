@@ -87,7 +87,7 @@
             );
 
             let normalized = nextScoped;
-            if (activeHost) {
+            if (activeHost && els.featureForumEnabled) {
                 normalized = updateForumHostConfig(nextScoped, activeHost, {
                     enabled: els.featureForumEnabled.checked,
                     wide: els.forumWide.checked,

@@ -1,8 +1,8 @@
 (() => {
     const ext = globalThis.GestureExtension;
-    const { getForumConfig, isHostExcluded, isVideoFloatingBackgroundSeekExcluded, isGestureHostExcluded, normalizeHost } =
+    const { isHostExcluded, isVideoFloatingBackgroundSeekExcluded, isGestureHostExcluded, normalizeHost } =
         ext.shared.config;
-    const { setCardState, setHostControlsState } = ext.ui.popupUtils;
+    const { setCardState } = ext.ui.popupUtils;
     const { renderFields } = ext.ui.popupFieldMap;
 
     const resolvePlatform = (els) => (els.gPlatform?.value === 'desktop' ? 'desktop' : 'mobile');
@@ -69,7 +69,6 @@
         },
 
         syncFeatureCards: (activeHost, els) => {
-            const canUseForumControls = !!activeHost && els.featureForumEnabled.checked;
             setCardState(els.unblockCopyCard, els.featureUnblockCopyEnabled.checked);
             setCardState(els.gesturesCard, els.featureGesturesEnabled.checked);
             setCardState(els.videoFloatingCard, els.featureVideoFloatingEnabled.checked);
@@ -77,8 +76,6 @@
             setCardState(els.quickSearchCard, els.featureQuickSearchEnabled.checked);
             setCardState(els.inlineTranslateCard, els.featureInlineTranslateEnabled.checked);
             setCardState(els.youtubeSubtitlesCard, els.featureYoutubeSubtitlesEnabled.checked);
-            setCardState(els.forumCard, els.featureForumEnabled.checked);
-            setHostControlsState(els.hostBoundControls, els.hostOnlyRows, canUseForumControls);
         },
 
         render: (config, activeHost, els, panelReorder, fieldMap, fieldMapElements) => {
@@ -117,24 +114,13 @@
             els.gestureBlockHostToggle.checked = normalizedActiveHost ? isGestureHostExcluded(config, normalizedActiveHost) : false;
             els.gestureBlockHostLabel.textContent = normalizedActiveHost || 'No host';
 
-            els.featureForumEnabled.checked = !!getForumConfig(config, activeHost).enabled;
-
             if (!activeHost) {
                 els.hostLabel.textContent = 'No active host';
-                if (els.forumScopeLabel)
-                    els.forumScopeLabel.textContent = 'Only applicable for XenForo sites. The current page has no valid host.';
                 ext.ui.popupRender.syncFeatureCards(activeHost, els);
                 return;
             }
 
-            const forumConfig = getForumConfig(config, activeHost);
             els.hostLabel.textContent = activeHost;
-            if (els.forumScopeLabel) els.forumScopeLabel.textContent = `Only applicable for the current XenForo site: ${activeHost}`;
-            els.forumWide.checked = !!forumConfig.wide;
-            els.forumMinWidth.value = forumConfig.minWidth;
-            els.forumGap.value = forumConfig.gap;
-            els.forumFade.value = forumConfig.fadeTime;
-            els.forumDelay.value = forumConfig.initDelay;
             ext.ui.popupRender.syncFeatureCards(activeHost, els);
         }
     };

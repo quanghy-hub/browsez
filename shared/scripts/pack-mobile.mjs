@@ -45,7 +45,8 @@ export const MOBILE_EXTENSIONS = [
     dir: path.join(ROOT_DIR, 'dist', 'mobile', 'gesture'),
     prebuild: 'node shared/scripts/build-platform.mjs --platform=mobile --app=gesture',
     includes: ['manifest.json', 'background', 'content', 'dist', 'icons', 'shared', 'ui', 'offscreen', 'types'],
-    excludes: new Set(['.DS_Store', 'Thumbs.db', 'node_modules']),
+    // The mobile build leaves the forum layout out of the bundle, so its sources must not ship either.
+    excludes: new Set(['.DS_Store', 'Thumbs.db', 'node_modules', 'forum']),
   },
   {
     id: 'homepage',

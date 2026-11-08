@@ -6,6 +6,12 @@ Tất cả những thay đổi quan trọng của dự án **Gesture Suite Exten
 
 ## [Unreleased]
 
+### ♻️ Mobile — bỏ forum layout
+
+- Bản mobile (Android) không còn forum layout: các module `content/forum/*` không vào `content-bundle.js` (nhỏ đi khoảng 24 KB), popup mobile không còn thẻ Forum, mô tả manifest bỏ chữ "Forum layout". Cơ chế dùng chung: nền tảng đặt `build-excludes.json` (`excludePrefixes`) trong `files/` là `scripts/build.js` bỏ các file đó khỏi bundle; Chromium và Firefox giữ nguyên.
+- Popup dùng chung chịu được việc không có thẻ Forum (`popup-elements.js`, `popup-save.js`). Source `content/forum/` vẫn nằm trong `dist/mobile` vì test dùng chung nạp trực tiếp, nhưng `pack-mobile.mjs` loại thư mục này khỏi zip/crx (bớt 7 mục). Test mới `mobile-no-forum.test.js` kiểm tra bundle, popup và manifest.
+- `platforms/{mobile,firefoxz}/gesture/tests/run.js` được đồng bộ với bộ test chung (TTS phụ đề, timedtext, controller modes) nên ba nền tảng chạy cùng danh sách test; bản mobile thay `forum-layout` bằng `mobile-no-forum`.
+
 ### 🐛 Fix — forum layout làm mất danh sách chủ đề trên voz.vn
 
 - **Triệu chứng**: ở mục như `voz.vn/f/diem-bao.33/`, bật forum layout thì chỉ còn chủ đề ghim, 20 chủ đề còn lại biến mất. Nguyên nhân: dòng quảng cáo `.structItem--thread.samUnitWrapper` (chứa `.adsbypubpower`) nằm lẫn trong danh sách bị coi là chủ đề thật và dựng vào cột, còn khung bọc `.fs-wrapper` lại có thuộc tính `style` (`--fs-gap`). Bộ lọc kiểu `div[style]:has(.adsbypubpower)` của uBlock khớp khung bọc nên ẩn cả khung.
