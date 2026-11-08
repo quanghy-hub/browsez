@@ -6,6 +6,12 @@ Tất cả những thay đổi quan trọng của dự án **Gesture Suite Exten
 
 ## [Unreleased]
 
+### 🐛 Fix — forum layout làm mất danh sách chủ đề trên voz.vn
+
+- **Triệu chứng**: ở mục như `voz.vn/f/diem-bao.33/`, bật forum layout thì chỉ còn chủ đề ghim, 20 chủ đề còn lại biến mất. Nguyên nhân: dòng quảng cáo `.structItem--thread.samUnitWrapper` (chứa `.adsbypubpower`) nằm lẫn trong danh sách bị coi là chủ đề thật và dựng vào cột, còn khung bọc `.fs-wrapper` lại có thuộc tính `style` (`--fs-gap`). Bộ lọc kiểu `div[style]:has(.adsbypubpower)` của uBlock khớp khung bọc nên ẩn cả khung.
+- **Sửa**: dòng quảng cáo (`.samUnitWrapper`, `.samItem`, hoặc chứa `.voz-adSlot` / `.adsbypubpower`) ở lại container gốc, không dựng vào cột; khoảng cách cột là biến `--fs-gap` đặt trên `<html>` nên khung bọc không còn `style` (chỉ có `--fs-overflow-fix` khi nội dung tràn viewport). Đã chạy code mới trên trang voz thật với uBlock bật: 21 chủ đề hiện, khung bọc `grid`.
+- **xamvn.com**: trang chủ bật forum layout thì khung chủ đề rộng gần 3 000 px, nằm lệch sang phải và bị cắt. `.p-body-main` bị ép `display:block` nhưng `.p-body-content` vẫn là `table-cell`, nên nó nằm trong bảng ẩn danh co giãn theo nội dung (5 289 px so với viewport 1 710 px), khung bọc căn giữa trong ô đó; `--fs-overflow-fix` đẩy thêm. Giờ `.p-body-content` cũng là `block` khi layout bật; đã thử trên trang thật: khung 1 704 px vừa viewport, các trang khác (chủ đề, voz) không đổi.
+
 ### ✨ Đọc phụ đề YouTube bằng giọng hệ thống (TTS) + 🐛 Fix dịch phụ đề
 
 - **Đọc phụ đề** (`speechSynthesis`, không gửi nội dung ra ngoài): đọc bản dịch đã có trong cache đúng theo dòng thời gian của video. Vào cue thì đọc, tua thì ngắt và bỏ cue đang dở, tạm dừng thì dừng đọc, bản dịch về quá hạn thì bỏ thay vì đọc trễ. Hạ âm lượng video khi đọc (mặc định còn 30%, không ghi đè nếu người dùng tự chỉnh). Tốc độ nền chỉnh được (0,5–2,5×, mặc định 1,5×); câu dài hơn khung thời gian của cue tự nói nhanh thêm tới 2,5×, tốc độ nói của giọng được đo lại sau mỗi câu.

@@ -120,6 +120,7 @@
             activeWrappers.forEach(destroyMasonry);
             activeWrappers = [];
             html.classList.remove('fs-active', 'fs-wide');
+            html.style.removeProperty('--fs-gap');
         };
 
         const applyMasonry = () => {
@@ -128,13 +129,14 @@
             injectStyles();
             html.classList.add('fs-active');
             html.classList.toggle('fs-wide', !!currentConfig.wide);
+            html.style.setProperty('--fs-gap', `${currentConfig.gap}px`);
 
             let applied = false;
 
             selectors.forEach(({ container, items }) => {
                 document.querySelectorAll(container).forEach((element) => {
                     if (element.classList.contains('fs-original-hidden')) return;
-                    const instance = createMasonry(element, items, currentConfig.gap);
+                    const instance = createMasonry(element, items);
                     if (instance) {
                         activeWrappers.push(instance);
                         applied = true;

@@ -7,6 +7,13 @@
         { container: '.structItemContainer', items: '.structItem--thread, .structItem' }
     ];
 
+    // Dòng quảng cáo của XenForo SAM / voz nằm lẫn trong danh sách chủ đề (cùng class .structItem--thread). Không dựng
+    // chúng vào cột: quảng cáo rộng cả hàng làm lệch bố cục, và bộ chặn quảng cáo có thể ẩn luôn khung bọc nào chứa chúng
+    // (vd. `div[style]:has(.adsbypubpower)`), kéo theo cả danh sách chủ đề biến mất.
+    const AD_ITEM_SELECTOR = '.samUnitWrapper, .samItem';
+    const AD_CONTENT_SELECTOR = '.voz-adSlot, .adsbypubpower';
+    const isAdItem = (item) => item.matches(AD_ITEM_SELECTOR) || !!item.querySelector(AD_CONTENT_SELECTOR);
+
     const fitWrapperToViewport = (wrapper) => {
         if (!wrapper?.isConnected) return;
 
@@ -36,7 +43,7 @@
             .map((selector) => `:scope > ${selector}`)
             .join(', ');
 
-        return scopedSelector ? Array.from(container.querySelectorAll(scopedSelector)) : [];
+        return scopedSelector ? Array.from(container.querySelectorAll(scopedSelector)).filter((item) => !isAdItem(item)) : [];
     };
 
     // moveBefore giữ nguyên trạng thái iframe (YouTube, tweet) khi dời bài; appendChild sẽ tải lại iframe đó.
@@ -62,13 +69,14 @@
         });
     };
 
-    const createMasonry = (container, itemSelector, gap) => {
+    // Khoảng cách giữa các cột là biến CSS --fs-gap trên <html> (controller đặt), không phải style của khung bọc:
+    // khung có thuộc tính style bị các bộ lọc kiểu `div[style]:has(...)` khớp nhầm.
+    const createMasonry = (container, itemSelector) => {
         const items = getDirectItems(container, itemSelector);
         if (items.length < 2) return null;
 
         const wrapper = document.createElement('div');
         wrapper.className = 'fs-wrapper';
-        wrapper.style.setProperty('--fs-gap', `${gap}px`);
 
         const left = document.createElement('div');
         const right = document.createElement('div');

@@ -300,7 +300,7 @@ module.exports = async ({ runTest, assert }) => {
         const { container } = buildThread(doc, [500, 100, 100, 100, 500]);
         const { forumLayout } = loadForum(doc, ['content/forum/layout.js']);
 
-        const instance = forumLayout.createMasonry(container, POST_SELECTOR, 16);
+        const instance = forumLayout.createMasonry(container, POST_SELECTOR);
 
         assert.deepEqual(columnIds(instance), [['p0'], ['p1', 'p2', 'p3', 'p4']]);
     });
@@ -309,7 +309,7 @@ module.exports = async ({ runTest, assert }) => {
         const doc = createDocument();
         const { container } = buildThread(doc, [300, 100]);
         const { forumLayout } = loadForum(doc, ['content/forum/layout.js']);
-        const instance = forumLayout.createMasonry(container, POST_SELECTOR, 16);
+        const instance = forumLayout.createMasonry(container, POST_SELECTOR);
 
         // XenForo chèn bài trả lời nhanh vào container đang bị ẩn.
         container.appendChild(makePost(doc, 'p2', 50));
@@ -325,7 +325,7 @@ module.exports = async ({ runTest, assert }) => {
         const { container, posts } = buildThread(doc, [100, 100, 100, 100]);
         const { forumLayout } = loadForum(doc, ['content/forum/layout.js']);
 
-        forumLayout.createMasonry(container, POST_SELECTOR, 16);
+        forumLayout.createMasonry(container, POST_SELECTOR);
 
         posts.forEach((post) => assert.equal(post.reloads, 0));
         assert.ok(doc.moveBeforeCalls.length >= posts.length);
@@ -337,7 +337,7 @@ module.exports = async ({ runTest, assert }) => {
             const { container, posts } = buildThread(doc, [100, 100, 100]);
             const { forumLayout } = loadForum(doc, ['content/forum/layout.js']);
 
-            const instance = forumLayout.createMasonry(container, POST_SELECTOR, 16);
+            const instance = forumLayout.createMasonry(container, POST_SELECTOR);
 
             assert.deepEqual(columnIds(instance), [['p0', 'p2'], ['p1']], mode);
             posts.forEach((post) => assert.ok(post.reloads > 0, mode));
@@ -349,7 +349,7 @@ module.exports = async ({ runTest, assert }) => {
         const doc = createDocument();
         const { container, posts } = buildThread(doc, [100, 100, 100]);
         const { forumLayout } = loadForum(doc, ['content/forum/layout.js']);
-        const instance = forumLayout.createMasonry(container, POST_SELECTOR, 16);
+        const instance = forumLayout.createMasonry(container, POST_SELECTOR);
 
         posts[1].remove();
         forumLayout.destroyMasonry(instance);
@@ -364,7 +364,7 @@ module.exports = async ({ runTest, assert }) => {
         const doc = createDocument();
         const { container, posts } = buildThread(doc, [100, 100, 100, 100, 100]);
         const { forumLayout } = loadForum(doc, ['content/forum/layout.js']);
-        const instance = forumLayout.createMasonry(container, POST_SELECTOR, 16);
+        const instance = forumLayout.createMasonry(container, POST_SELECTOR);
         assert.deepEqual(columnIds(instance), [
             ['p0', 'p2', 'p4'],
             ['p1', 'p3']
@@ -381,7 +381,7 @@ module.exports = async ({ runTest, assert }) => {
         const doc = createDocument();
         const { container } = buildThread(doc, [100, 100, 100, 100]);
         const { forumLayout } = loadForum(doc, ['content/forum/layout.js']);
-        const instance = forumLayout.createMasonry(container, POST_SELECTOR, 16);
+        const instance = forumLayout.createMasonry(container, POST_SELECTOR);
         const movesBefore = doc.moveBeforeCalls.length;
 
         instance.rebalance();
@@ -392,6 +392,126 @@ module.exports = async ({ runTest, assert }) => {
             ['p1', 'p3']
         ]);
     });
+
+    // Danh sách chủ đề của voz: ngoài chủ đề thật còn có dòng quảng cáo cùng class .structItem--thread.
+    const THREAD_SELECTOR = '.structItem--thread, .structItem';
+    const makeThread = (doc, id, { ad = '' } = {}) => {
+        const item = doc.createElement('div');
+        item.classList.add('structItem', 'structItem--thread');
+        item.dataset.id = id;
+        item.offsetHeight = 60;
+        if (ad === 'wrapper') item.classList.add('samUnitWrapper');
+        if (ad === 'slot' || ad === 'pubpower') {
+            const slot = doc.createElement('div');
+            slot.classList.add(ad === 'slot' ? 'voz-adSlot' : 'adsbypubpower');
+            item.appendChild(slot);
+        }
+        return item;
+    };
+    const buildThreadList = (doc, specs) => {
+        const container = doc.createElement('div');
+        container.classList.add('structItemContainer-group', 'js-threadList');
+        const items = specs.map(([id, ad]) => makeThread(doc, id, { ad }));
+        items.forEach((item) => container.appendChild(item));
+        doc.body.appendChild(container);
+        return { container, items };
+    };
+
+    await runTest('forum layout: dòng quảng cáo trong danh sách chủ đề không bị dựng vào cột, ở lại container gốc', async () => {
+        const doc = createDocument();
+        const { container } = buildThreadList(doc, [
+            ['t0', ''],
+            ['ad-wrapper', 'wrapper'],
+            ['t1', ''],
+            ['ad-slot', 'slot'],
+            ['t2', ''],
+            ['ad-pubpower', 'pubpower'],
+            ['t3', '']
+        ]);
+        const { forumLayout } = loadForum(doc, ['content/forum/layout.js']);
+
+        const instance = forumLayout.createMasonry(container, THREAD_SELECTOR);
+
+        assert.deepEqual(columnIds(instance), [
+            ['t0', 't2'],
+            ['t1', 't3']
+        ]);
+        assert.deepEqual(ids(container), ['ad-wrapper', 'ad-slot', 'ad-pubpower'], 'quảng cáo ở lại trong container đang ẩn');
+        assert.equal(instance.items.length, 4);
+    });
+
+    await runTest('forum layout: khung bọc không có thuộc tính style (bộ chặn quảng cáo hay ẩn div[style]:has(...))', async () => {
+        const doc = createDocument();
+        const { container } = buildThreadList(doc, [
+            ['t0', ''],
+            ['t1', ''],
+            ['t2', '']
+        ]);
+        const { forumLayout } = loadForum(doc, ['content/forum/layout.js']);
+
+        const instance = forumLayout.createMasonry(container, THREAD_SELECTOR);
+
+        assert.equal(instance.wrapper.style.props.size, 0, 'không đặt biến CSS nào lên khung bọc');
+        assert.equal(instance.columns[0].style.props.size, 0);
+    });
+
+    await runTest('forum layout: chỉ có quảng cáo và một chủ đề thì không dựng cột (cần ít nhất hai chủ đề thật)', async () => {
+        const doc = createDocument();
+        const { container } = buildThreadList(doc, [
+            ['t0', ''],
+            ['ad', 'wrapper'],
+            ['ad2', 'slot']
+        ]);
+        const { forumLayout } = loadForum(doc, ['content/forum/layout.js']);
+
+        assert.equal(forumLayout.createMasonry(container, THREAD_SELECTOR), null);
+        assert.equal(doc.querySelector('.fs-wrapper'), null);
+        assert.equal(container.classList.contains('fs-original-hidden'), false);
+    });
+
+    await runTest('forum layout: dòng quảng cáo XenForo chèn thêm sau đó cũng không bị hút vào cột', async () => {
+        const doc = createDocument();
+        const { container } = buildThreadList(doc, [
+            ['t0', ''],
+            ['t1', '']
+        ]);
+        const { forumLayout } = loadForum(doc, ['content/forum/layout.js']);
+        const instance = forumLayout.createMasonry(container, THREAD_SELECTOR);
+
+        container.appendChild(makeThread(doc, 'late-ad', { ad: 'pubpower' }));
+        container.appendChild(makeThread(doc, 't2'));
+
+        assert.equal(instance.absorbNewItems(), 1);
+        assert.deepEqual(columnsOnPage(doc).flat().sort(), ['t0', 't1', 't2']);
+        assert.deepEqual(ids(container), ['late-ad']);
+    });
+
+    await runTest('forum controller: khoảng cách cột là biến --fs-gap trên <html>, gỡ đi khi tắt layout', async () => {
+        const doc = createDocument();
+        buildThread(doc, [100, 100, 100, 100]);
+        const ctl = loadController(doc);
+        const controller = ctl.ext.forum.createController({ getConfig: () => ({}) });
+        ctl.flushTimers();
+
+        assert.equal(doc.documentElement.style.getPropertyValue('--fs-gap'), '16px');
+        assert.equal(doc.querySelector('.fs-wrapper').style.getPropertyValue('--fs-gap'), '');
+
+        controller.destroy();
+        assert.equal(doc.documentElement.style.getPropertyValue('--fs-gap'), '');
+    });
+
+    await runTest(
+        'forum styles: .p-body-content về block khi layout bật (ô table-cell phình theo nội dung làm trang tràn ngang)',
+        async () => {
+            const doc = createDocument();
+            const { ext } = loadForum(doc, ['content/forum/styles.js']);
+            const { css } = ext.features.forumStyles;
+
+            // .p-body-main đã bị ép block; .p-body-content mà vẫn là table-cell thì nằm trong bảng ẩn danh co theo nội dung (xamvn.com: 5289px).
+            assert.match(css, /html\.fs-active \.p-body-main[^{]*\{display:block!important\}/);
+            assert.match(css, /html\.fs-active \.p-body-content\{display:block!important;/);
+        }
+    );
 
     await runTest('forum controller: bài mới chèn vào container đang ẩn được xếp qua MutationObserver', async () => {
         const doc = createDocument();
