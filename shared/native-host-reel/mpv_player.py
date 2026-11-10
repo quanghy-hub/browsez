@@ -70,6 +70,6 @@ def build_mpv_args(mpv_bin, url, cookie_file=""):
         f"--config-dir={os.path.expanduser('~/.config/mpv')}",
     ]
     if cookie_file:
-        mpv_args.append(f"--ytdl-raw-options=cookies={cookie_file}")
+        mpv_args.append(f"--ytdl-raw-options-append=cookies={cookie_file}")
     mpv_args.extend(["--", url])
     return mpv_args

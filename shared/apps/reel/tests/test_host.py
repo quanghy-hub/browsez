@@ -106,7 +106,7 @@ class MpvPlayerTests(unittest.TestCase):
     def test_adds_config_dir_and_cookie_options(self):
         args = mpv_player.build_mpv_args("/opt/homebrew/bin/mpv", "https://example.com/video", "/tmp/c.txt")
         self.assertIn(f"--config-dir={os.path.expanduser('~/.config/mpv')}", args)
-        self.assertIn("--ytdl-raw-options=cookies=/tmp/c.txt", args)
+        self.assertIn("--ytdl-raw-options-append=cookies=/tmp/c.txt", args)
         self.assertEqual(args[-2:], ["--", "https://example.com/video"])
         no_cookies = mpv_player.build_mpv_args("/opt/homebrew/bin/mpv", "https://example.com/video")
         self.assertFalse(any("cookies" in arg for arg in no_cookies))
