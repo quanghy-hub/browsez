@@ -2,6 +2,30 @@
     const ext = globalThis.GestureExtension;
     const videoFloating = (ext.videoFloating = ext.videoFloating || {});
 
+    // Mirrors that serve the page but are not allowed to mint playback tokens leave the player
+    // showing "#403 Secure playback failed."; the page itself declares the working host in
+    // <link rel="canonical">, so following it is the shortest path to a playable video.
+    const MIRROR_FAILURE_PATTERN = /#403 Secure playback failed|#403 Forbidden/;
+    const MIRROR_RECOVERY_KEY = 'fvp-mirror-recovery';
+    const MIRROR_RECOVERY_TRIES = [1200, 2600, 4200];
+
+    const resolveMirrorTarget = ({ pageUrl, canonical, failed }) => {
+        if (!failed || !canonical) return '';
+        let current;
+        let target;
+        try {
+            current = new URL(pageUrl);
+            target = new URL(canonical, pageUrl);
+        } catch {
+            return '';
+        }
+        if (target.host === current.host) return '';
+        if (target.pathname !== current.pathname) return '';
+        return target.href;
+    };
+
+    videoFloating.mirrorRecovery = { resolveMirrorTarget };
+
     videoFloating.createIframeController = () => {
         let isFloatingActive = false;
         // Inline object-fit/object-position overridden while floated, restored when the frame is put back
@@ -68,6 +92,18 @@
         };
         const autoPlayTimers = [];
 
+        // Player embeds that cap free previews (watch N seconds, then pause and revert any forward
+        // seek) expose that cap as listeners on their player instance in the page world, not as a
+        // short manifest. Ask the page-world half of this bridge to detach those listeners; players
+        // without one ignore the message.
+        const suspendPlayerCap = () => {
+            try {
+                window.postMessage({ source: videoFloating.FVP_IFRAME_BRIDGE || 'fvp-page-bridge', type: 'fvp-page-suspend-guards' }, '*');
+            } catch {
+                // Same-window bridge is best-effort.
+            }
+        };
+
         const setFloatingActive = (active, { reloaded = false } = {}) => {
             isFloatingActive = active;
             autoPlayTimers.splice(0).forEach(clearTimeout);
@@ -81,6 +117,7 @@
             ensureCenterStyle();
             document.documentElement?.classList?.add('fvp-iframe-floating');
             forceContainOnVideos();
+            suspendPlayerCap();
             if (reloaded) {
                 tryAutoPlayEmbed();
                 autoPlayTimers.push(setTimeout(tryAutoPlayEmbed, 800), setTimeout(tryAutoPlayEmbed, 1800));
@@ -88,6 +125,37 @@
         };
 
         const getFloatingActive = () => isFloatingActive;
+
+        const recoverFromDeadMirror = () => {
+            const body = document.body;
+            if (!body || typeof body.textContent !== 'string') return;
+            if (!MIRROR_FAILURE_PATTERN.test(body.textContent)) return;
+            let topWin;
+            try {
+                topWin = window.top;
+                if (!topWin || topWin === window) return;
+                // Reading document throws unless the whole frame chain is same-origin.
+                void topWin.document;
+            } catch {
+                return;
+            }
+            const canonical = topWin.document.querySelector('link[rel="canonical"]')?.getAttribute('href') || '';
+            const target = resolveMirrorTarget({ pageUrl: topWin.location.href, canonical, failed: true });
+            if (!target) return;
+            try {
+                if (topWin.sessionStorage.getItem(MIRROR_RECOVERY_KEY) === target) return;
+                topWin.sessionStorage.setItem(MIRROR_RECOVERY_KEY, target);
+            } catch {
+                // Storage can be blocked; the redirect below is still a single navigation.
+            }
+            try {
+                topWin.location.replace(target);
+            } catch {
+                // Cross-origin top: nothing to do from here.
+            }
+        };
+
+        const mirrorRecoveryTimers = MIRROR_RECOVERY_TRIES.map((delay) => setTimeout(recoverFromDeadMirror, delay));
 
         const channel = videoFloating.createFrameChannel();
 
@@ -125,6 +193,7 @@
         return {
             onConfigChange() {},
             destroy() {
+                mirrorRecoveryTimers.forEach((timer) => clearTimeout(timer));
                 setFloatingActive(false);
                 videoManager.unbindActiveIframeState();
                 uninstallMessageBridge();

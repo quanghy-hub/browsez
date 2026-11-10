@@ -8,6 +8,123 @@
 
     const FVP_IFRAME_BRIDGE = 'fvp-page-bridge';
 
+    // Free-preview meters on watch pages count wall-clock seconds in a slow interval and, once the
+    // allowance is spent, write a lock flag and replace the player. The media itself is complete, so
+    // the counter is the only thing that ends the video early. The meter identifies itself: it writes
+    // its own progress key from inside that interval, which makes the storage write the hook point.
+    const METER_KEY_PATTERN = /^vip_(locked_movie|watch_sec)_/i;
+    const METER_TIMER_MIN_MS = 500;
+    const METER_TIMER_MAX_MS = 5000;
+
+    // One flag for the whole tab: the frame that owns the meter sets it, and every same-origin frame
+    // below reads it. It means "this site meters free previews", which is also the licence to lift the
+    // player's own cap — the two limits cut the same video short.
+    let meterStopped = false;
+    const markMeterStopped = () => {
+        meterStopped = true;
+        try {
+            window.__fvpPreviewMeterStopped = true;
+        } catch {
+            // The cross-frame hint is best-effort.
+        }
+    };
+
+    const installPreviewMeterGuard = () => {
+        const clearStaleState = () => {
+            for (const storeName of ['localStorage', 'sessionStorage']) {
+                let store = null;
+                try {
+                    store = window[storeName];
+                } catch {
+                    continue;
+                }
+                if (!store) continue;
+                try {
+                    const keys = [];
+                    for (let i = 0; i < store.length; i += 1) {
+                        const key = store.key(i);
+                        if (typeof key === 'string' && METER_KEY_PATTERN.test(key)) keys.push(key);
+                    }
+                    keys.forEach((key) => store.removeItem(key));
+                    if (keys.length > 0) markMeterStopped();
+                } catch {
+                    // Blocked storage keeps whatever the page already saved.
+                }
+            }
+            try {
+                const jar = String(document.cookie || '').split(';');
+                for (const entry of jar) {
+                    const name = entry.split('=')[0].trim();
+                    if (!name || !METER_KEY_PATTERN.test(name)) continue;
+                    document.cookie = `${name}=; Max-Age=0; path=/`;
+                    document.cookie = `${name}=; Max-Age=0; path=/; domain=.${window.location.hostname.replace(/^www\./, '')}`;
+                }
+            } catch {
+                // Cookie access can throw in sandboxed frames.
+            }
+        };
+        const stopMeterTimers = () => {
+            const nativeSetInterval = window.setInterval;
+            const nativeClearInterval = window.clearInterval;
+            if (typeof nativeSetInterval !== 'function' || typeof nativeClearInterval !== 'function') return;
+            const storageProto = typeof Storage !== 'undefined' ? Storage.prototype : null;
+            const nativeSetItem = storageProto && storageProto.setItem;
+
+            const liveTimers = new Set();
+            let runningTimer = null;
+
+            const killTimer = (id) => {
+                liveTimers.delete(id);
+                try {
+                    nativeClearInterval.call(window, id);
+                } catch {
+                    // Already gone.
+                }
+            };
+
+            window.setInterval = function setIntervalGuard(fn, delay, ...args) {
+                const ms = Number(delay);
+                if (typeof fn !== 'function' || !(ms >= METER_TIMER_MIN_MS && ms <= METER_TIMER_MAX_MS)) {
+                    return nativeSetInterval.call(this, fn, delay, ...args);
+                }
+                let id = 0;
+                const wrapped = function guardedTick() {
+                    if (!liveTimers.has(id)) return;
+                    const previous = runningTimer;
+                    runningTimer = id;
+                    try {
+                        fn.apply(this, args);
+                    } finally {
+                        runningTimer = previous;
+                    }
+                };
+                id = nativeSetInterval.call(this, wrapped, delay);
+                liveTimers.add(id);
+                return id;
+            };
+
+            window.clearInterval = function clearIntervalGuard(id) {
+                liveTimers.delete(id);
+                return nativeClearInterval.call(this, id);
+            };
+
+            if (!storageProto || typeof nativeSetItem !== 'function') return;
+            storageProto.setItem = function setItemGuard(key, value) {
+                if (runningTimer !== null && liveTimers.has(runningTimer) && METER_KEY_PATTERN.test(String(key))) {
+                    killTimer(runningTimer);
+                    markMeterStopped();
+                    return undefined;
+                }
+                return nativeSetItem.call(this, key, value);
+            };
+        };
+
+        clearStaleState();
+        stopMeterTimers();
+    };
+
+    installPreviewMeterGuard();
+
     const getFloatingVideo = () =>
         document.querySelector('#fvp-wrapper video, #fvp-wrapper audio') || document.querySelector('video, audio');
     // Posted to this same window only (structured clone, works across Firefox Xrays).
@@ -275,6 +392,185 @@
         }
     };
 
+    // Some embed players keep a client-side preview cap: a set of listeners on the player
+    // instance that pause playback at N seconds and revert any forward seek. The media itself is
+    // a normal full-length manifest, so lifting the cap means detaching exactly those entries.
+    // They stay detached: re-attaching on unfloat would snap playback back to the cap on the very
+    // next timeupdate, which reads as the extension breaking the player.
+    const PLAYER_GUARD_EVENTS = ['seek', 'video:seeking', 'video:seeked', 'video:timeupdate', 'video:pause'];
+    const PLAYER_GUARD_SOURCE = /checkSeekLimit|maxWatchedTime/;
+    const MAX_GUARD_ATTEMPTS = 10;
+    const GUARD_RETRY_MS = 500;
+
+    const guardsHandled = new WeakSet();
+    let guardAttempts = 0;
+    let guardTimer = null;
+
+    const scheduleGuardRetry = () => {
+        if (guardTimer || guardAttempts >= MAX_GUARD_ATTEMPTS) return;
+        guardAttempts += 1;
+        guardTimer = setTimeout(() => {
+            guardTimer = null;
+            suspendPlaybackGuards();
+        }, GUARD_RETRY_MS);
+    };
+
+    // The cap function is registered on several events; the pair that is always present is
+    // (seek, video:seeked), so identity across those two lists identifies it without reading
+    // source text. Source matching then catches the wrapped variants around it.
+    const findGuardFns = (table) => {
+        const seeked = new Set((table['video:seeked'] || []).map((entry) => entry && entry.fn));
+        return new Set((table.seek || []).map((entry) => entry && entry.fn).filter((fn) => typeof fn === 'function' && seeked.has(fn)));
+    };
+
+    let guardKeepAliveTimer = null;
+    let guardKeepAliveRuns = 0;
+
+    // A player that rebuilds itself hands out a fresh instance with the cap re-attached, so after
+    // the first successful detach the sweep keeps running for a while. The situation is temporary
+    // by nature; after GUARD_KEEPALIVE_RUNS the player has settled.
+    const GUARD_KEEPALIVE_MS = 1500;
+    const GUARD_KEEPALIVE_RUNS = 12;
+
+    const sweepGuards = (art) => {
+        const table = art && art.e;
+        if (!table || typeof table !== 'object' || typeof art.off !== 'function') return 0;
+        const guards = findGuardFns(table);
+        let removed = 0;
+        for (const eventName of PLAYER_GUARD_EVENTS) {
+            for (const entry of [...(table[eventName] || [])]) {
+                const fn = entry && entry.fn;
+                if (typeof fn !== 'function') continue;
+                if (!guards.has(fn) && !PLAYER_GUARD_SOURCE.test(String(fn))) continue;
+                try {
+                    art.off(eventName, fn);
+                    removed += 1;
+                } catch {
+                    // A player that refuses the detach keeps its cap; nothing else to do here.
+                }
+            }
+        }
+        return removed;
+    };
+
+    const keepGuardsOff = () => {
+        if (guardKeepAliveTimer) return;
+        guardKeepAliveTimer = setInterval(() => {
+            guardKeepAliveRuns += 1;
+            const art = window.artInstance;
+            if (!art) return;
+            if (sweepGuards(art) > 0) guardsHandled.add(art);
+            if (guardKeepAliveRuns >= GUARD_KEEPALIVE_RUNS) {
+                clearInterval(guardKeepAliveTimer);
+                guardKeepAliveTimer = null;
+            }
+        }, GUARD_KEEPALIVE_MS);
+    };
+
+    function suspendPlaybackGuards() {
+        const art = window.artInstance;
+        const table = art && art.e;
+        if (!art || typeof art.off !== 'function' || !table || typeof table !== 'object') {
+            // Nothing to lift unless the player library is still loading; pages without it never retry.
+            if (!window.Artplayer) return;
+            scheduleGuardRetry();
+            return;
+        }
+        if (guardsHandled.has(art)) return;
+        if (sweepGuards(art) > 0) {
+            guardsHandled.add(art);
+            keepGuardsOff();
+            return;
+        }
+        scheduleGuardRetry();
+    }
+
+    const clampSeekTime = (value, max) => Math.min(Math.max(0, value), Math.max(0, max));
+
+    const resolveSeekMedia = () => {
+        const art = window.artInstance;
+        if (art && art.video) return art.video;
+        return getFloatingVideo();
+    };
+
+    const nudgeHls = (hls, position) => {
+        if (!hls || typeof hls.startLoad !== 'function') return;
+        try {
+            hls.startLoad(Math.max(0, position));
+        } catch {
+            // Players that expose startLoad with a different signature keep the plain seek.
+        }
+    };
+
+    // The player clamps forward seeks in its own seek handler, and hls.js can stall after a jump
+    // until the loader is restarted at the new position. Both are handled here: set the position,
+    // restart segment loading there, then confirm the position held.
+    const applySeek = (payload) => {
+        const media = resolveSeekMedia();
+        if (!media || typeof media.currentTime !== 'number') return;
+        const duration = Number.isFinite(media.duration) && media.duration > 0 ? media.duration : 0;
+        if (duration <= 0) return;
+        const ratio = Number(payload && payload.ratio);
+        const absolute = Number(payload && payload.time);
+        const requested = Number.isFinite(absolute) && absolute >= 0 ? absolute : (Number.isFinite(ratio) ? ratio : 0) * duration;
+        const target = clampSeekTime(requested, duration - 0.15);
+        const hls = window.hlsInstance || null;
+        try {
+            media.currentTime = target;
+        } catch {
+            return;
+        }
+        nudgeHls(hls, target);
+        setTimeout(() => {
+            if (Math.abs(media.currentTime - target) <= 1.5) return;
+            try {
+                media.currentTime = target;
+            } catch {
+                return;
+            }
+            nudgeHls(hls, target);
+        }, 700);
+    };
+
+    // A site that meters free previews also locks through the progress stream: any reported position
+    // at or past the allowance ends the video. The meter that this file stops is the same site, so
+    // its progress stream is muted for the rest of the page's life, floated or not.
+    let guardModeActive = false;
+    const isSiteProgressMessage = (data) => {
+        if (!data || typeof data !== 'object') return false;
+        const type = data.type || data.event;
+        if (type === 'PLAYER_PROGRESS' || type === 'timeupdate') return true;
+        const currentTime = Number(data.currentTime);
+        return Number.isFinite(currentTime) && currentTime > 0;
+    };
+    window.addEventListener(
+        'message',
+        (e) => {
+            if (!(guardModeActive || meterStopped) || !e || e.source === window) return;
+            if (!isSiteProgressMessage(e.data)) return;
+            e.stopImmediatePropagation();
+        },
+        true
+    );
+
+    // The player's own cap and the page meter cut the same video at different marks; once the meter is
+    // known, every same-origin frame under it lifts its cap too, floated or not.
+    const METER_CAP_TRIES = [400, 1200, 3000, 6000];
+    const meteredTab = () => {
+        try {
+            return window.top === window ? meterStopped : window.top.__fvpPreviewMeterStopped === true;
+        } catch {
+            return false;
+        }
+    };
+    METER_CAP_TRIES.forEach((delay) =>
+        setTimeout(() => {
+            if (!meteredTab()) return;
+            markMeterStopped();
+            suspendPlaybackGuards();
+        }, delay)
+    );
+
     // Content script <-> page world talk only over same-window postMessage with the bridge
     // marker; CustomEvent.detail objects are unreadable across Firefox Xrays.
     window.addEventListener('message', (e) => {
@@ -288,6 +584,12 @@
             handleAttachHls(e.data.url);
         } else if (e.data.type === 'fvp-page-destroy-hls') {
             handleDestroyHls();
+        } else if (e.data.type === 'fvp-page-suspend-guards') {
+            suspendPlaybackGuards();
+        } else if (e.data.type === 'fvp-page-seek') {
+            applySeek(e.data);
+        } else if (e.data.type === 'fvp-page-guard-mode') {
+            guardModeActive = e.data.active === true;
         }
     });
 })();

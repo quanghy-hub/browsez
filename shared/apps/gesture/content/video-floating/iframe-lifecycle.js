@@ -28,7 +28,20 @@
             });
         };
 
-        // Asks the player's agent for its routing key; the answer arrives as `fvp-iframe-videos` and is
+        // Tells this document's page world (page-api.js) whether a player is currently floating. While
+        // it is, the host page's own progress metering is not allowed to see the player's messages, so a
+        // seek cannot be read as a preview limit and tear the player down.
+        const setPageGuardMode = (active) => {
+            try {
+                window.postMessage(
+                    { source: videoFloating.FVP_IFRAME_BRIDGE || 'fvp-page-bridge', type: 'fvp-page-guard-mode', active: !!active },
+                    '*'
+                );
+            } catch {
+                // Bridge delivery is best-effort.
+            }
+        };
+
         // handed to adoptFrameKey by the controller. The request carries nothing secret, so '*' is fine.
         const requestFrameKey = (iframe) => {
             try {
@@ -58,6 +71,7 @@
             else iframe.setAttribute('style', ctx.iframeOrigStyle);
             // Without moveBefore the frame reloads on the way back, so its agent (and key) is replaced.
             if (!restoreNode(iframe, ctx.iframeOrigPar, ctx.iframePh)) ctx.iframeFrameKeys.delete(iframe);
+            setPageGuardMode(false);
             ctx.floatedIframeKey = '';
             if (!clearRefs) return;
             ctx.floatedIframe = null;
@@ -108,6 +122,7 @@
             const knownKey = ctx.iframeFrameKeys.get(iframe);
             if (knownKey) adoptFrameKey(iframe, knownKey);
             requestFrameKey(iframe);
+            setPageGuardMode(true);
 
             videoLifecycle.showFloatingShell({
                 applySavedLayout: shouldApplyLayout,

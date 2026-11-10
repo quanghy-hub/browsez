@@ -18,6 +18,33 @@ Tất cả những thay đổi quan trọng của dự án **Gesture Suite Exten
 - **Sửa**: dòng quảng cáo (`.samUnitWrapper`, `.samItem`, hoặc chứa `.voz-adSlot` / `.adsbypubpower`) ở lại container gốc, không dựng vào cột; khoảng cách cột là biến `--fs-gap` đặt trên `<html>` nên khung bọc không còn `style` (chỉ có `--fs-overflow-fix` khi nội dung tràn viewport). Đã chạy code mới trên trang voz thật với uBlock bật: 21 chủ đề hiện, khung bọc `grid`.
 - **xamvn.com**: trang chủ bật forum layout thì khung chủ đề rộng gần 3 000 px, nằm lệch sang phải và bị cắt. `.p-body-main` bị ép `display:block` nhưng `.p-body-content` vẫn là `table-cell`, nên nó nằm trong bảng ẩn danh co giãn theo nội dung (5 289 px so với viewport 1 710 px), khung bọc căn giữa trong ô đó; `--fs-overflow-fix` đẩy thêm. Giờ `.p-body-content` cũng là `block` khi layout bật; đã thử trên trang thật: khung 1 704 px vừa viewport, các trang khác (chủ đề, voz) không đổi.
 
+### ✨ Video nổi — không bị khoá ở mốc 30% "xem thử"
+
+- Trang watch tự đếm giây bằng một `setInterval(…, 1000)`: mỗi tick cộng 1 giây, ghi lại tiến độ, tới mốc `max(10s, 30% thời lượng)` thì ghi cờ khoá và thay player bằng bảng "hết phần xem thử". Video 7 phút vì thế dừng ở phút thứ 2 dù manifest HLS vẫn đủ 161 segment.
+- `page-api.js` bọc `setInterval`/`clearInterval` ở page world: đồng hồ 0,5–5 s gắn id, và khi một tick ghi vào khoá dạng `vip_watch_sec_*` / `vip_locked_movie_*` thì chính đồng hồ đó bị `clearInterval` ngay tại tick đầu — cờ khoá không bao giờ được ghi, bộ đếm không bao giờ tới mốc. Đồng hồ khác của trang (kể cả 1 s, ghi khoá khác) không bị đụng tới.
+- Cờ khoá cũ còn sót từ lần xem trước (localStorage, sessionStorage, cookie) được xoá ngay khi `document_start`, nên trang đang hiện "VIP PREVIEW ENDED" tự chơi lại được mà không phải xoá dữ liệu site bằng tay.
+- Video dài còn bị cắt ở một cửa thứ hai: player gửi vị trí phát lên trang, trang thấy `currentTime` vượt mốc là khoá luôn dù đồng hồ đã chết. Khi biết trang có đồng hồ đếm (cờ `__fvpPreviewMeterStopped`), `page-api.js` chặn luôn luồng tiến trình từ frame con cho hết đời trang — không cần bật khung nổi, và message nội bộ của extension vẫn đi qua.
+- Cùng lúc đó player nhúng tự gỡ luôn giới hạn `maxTime`/chặn tua của nó ở mọi frame same-origin dưới tab đó (thử lại ở 0,4 / 1,2 / 3 / 6 s), vì hai giới hạn này cắt cùng một video ở hai mốc khác nhau.
+
+### ✨ Video nổi — tự chuyển sang bản gốc khi mirror làm player trả lỗi 403
+
+- Một số mirror (ví dụ `qmhv3.live`) dựng trang và khung nhúng y như bản chính, nhưng API cấp token phát chỉ chấp nhận origin của tên miền gốc, nên player luôn dừng ở `#403 Secure playback failed.` — lỗi cứng, tải lại hay xoá dữ liệu site không cứu được.
+- `iframe-mode.js` (chạy trong mọi frame nhúng) đọc đúng câu lỗi đó trong body frame player; nếu `<link rel="canonical">` của trang trên cùng trỏ sang host khác nhưng cùng đường dẫn, nó chuyển tab sang URL canonical một lần (`sessionStorage` giữ `fvp-mirror-recovery` để không lặp vô hạn). Trang không lỗi, canonical cùng host, hay khác đường dẫn thì không làm gì.
+- Log `#403 Secure playback failed.` trước đây chỉ hiện ra sau khi bấm phát; giờ tab tự nhảy sang bản chạy được, xong mới bật khung nổi.
+
+### ✨ Video nổi — tua được video bị player chặn tua
+
+- `page-api.js` nhận `fvp-page-seek` rồi tự đặt `currentTime` trên đúng thẻ media của player, gọi `hls.startLoad(vị trí)` để hls.js nạp lại segment từ chỗ mới (không có bước này hls.js hay đứng hình sau khi nhảy xa), và kiểm tra lại sau 700 ms: lệch quá 1,5 s thì đặt lại một lần. Player nào tự kẹp vị trí trong handler `seek` của nó thì lần thứ hai mới qua.
+- Seek từ khung nổi đi qua page world trước, gán trực tiếp `video.currentTime` chỉ còn là đường dự phòng, nên thanh kéo, phím ←/→ và lăn chuột dùng chung một đường.
+- Trang gốc không còn đọc được tiến trình phát của player khi đang nổi: nếu để lộ, mỗi cú tua bị hiểu là "đã xem hết phần miễn phí" và trang khoá luôn video. `page-api.js` đăng ký listener `message` ở pha capture ngay từ `document_start`, và trong lúc nổi thì chặn `PLAYER_PROGRESS`/`timeupdate`/message có `currentTime` phát ra từ frame con. Message nội bộ của extension (`fvp-iframe-videos`, bridge) vẫn đi qua, hết nổi là trả lại bình thường.
+- Guard đã gỡ mà player dựng lại thì giới hạn quay về: thêm vòng quét lại mỗi 1,5 s trong 12 lần sau lần gỡ đầu.
+
+### ✨ Video nổi — gỡ giới hạn xem trước của player nhúng
+
+- Nhiều site cho "xem trước" N giây rồi tự tua về mốc đó và chặn tua tới, dù manifest HLS vẫn đủ dài. Giới hạn đó là vài listener gắn trên instance player ở page world, không phải media ngắn. Khi bật khung nổi, frame nhúng gửi `fvp-page-suspend-guards` sang `page-api.js`; bên đó nhận diện đúng hàm giới hạn (trùng danh tính giữa `seek` và `video:seeked`, hoặc khớp nguồn `checkSeekLimit`/`maxWatchedTime`) rồi `off()` đúng các entry ở `seek`, `video:seeking`, `video:seeked`, `video:timeupdate`, `video:pause`.
+- Chỉ gỡ listener của player, không đụng `src`, chất lượng hay các listener khác (artplayer tự giữ 6–12 handler khác trên các event này). Player không có instance artplayer thì bỏ qua ngay, không chạy timer dò.
+- Đã gỡ thì giữ nguyên: gắn lại lúc bỏ nổi sẽ tua ngược về mốc giới hạn ở `timeupdate` kế tiếp, người dùng thấy như extension làm hỏng player. Trang đã tự đánh dấu "hết preview" trước đó vẫn cần xoá dữ liệu site một lần rồi tải lại.
+
 ### ✨ Đọc phụ đề YouTube bằng giọng hệ thống (TTS) + 🐛 Fix dịch phụ đề
 
 - **Đọc phụ đề** (`speechSynthesis`, không gửi nội dung ra ngoài): đọc bản dịch đã có trong cache đúng theo dòng thời gian của video. Vào cue thì đọc, tua thì ngắt và bỏ cue đang dở, tạm dừng thì dừng đọc, bản dịch về quá hạn thì bỏ thay vì đọc trễ. Hạ âm lượng video khi đọc (mặc định còn 30%, không ghi đè nếu người dùng tự chỉnh). Tốc độ nền chỉnh được (0,5–2,5×, mặc định 1,5×); câu dài hơn khung thời gian của cue tự nói nhanh thêm tới 2,5×, tốc độ nói của giọng được đo lại sau mỗi câu.

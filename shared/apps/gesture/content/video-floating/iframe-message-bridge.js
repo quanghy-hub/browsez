@@ -134,9 +134,19 @@
                 case 'toggle-mute':
                     video.muted = !video.muted;
                     break;
-                case 'seek-to-ratio':
-                    if (video.duration) video.currentTime = clamp((Number(data.ratio) || 0) * video.duration, 0, video.duration);
+                case 'seek-to-ratio': {
+                    // The page world owns the position: it restarts segment loading at the new time and
+                    // re-applies the position once, which is what defeats a player-side seek clamp.
+                    postIframeBridgeMessage({ type: 'fvp-page-seek', ratio: Number(data.ratio) || 0 });
+                    if (video.duration) {
+                        try {
+                            video.currentTime = clamp((Number(data.ratio) || 0) * video.duration, 0, video.duration);
+                        } catch {
+                            // The page-world seek above is the primary path.
+                        }
+                    }
                     break;
+                }
                 case 'prev-video':
                     videoManager.switchIframeVideo(-1);
                     break;
