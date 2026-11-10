@@ -12,6 +12,9 @@ on:
     paths:
       - 'platforms/mobile/**'
       - 'shared/**'
+      # reel chỉ có bản Chrome/Firefox (không có trên mobile): sửa reel không cần release mobile
+      - '!shared/apps/reel/**'
+      - '!shared/native-host-reel/**'
       - 'package.json'
       - 'package-lock.json'
       - '.github/workflows/release-mobile.yml'
