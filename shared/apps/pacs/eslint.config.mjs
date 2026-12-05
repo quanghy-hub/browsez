@@ -110,6 +110,8 @@ export default [
         persistSyncStatus: "writable",
         getSyncApiCode: "writable",
         scheduleAutoSync: "writable",
+        syncOnPopupOpen: "writable",
+        findActiveSite: "writable",
         normalizeReadyProfiles: "writable",
         markSyncReady: "writable",
         getActiveProfileId: "writable",
@@ -290,7 +292,8 @@ export default [
         TextEncoder: "readonly",
         TextDecoder: "readonly",
         btoa: "readonly",
-        atob: "readonly"
+        atob: "readonly",
+        AbortController: "readonly"
       }
     },
     rules: {

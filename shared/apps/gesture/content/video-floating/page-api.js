@@ -64,7 +64,7 @@
         const keys = meterKeys();
         if (keys.length === 0) return false;
         for (const storeName of ['localStorage', 'sessionStorage']) {
-            let store = null;
+            let store;
             try {
                 store = window[storeName];
             } catch {
@@ -530,7 +530,7 @@
         if (origin && origin !== location.origin) return false;
         const frames = document.querySelectorAll?.('iframe') || [];
         for (const frame of frames) {
-            let frameWindow = null;
+            let frameWindow;
             try {
                 frameWindow = frame.contentWindow;
             } catch {

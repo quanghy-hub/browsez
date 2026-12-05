@@ -37,6 +37,7 @@ function findDirsNamed(dir, matches) {
   if (!fs.existsSync(dir)) return found;
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
+    if (entry.name === 'node_modules' || entry.name === '.git') continue;
     const full = path.join(dir, entry.name);
     if (matches(entry.name)) found.push(path.relative(REPO_ROOT, full));
     found.push(...findDirsNamed(full, matches));
