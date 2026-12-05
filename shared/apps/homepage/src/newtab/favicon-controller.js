@@ -75,7 +75,9 @@ export function createFaviconController({ getFaviconCache, persistFaviconCache, 
   function fetchAndCache(target, force = false) {
     const { link } = target;
     const key = getFaviconCacheKey(link.url);
-    const urls = getFaviconCandidates(link.url);
+    // The candidate list follows the link's source: a link that does not use Google must
+    // not be fetched from Google (only the site's own icon is tried).
+    const urls = getFaviconCandidates(link.url, link.faviconSource);
     if (!key || !urls.length || (!force && pendingByKey.has(key))) return;
 
     const pending = fetchFaviconDataUrl(urls)

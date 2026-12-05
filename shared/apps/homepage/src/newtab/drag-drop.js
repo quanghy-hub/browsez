@@ -123,6 +123,8 @@ export function bindDragDrop({
     const sourceGroup = dragged.parent;
     const targetGroup = grid.dataset.group;
     const targetLinks = getLinksForGroup(targetGroup).filter((link) => link._id !== touchDrag.id);
+    // Moving across groups must bump updatedAt so the last-write-wins merge keeps the move.
+    if (targetGroup && targetGroup !== sourceGroup) dragged.updatedAt = Date.now();
     dragged.parent = targetGroup;
     dragged.order = targetLinks.length;
     normalizeGroupOrders(sourceGroup, targetGroup);
@@ -379,6 +381,8 @@ export function bindDragDrop({
       const sourceGroup = dragged.parent;
       const targetGroup = grid.dataset.group;
       const targetLinks = getLinksForGroup(targetGroup).filter((l) => l._id !== draggedId);
+      // Moving across groups must bump updatedAt so the last-write-wins merge keeps the move.
+      if (targetGroup && targetGroup !== sourceGroup) dragged.updatedAt = Date.now();
       dragged.parent = targetGroup;
       dragged.order = targetLinks.length;
       normalizeGroupOrders(sourceGroup, targetGroup);

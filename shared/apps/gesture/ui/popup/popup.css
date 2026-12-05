@@ -547,3 +547,14 @@ button.secondary:hover {
     opacity: 0.5;
     cursor: default;
 }
+
+.permission-warning-card {
+    border: 1px solid rgba(245, 158, 11, 0.55);
+}
+
+.permission-warning-text {
+    margin: 6px 0 10px;
+    color: #d1d5db;
+    font-size: 11px;
+    line-height: 1.4;
+}

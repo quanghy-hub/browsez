@@ -45,11 +45,13 @@
       "storage",
       "unlimitedStorage",
       "downloads",
-      "scripting",
       "clipboardWrite"
     ]
   },
   "deleteKeys": [],
+  "removedPermissions": [
+    "offscreen"
+  ],
   "remove": [
     "docs/ARCHITECTURE.md"
   ]

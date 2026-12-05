@@ -3,6 +3,9 @@
     const gestures = (ext.gestures = ext.gestures || {});
     const touch = ext.shared.touchCore;
     const { isEditable, isInteractive, getValidLink, dist, openTab, closeCurrentTab, addListenerHelper } = gestures.gestureUtils;
+    // Module test cũ thay cả cụm gestureUtils bằng stub không có isUserEvent; fallback giữ nguyên luật
+    // (chỉ chặn sự kiện isTrusted === false) để không âm thầm mở khoá hành vi.
+    const isUserEvent = gestures.gestureUtils.isUserEvent || ((event) => !!event && event.isTrusted !== false);
     const pager = gestures.desktopPager;
     const longPress = gestures.stateManagers;
 
@@ -114,6 +117,7 @@
                 const cfg = getConfig();
                 if (!cfg.enabled || !cfg.pager.enabled) return;
                 if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+                if (!isUserEvent(event)) return;
                 if (event.defaultPrevented || pager.isOverlayOpen()) return;
                 if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
                 if (!shouldRunPagerForForum()) return;
@@ -160,6 +164,7 @@
                 if (event.pointerType && event.pointerType !== 'mouse') return;
                 if (event.button !== 0) return;
                 if (!cfg.enabled || !cfg.lpress.enabled || isEditable(event.target)) return;
+                if (!isUserEvent(event)) return;
 
                 const link = getValidLink(event);
                 if (!link) return;
@@ -211,6 +216,7 @@
                 if (!cfg.enabled || !cfg.closeTab?.enabled) return;
                 if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
                 if (touch.isExtensionUiTarget(event) || isEditable(event.target) || isInteractive(event.target)) return;
+                if (!isUserEvent(event)) return;
 
                 const now = Date.now();
                 const lastClick = state.closeClick.last;
@@ -236,6 +242,7 @@
                 state.rcHandled = false;
                 if (event.button !== 2 || isEditable(event.target)) return;
                 if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
+                if (!isUserEvent(event)) return;
 
                 const cfg = getConfig();
                 const now = Date.now();
@@ -275,6 +282,7 @@
 
                 const link = getValidLink(event);
                 if (!link) return;
+                if (!isUserEvent(event)) return;
 
                 event.preventDefault();
                 event.stopPropagation();

@@ -286,7 +286,7 @@ async function runCloudflarePull(force = false) {
 }
 
 // mode "use" activates/shares an existing passphrase; mode "reset" forces a
-// brand-new key (rotation). See background.crypto.js for the semantics.
+// brand-new key (rotation). See shared/sync-core/crypto.global.js for the semantics.
 async function saveSyncPassphrase(mode) {
   await executeAction(
     async () => {

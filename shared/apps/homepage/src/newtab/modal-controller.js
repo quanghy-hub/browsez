@@ -2,11 +2,18 @@ import { createId } from '../shared/utils/id.js';
 import {
   autoTitle,
   FAVICON_SOURCES,
+  getDefaultFaviconSource,
   getFaviconUrl,
-  isHttpUrl
+  isHttpUrl,
+  normalizeFaviconSource,
+  supportsChromeFavicon
 } from '../shared/utils/link-utils.js';
 import { createDialogFocus } from './dialog-focus.js';
 import { createFaviconSourcePicker } from './favicon-source-picker.js';
+
+// Typing a URL used to fetch a favicon per keystroke (and, for the Google preview, send
+// every partial host name to Google). Wait until typing pauses.
+export const FAVICON_PREVIEW_DEBOUNCE_MS = 300;
 
 export function createModalController({
   dom,
@@ -48,6 +55,7 @@ export function createModalController({
   let editingLinkId = null;
   let editingGroupName = null;
   let modalMode = null;
+  let faviconPreviewTimer = null;
   const dialogFocus = createDialogFocus(modalOverlay);
 
   // Deleting a group takes all of its links (and syncs to every device), so a group
@@ -72,15 +80,41 @@ export function createModalController({
 
   const faviconPicker = createFaviconSourcePicker({
     inputs: faviconSourceInputs,
+    // Where the browser's own icon cache exists there is no reason to show (or ask for)
+    // the Google icon: that preview would hand every typed URL to Google.
     previews: [
       { element: faviconPreviewGoogle, source: FAVICON_SOURCES.google },
       { element: faviconPreviewChrome, source: FAVICON_SOURCES.chrome }
-    ]
+    ].filter(({ source }) => source !== FAVICON_SOURCES.google || !supportsChromeFavicon())
   });
+
+  function stopFaviconPreview() {
+    clearTimeout(faviconPreviewTimer);
+    faviconPreviewTimer = null;
+  }
+
+  function scheduleFaviconPreview(pageUrl) {
+    stopFaviconPreview();
+    faviconPreviewTimer = setTimeout(() => {
+      faviconPreviewTimer = null;
+      faviconPicker.refresh(pageUrl);
+    }, FAVICON_PREVIEW_DEBOUNCE_MS);
+  }
+
+  /**
+   * The picker only knows the two explicit sources, so "no radio checked" (a link stored
+   * with the browser default, which has no radio on a platform without `_favicon/`) keeps
+   * the link's own source instead of silently turning into Google.
+   */
+  function getPickedFaviconSource(fallback) {
+    if (!faviconSourceInputs.some((input) => input.checked)) return fallback;
+    return faviconPicker.getSelected();
+  }
 
   function openModal(mode, link = null, defaultGroup = null) {
     const groups = getGroups();
     modalMode = mode;
+    stopFaviconPreview();
     disarmDelete();
     dialogFocus.activate();
     modalOverlay.classList.remove('hidden');
@@ -130,7 +164,7 @@ export function createModalController({
         inputUrl.value = '';
         inputName.value = '';
         inputGroup.value = defaultGroup || getSelectedGroup();
-        faviconPicker.setSelected(FAVICON_SOURCES.google);
+        faviconPicker.setSelected(getDefaultFaviconSource());
         faviconSourceOptions.classList.add('hidden');
         editingLinkId = null;
       }
@@ -145,6 +179,7 @@ export function createModalController({
   function closeModal() {
     const wasOpen = isOpen();
     modalOverlay.classList.add('hidden');
+    stopFaviconPreview();
     editingLinkId = null;
     editingGroupName = null;
     modalMode = null;
@@ -219,11 +254,13 @@ export function createModalController({
 
     const title = inputName.value.trim() || autoTitle(url);
     const group = inputGroup.value;
-    const faviconSource = faviconPicker.getSelected();
     if (editingLinkId) {
       const link = links.find((item) => item._id === editingLinkId);
       if (link) {
         const previousGroup = link.parent;
+        const faviconSource = getPickedFaviconSource(
+          normalizeFaviconSource(link.faviconSource)
+        );
         link.url = url;
         link.faviconSource = faviconSource;
         link.faviconUrl = getFaviconUrl(url, faviconSource);
@@ -235,14 +272,18 @@ export function createModalController({
     } else {
       const groupLinks = getLinksForGroup(group);
       const newId = createId('links');
+      // Google is only used when the user picks it: the browser icon (or, without the
+      // `_favicon/` endpoint, the site's own /favicon.ico) keeps every saved host name
+      // out of a third-party request.
+      const faviconSource = getDefaultFaviconSource();
       links.push({
         _id: newId,
         order: groupLinks.length,
         parent: group,
         title,
         url,
-        faviconSource: FAVICON_SOURCES.google,
-        faviconUrl: getFaviconUrl(url, FAVICON_SOURCES.google),
+        faviconSource,
+        faviconUrl: getFaviconUrl(url, faviconSource),
         updatedAt: Date.now()
       });
     }
@@ -308,7 +349,7 @@ export function createModalController({
   });
   inputUrl.addEventListener('input', () => {
     inputUrl.setCustomValidity('');
-    if (modalMode === 'edit-link') faviconPicker.refresh(inputUrl.value.trim());
+    if (modalMode === 'edit-link') scheduleFaviconPreview(inputUrl.value.trim());
   });
 
   return {

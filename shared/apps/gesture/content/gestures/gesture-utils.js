@@ -28,6 +28,21 @@
 
     const dist = (x1, y1, x2, y2) => touch.getDistance({ x: x1, y: y1 }, { x: x2, y: y2 });
 
+    // Cờ CHỈ DÀNH CHO TEST: harness Node đặt ext.gestures.gestureUtils.allowSyntheticEvents = true trong
+    // lúc setup để chạy được đúng nhánh cử chỉ với sự kiện tự tạo (isTrusted === false). Build phát hành
+    // không bao giờ bật cờ này, nên sự kiện do trang tự dispatch vẫn bị chặn.
+    const syntheticEventsAllowed = () => gestures.gestureUtils?.allowSyntheticEvents === true;
+
+    // Trang có thể tự dispatchEvent(new MouseEvent('contextmenu')) để mượn quyền extension mà mở tab,
+    // đóng tab hay điều hướng. Trình duyệt đánh dấu sự kiện của người dùng thật bằng isTrusted = true;
+    // sự kiện do script sinh ra có isTrusted = false. Chỉ chặn đúng giá trị false để môi trường không
+    // cung cấp isTrusted (frame giả lập, test cũ) giữ nguyên hành vi.
+    const isUserEvent = (event) => {
+        if (!event || typeof event !== 'object') return false;
+        if (event.isTrusted === false) return syntheticEventsAllowed();
+        return true;
+    };
+
     // Chỉ cần chặn click tổng hợp phát sinh ngay sau pointerup/touchend (bắn trong
     // vài ms). 300ms đủ an toàn mà không nuốt click thật nếu người dùng thao tác tiếp.
     const SUPPRESS_MS = 300;
@@ -54,6 +69,7 @@
         isEditable,
         isInteractive,
         getValidLink,
+        isUserEvent,
         dist,
         openTab,
         closeCurrentTab,

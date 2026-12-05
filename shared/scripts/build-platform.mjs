@@ -11,6 +11,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { APP_PLATFORMS } from './platform-apps.mjs';
+import { copyKitsForApp, copySharedDirsForApp, kitsForApp, sharedDirsForApp } from './kit-copy.mjs';
+import { expandShells } from './html-shell.mjs';
 
 const EXCLUDED = new Set([
   'node_modules', 'dist', 'dist-zip', 'dist-mobile',
@@ -99,6 +101,14 @@ function buildTarget() {
   for (const rel of config.remove) {
     fs.rmSync(path.join(outDir, rel), { force: true });
   }
+
+  // Shared code lives once in shared/: copy the kits and shared dirs this app
+  // imports into the paths it has always used, before the bundler runs
+  // (gesture's build.js concatenates shared/foundation-kit/index.global.js and
+  // friends; session/pacs load shared/sync-core/crypto.global.js).
+  copyKitsForApp(app, outDir);
+  copySharedDirsForApp(app, outDir);
+
   const overlayDir = path.join(platformDir, 'files');
   if (fs.existsSync(overlayDir)) {
     fs.cpSync(overlayDir, outDir, { recursive: true });
@@ -108,6 +118,10 @@ function buildTarget() {
   for (const key of config.deleteKeys) delete manifest[key];
   Object.assign(manifest, config.manifestPatch);
   fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
+
+  // Pages that share one shell (session/pacs popup) are expanded here, after
+  // the platform overlay had its chance to replace them.
+  expandShells(outDir);
 
   // Apps without a bundler (no scripts/build.js) are plain copies.
   if (fs.existsSync(path.join(outDir, 'scripts', 'build.js'))) {
@@ -194,7 +208,21 @@ function executeBuild(isRebuild = false) {
 executeBuild(false);
 
 function sourceSignature() {
-  return getDirSignature(baseDir) + '\n' + getDirSignature(platformDir);
+  const kitSources = Object.keys(kitsForApp(app))
+    .map((kit) => getDirSignature(path.resolve(repoRoot, 'shared', kit)))
+    .join('\n');
+  const sharedDirSources = Object.keys(sharedDirsForApp(app))
+    .map((name) => getDirSignature(path.resolve(repoRoot, 'shared', name)))
+    .join('\n');
+  return (
+    getDirSignature(baseDir) +
+    '\n' +
+    getDirSignature(platformDir) +
+    '\n' +
+    kitSources +
+    '\n' +
+    sharedDirSources
+  );
 }
 
 if (watch) {

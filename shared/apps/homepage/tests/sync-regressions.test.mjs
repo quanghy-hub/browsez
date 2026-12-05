@@ -75,7 +75,8 @@ test('recordDeletedGroups always refreshes the tombstone (delete after re-create
 /* ========== RESTORE A/B = REPLACE ========== */
 
 test('buildRestoredState replaces instead of merging', () => {
-  const now = 1_000_000;
+  // Real time: the tombstones it writes are pruned by the 90-day TTL, like everywhere else.
+  const now = Date.now();
   const snapshot = {
     links: [
       { _id: 'kept', parent: 'G1', url: 'https://kept.app', updatedAt: 10 },
@@ -280,10 +281,11 @@ test('only well-formed https worker URLs receive the API code', () => {
 /* ========== CROSS-TAB STORAGE CHANGES ========== */
 
 test('applyExternalChanges merges tombstones and ignores this tab’s own writes', () => {
+  const now = Date.now();
   const store = new StateStore();
   store.links = [{ _id: 'a', parent: 'G', url: 'https://a.app' }];
   store.groups = { list: ['G'], pinned: [], selected: 'G' };
-  store.deletedMap = { x: 5 };
+  store.deletedMap = { x: now - 1000 };
 
   const own = store.applyExternalChanges({
     links: { newValue: [] },
@@ -294,13 +296,17 @@ test('applyExternalChanges merges tombstones and ignores this tab’s own writes
 
   const changed = store.applyExternalChanges({
     links: { newValue: [] },
-    deletedMap: { newValue: { a: 9 } },
+    deletedMap: { newValue: { a: now } },
     syncRevision: { newValue: 42 },
     lastWriter: { newValue: { id: 'other-tab', seq: 7 } }
   });
   assert.equal(changed, true);
   assert.deepEqual(store.links, []);
-  assert.deepEqual(store.deletedMap, { x: 5, a: 9 }, 'tombstones are merged, never dropped');
+  assert.deepEqual(
+    store.deletedMap,
+    { x: now - 1000, a: now },
+    'tombstones are merged, never dropped'
+  );
   assert.equal(store.syncRevision, 42);
 });
 

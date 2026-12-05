@@ -24,10 +24,28 @@
     const getLocal = (keys) => ext.shared.storage.getLocal(keys);
     const setLocal = (payload) => ext.shared.storage.setLocal(payload);
 
-    const normalizeWorkerUrl = (value) =>
-        String(value || '')
+    // workerUrl nhận Bearer API code và cả config (kèm apiKey của provider), nên chỉ chấp nhận https.
+    // http chỉ mở cho localhost/127.0.0.1 để chủ máy chạy worker dev; URL không hợp lệ trả về '' để
+    // cloudflare-sync-api báo "thiếu Worker URL" thay vì gửi token đi.
+    const LOCAL_WORKER_HOSTS = new Set(['localhost', '127.0.0.1', '::1']);
+    const normalizeWorkerUrl = (value) => {
+        const raw = String(value || '')
             .trim()
             .replace(/\/+$/, '');
+        if (!raw) return '';
+        let parsed;
+        try {
+            parsed = new URL(raw);
+        } catch {
+            return '';
+        }
+        if (parsed.protocol === 'https:') return raw;
+        const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+        if (parsed.protocol === 'http:' && (LOCAL_WORKER_HOSTS.has(host) || host.endsWith('.localhost'))) {
+            return raw;
+        }
+        return '';
+    };
     const normalizeMode = (value) => (value === 'auto' ? 'auto' : 'manual');
     const normalizeProfileId = (value) => (value === 'mobile' ? 'mobile' : 'macbook');
     const isSafeRevision = (value) => (Number.isSafeInteger(value) ? value : null);

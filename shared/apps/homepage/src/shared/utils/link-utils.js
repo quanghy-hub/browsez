@@ -15,6 +15,27 @@ export function normalizeFaviconSource(source) {
   return source === FAVICON_SOURCES.chrome ? FAVICON_SOURCES.chrome : FAVICON_SOURCES.google;
 }
 
+/**
+ * Source of a link the user has not picked one for: the browser's own icon cache.
+ * `getFaviconUrl` falls back to the site's `/favicon.ico` where the endpoint does
+ * not exist, so a saved link never sends its host name to a third party.
+ */
+export const DEFAULT_FAVICON_SOURCE = FAVICON_SOURCES.chrome;
+
+export function getDefaultFaviconSource() {
+  return DEFAULT_FAVICON_SOURCE;
+}
+
+/** The site's own icon: the fallback when the browser has no icon cache to read. */
+export function getSiteFaviconUrl(url) {
+  if (!isHttpUrl(url)) return '';
+  try {
+    return `${new URL(url).origin}/favicon.ico`;
+  } catch {
+    return '';
+  }
+}
+
 /** The `_favicon/` endpoint only exists in Chromium extensions (not Firefox). */
 export function supportsChromeFavicon() {
   if (typeof chrome === 'undefined' || !chrome.runtime?.id) return false;
@@ -29,6 +50,10 @@ export function supportsChromeFavicon() {
 /**
  * Google S2 favicon URL for a link. Only the host name is sent — never the
  * path or query, which can carry document ids or tokens.
+ *
+ * This is the icon of links whose source is `google`, i.e. the user picked it
+ * (or a row saved before `chrome` became the default). Never use it as the
+ * default: it would hand every saved host name to Google.
  */
 export function getDefaultFaviconUrl(url) {
   if (!isHttpUrl(url)) return '';
@@ -40,19 +65,19 @@ export function getDefaultFaviconUrl(url) {
   }
 }
 
-export function getFaviconUrl(url, source = FAVICON_SOURCES.google) {
+export function getFaviconUrl(url, source = getDefaultFaviconSource()) {
   if (!isHttpUrl(url)) return '';
   const selectedSource = normalizeFaviconSource(source);
-  // A link synced from Chrome keeps its "chrome" choice, but browsers without
-  // the endpoint (Firefox) render the Google icon instead of a broken image.
-  if (selectedSource === FAVICON_SOURCES.google || !supportsChromeFavicon()) {
-    return getDefaultFaviconUrl(url);
-  }
+  if (selectedSource === FAVICON_SOURCES.google) return getDefaultFaviconUrl(url);
+  // A link synced from Chrome keeps its "chrome" choice; browsers without the
+  // endpoint (Firefox) render the site's own icon instead of a broken image and
+  // instead of asking Google for it.
+  if (!supportsChromeFavicon()) return getSiteFaviconUrl(url);
   const parsed = new URL(url);
   return `chrome-extension://${chrome.runtime.id}/_favicon/?pageUrl=${encodeURIComponent(parsed.href)}&size=1024`;
 }
 
-export function getFaviconCandidates(url) {
+export function getFaviconCandidates(url, source = FAVICON_SOURCES.google) {
   if (!isHttpUrl(url)) return [];
   try {
     const parsed = new URL(url);
@@ -62,7 +87,11 @@ export function getFaviconCandidates(url) {
       candidates.push('https://ssl.gstatic.com/ui/v1/icons/mail/rfr/gmail.ico');
     }
 
-    candidates.push(getDefaultFaviconUrl(parsed.href));
+    candidates.push(
+      normalizeFaviconSource(source) === FAVICON_SOURCES.google
+        ? getDefaultFaviconUrl(parsed.href)
+        : getSiteFaviconUrl(parsed.href)
+    );
 
     return candidates;
   } catch {

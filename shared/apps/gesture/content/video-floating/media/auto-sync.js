@@ -66,21 +66,41 @@
             return path.find((node) => node instanceof HTMLVideoElement) || null;
         };
 
+        // A short-video feed (Facebook Reels, TikTok) moving to the next clip stops the floated one itself:
+        // it pauses it, or unloads its source (emptied), as the next clip starts. That switch is the user's
+        // own scroll, which grants no user activation, so it is recognised by the floated video stopping.
+        const FEED_HANDOFF_MS = 3000;
+        let floatedStoppedAt = -Infinity;
+        const onFloatedVideoStopped = (event) => {
+            if (event.target && event.target === ctx.curVid) floatedStoppedAt = performance.now();
+        };
+        const isFeedHandoff = () => !!ctx.curVid?.paused && performance.now() - floatedStoppedAt < FEED_HANDOFF_MS;
+
         const onDirectVideoPlayback = (event) => {
             if (!videoFloating.core.config.isFeatureEnabled()) return;
             const video = getPlaybackEventVideo(event);
             if (!video || !video.isConnected || video.closest('#fvp-wrapper')) return;
-            if (!ctx.curVid || !isUserStartedPlayback(video)) return;
-            window.setTimeout(() => syncFloatingWithPlayingDirectVideo(video), 80);
+            if (!ctx.curVid) return;
+            const userStarted = isUserStartedPlayback(video);
+            // The feed may stop the floated clip just after starting the next one, so decide a moment later.
+            window.setTimeout(() => {
+                if (userStarted || isFeedHandoff()) syncFloatingWithPlayingDirectVideo(video);
+            }, 80);
         };
 
-        // Event-driven only: play/playing (captured on window) is the sole trigger, so no periodic
+        // Event-driven only: media events (captured on window) are the sole trigger, so no periodic
         // DOM walk runs while the page is idle.
         const bindEvents = () => {
-            ['play', 'playing'].forEach((eventName) => {
-                window.addEventListener(eventName, onDirectVideoPlayback, true);
-                ctx.cleanup.push(() => window.removeEventListener(eventName, onDirectVideoPlayback, true));
-            });
+            const listeners = [
+                ['play', onDirectVideoPlayback],
+                ['playing', onDirectVideoPlayback],
+                ['pause', onFloatedVideoStopped],
+                ['emptied', onFloatedVideoStopped]
+            ];
+            for (const [eventName, listener] of listeners) {
+                window.addEventListener(eventName, listener, true);
+                ctx.cleanup.push(() => window.removeEventListener(eventName, listener, true));
+            }
         };
 
         return { bindEvents, setFloatingSession };

@@ -334,7 +334,11 @@ async function runCloudflarePush(force = false) {
       throw error;
     }
     const explanation = message.slice("NEEDS_CONFIRMATION:".length);
-    if (!window.confirm(explanation + "\n\nOverwrite the cloud profile?")) {
+    if (
+      !window.confirm(
+        "Replace the cloud profile with this device's data?\n\n" + explanation,
+      )
+    ) {
       throw new Error("Push cancelled.");
     }
     return runCloudflarePush(true);
@@ -364,7 +368,11 @@ async function runCloudflarePull(force = false) {
       throw error;
     }
     const explanation = message.slice("NEEDS_CONFIRMATION:".length);
-    if (!window.confirm(explanation + "\n\nOverwrite local session data?")) {
+    if (
+      !window.confirm(
+        "Replace this device's profile with the cloud copy?\n\n" + explanation,
+      )
+    ) {
       throw new Error("Pull cancelled.");
     }
     return runCloudflarePull(true);
@@ -418,7 +426,7 @@ function disarmRestore() {
 }
 
 // mode "use" activates/shares an existing passphrase; mode "reset" forces a
-// brand-new key (rotation). See background.crypto.js for the semantics.
+// brand-new key (rotation). See shared/sync-core/crypto.global.js for the semantics.
 async function saveSyncPassphrase(mode) {
   await executeAction(
     async () => {

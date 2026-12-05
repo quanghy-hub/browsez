@@ -8,7 +8,7 @@ const extensionSources = [
   "src/shared.js",
   "src/background.constants.js",
   "src/background.audio-state.js",
-  "src/background.crypto.js",
+  "src/shared/sync-core/crypto.global.js",
   "src/background.sync.js",
 ].map((path) => fs.readFileSync(path, "utf8"));
 
@@ -92,7 +92,7 @@ test("cloudflarePush uploads an end-to-end encrypted payload", async () => {
 
   const sent = harness.putCalls[0].profile;
   assert.equal(sent.sites, undefined);
-  assert.ok(sent.encrypted && sent.encrypted.startsWith("enc:v3:k."));
+  assert.ok(sent.encrypted && /^enc:v[34]:k\./.test(sent.encrypted));
 
   const decrypted = await harness.call(
     `decryptSyncPayload(${JSON.stringify(sent.encrypted)}, { profileId: "macos" })`,

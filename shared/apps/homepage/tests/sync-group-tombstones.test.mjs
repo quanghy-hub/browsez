@@ -21,6 +21,14 @@ class MemoryBucket {
   async put(key, value) {
     this.objects.set(key, value);
   }
+
+  /** R2-like listing: the worker registers new app ids by listing the day's prefix. */
+  async list({ prefix = '' } = {}) {
+    const objects = [...this.objects.keys()]
+      .filter((key) => key.startsWith(prefix))
+      .map((key) => ({ key }));
+    return { objects, truncated: false };
+  }
 }
 
 test('worker writeState merges and persists group tombstones', async () => {

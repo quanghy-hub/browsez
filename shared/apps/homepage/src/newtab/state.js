@@ -4,6 +4,7 @@ import { getFaviconCacheKey, supportsChromeFavicon } from '../shared/utils/link-
 import {
   getProfileFromState,
   loadAppData,
+  mergeLinkLists,
   normalizeLinks,
   normalizeProfile,
   normalizeSettings,
@@ -274,7 +275,14 @@ export class StateStore {
     });
 
     if (changes[STORAGE_KEYS.links]) {
-      this.links = normalizeLinks(valueOf(STORAGE_KEYS.links) || []);
+      // Merge instead of replacing: a new window that saves before this tab sees the
+      // change must not drop the links this tab just added (and vice versa).
+      const deletedMap = mergeDeletedMaps(this.deletedMap, valueOf(STORAGE_KEYS.deletedMap));
+      this.links = mergeLinkLists(
+        this.links,
+        normalizeLinks(valueOf(STORAGE_KEYS.links) || []),
+        deletedMap
+      );
       changed = true;
     }
     if (changes[STORAGE_KEYS.groups]) {

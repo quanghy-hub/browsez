@@ -59,12 +59,19 @@ export function buildExportData(state, baseRevision = null) {
 
 /**
  * Merges two deleted-link tombstones maps, keeping the newest timestamp per id.
+ * Entries past the TTL are dropped here as well: a long-lived tab merges on every
+ * change, so without pruning the map would keep every id it ever saw.
  */
+export const DELETED_MAP_TTL_MS = 1000 * 60 * 60 * 24 * 90; // 90 days, same as the worker
+
 export function mergeDeletedMaps(...maps) {
+  const pruneBefore = Date.now() - DELETED_MAP_TTL_MS;
   const out = {};
   maps.forEach((map) => {
     Object.entries(map && typeof map === 'object' ? map : {}).forEach(([id, ts]) => {
-      if (id && Number.isSafeInteger(ts)) out[id] = Math.max(out[id] || 0, ts);
+      if (id && Number.isSafeInteger(ts) && ts > pruneBefore) {
+        out[id] = Math.max(out[id] || 0, ts);
+      }
     });
   });
   return out;
@@ -172,9 +179,35 @@ export function mergeLocalAddsIntoRemote(remote, localState) {
     }
   });
 
+  // A tombstoned group (deleted or renamed away elsewhere) is not rendered, so a link left
+  // in one would be invisible and impossible to remove: re-home it to the first live group
+  // with a fresh `updatedAt` so the move survives the next merge, or drop it if none is left.
+  const liveGroups = new Set(mergedGroups);
+  const homeGroup = mergedGroups[0];
+  const now = Date.now();
+  const groupCounts = new Map();
+  const liveLinks = [];
+  mergedLinks.forEach((link) => {
+    const parent = typeof link?.parent === 'string' ? link.parent : '';
+    if (liveGroups.has(parent)) {
+      groupCounts.set(parent, (groupCounts.get(parent) || 0) + 1);
+      liveLinks.push(link);
+      return;
+    }
+    if (!homeGroup) return;
+    const order = groupCounts.get(homeGroup) || 0;
+    groupCounts.set(homeGroup, order + 1);
+    liveLinks.push({
+      ...link,
+      parent: homeGroup,
+      order,
+      updatedAt: Math.max(link?.updatedAt || 0, now)
+    });
+  });
+
   return {
     ...localState,
-    links: mergedLinks,
+    links: liveLinks,
     groups: {
       ...(localState?.groups || {}),
       list: mergedGroups,

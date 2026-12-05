@@ -1,4 +1,12 @@
-import { asArray, asObject, APP_ID_PATTERN, STATE_VERSION } from './utils.js';
+import {
+  asArray,
+  asObject,
+  encodeText,
+  APP_ID_PATTERN,
+  MAX_ENCRYPTED_PROFILE_BYTES,
+  MAX_STATE_LINKS,
+  STATE_VERSION,
+} from './utils.js';
 
 // Tombstones must outlive the longest time a device can stay offline and still push its stale copy.
 export const DELETED_MAP_TTL_MS = 1000 * 60 * 60 * 24 * 90; // 90 days
@@ -7,6 +15,30 @@ export const DELETED_MAP_TTL_MS = 1000 * 60 * 60 * 24 * 90; // 90 days
 export const BACKUP_B_MIN_AGE_MS = 1000 * 60 * 60;
 export const DEFAULT_BACKUP_A_HOUR = 1;
 export const DEFAULT_BACKUP_A_TIME_ZONE = 'Asia/Ho_Chi_Minh';
+
+// Rejects an oversized state push before anything is written, so no object in
+// R2 can carry a huge field back to every device. Returns "" when it fits.
+export function stateWriteRejection(payload) {
+  const body = asObject(payload);
+
+  const linkCount = asArray(body.links).length;
+  if (linkCount > MAX_STATE_LINKS) {
+    return `Too many links (max ${MAX_STATE_LINKS})`;
+  }
+
+  const encrypted = [];
+  const single = asObject(body.profile).encrypted;
+  if (typeof single === 'string' && single) encrypted.push(single);
+  Object.values(asObject(body.profiles)).forEach((profile) => {
+    const value = asObject(profile).encrypted;
+    if (typeof value === 'string' && value) encrypted.push(value);
+  });
+  if (encrypted.some((value) => encodeText(value).length > MAX_ENCRYPTED_PROFILE_BYTES)) {
+    return `Encrypted profile too large (max ${MAX_ENCRYPTED_PROFILE_BYTES} bytes)`;
+  }
+
+  return '';
+}
 
 export function normalizeBackupAHour(_value) {
   return DEFAULT_BACKUP_A_HOUR;

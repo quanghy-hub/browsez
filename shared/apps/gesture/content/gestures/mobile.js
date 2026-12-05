@@ -3,6 +3,8 @@
     const gestures = (ext.gestures = ext.gestures || {});
     const touch = ext.shared.touchCore;
     const { isEditable, isInteractive, getValidLink, dist, openTab, closeCurrentTab, addListenerHelper } = gestures.gestureUtils;
+    // Xem gesture-utils.js: chỉ hành động mở/đóng tab khi sự kiện đến từ người dùng thật.
+    const isUserEvent = gestures.gestureUtils.isUserEvent || ((event) => !!event && event.isTrusted !== false);
     const scroll = gestures.mobileScroll;
     const stateManagers = gestures.stateManagers;
 
@@ -124,6 +126,7 @@
                 }
 
                 if (!cfg.lpress.enabled) return;
+                if (!isUserEvent(event)) return;
                 const link = getValidLink(event);
                 if (!link) return;
 
@@ -246,6 +249,7 @@
                 if (isEditable(target) || isInteractive(target)) {
                     return;
                 }
+                if (!isUserEvent(event)) return;
 
                 const now = Date.now();
                 const lastTap = state.tap.last;

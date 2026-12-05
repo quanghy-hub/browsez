@@ -10,15 +10,17 @@
 
     // Free-preview meters on watch pages count wall-clock seconds in a slow interval and, once the
     // allowance is spent, write a lock flag and replace the player. The media itself is complete, so
-    // the counter is the only thing that ends the video early. The meter identifies itself: it writes
-    // its own progress key from inside that interval, which makes the storage write the hook point.
+    // the counter is the only thing that ends the video early. The meter identifies itself by saving
+    // its progress key; reading that key is enough to know the tab meters previews. Reading leaves
+    // every page API native: this script never replaces timers or storage methods.
     const METER_KEY_PATTERN = /^vip_(locked_movie|watch_sec)_/i;
-    const METER_TIMER_MIN_MS = 500;
-    const METER_TIMER_MAX_MS = 5000;
+    // The meter starts only after the player is ready, so the key is looked for again a few times.
+    const METER_LOOK_MS = [400, 1200, 3000, 6000, 10000, 15000];
 
-    // One flag for the whole tab: the frame that owns the meter sets it, and every same-origin frame
-    // below reads it. It means "this site meters free previews", which is also the licence to lift the
-    // player's own cap — the two limits cut the same video short.
+    // One flag for the whole tab: the frame that sees the meter sets it, and every same-origin frame
+    // below reads it. The flag is used twice: the top frame's value is the licence to lift the
+    // player's own cap (meteredTab below), while the message-mute listener uses this frame's own
+    // value and never reads window.top (see mute listener). Both limits cut the same video short.
     let meterStopped = false;
     const markMeterStopped = () => {
         meterStopped = true;
@@ -29,101 +31,75 @@
         }
     };
 
-    const installPreviewMeterGuard = () => {
-        const clearStaleState = () => {
-            for (const storeName of ['localStorage', 'sessionStorage']) {
-                let store = null;
-                try {
-                    store = window[storeName];
-                } catch {
-                    continue;
-                }
+    // Which meter keys the page holds right now, across both stores and the cookie jar.
+    const meterKeys = () => {
+        const keys = new Set();
+        for (const storeName of ['localStorage', 'sessionStorage']) {
+            try {
+                const store = window[storeName];
                 if (!store) continue;
+                for (let i = 0; i < store.length; i += 1) {
+                    const key = store.key(i);
+                    if (typeof key === 'string' && METER_KEY_PATTERN.test(key)) keys.add(key);
+                }
+            } catch {
+                // Blocked storage just means this store cannot answer.
+            }
+        }
+        try {
+            const jar = String(document.cookie || '').split(';');
+            for (const entry of jar) {
+                const name = entry.split('=')[0].trim();
+                if (name && METER_KEY_PATTERN.test(name)) keys.add(name);
+            }
+        } catch {
+            // Cookie access can throw in sandboxed frames.
+        }
+        return [...keys];
+    };
+
+    // A spent allowance is saved under the meter's own key and would shorten the next visit, so those
+    // keys are dropped once. Nothing else in the page's state is read or written.
+    const resetMeterState = () => {
+        const keys = meterKeys();
+        if (keys.length === 0) return false;
+        for (const storeName of ['localStorage', 'sessionStorage']) {
+            let store = null;
+            try {
+                store = window[storeName];
+            } catch {
+                continue;
+            }
+            if (!store) continue;
+            for (const key of keys) {
                 try {
-                    const keys = [];
-                    for (let i = 0; i < store.length; i += 1) {
-                        const key = store.key(i);
-                        if (typeof key === 'string' && METER_KEY_PATTERN.test(key)) keys.push(key);
-                    }
-                    keys.forEach((key) => store.removeItem(key));
-                    if (keys.length > 0) markMeterStopped();
+                    store.removeItem(key);
                 } catch {
-                    // Blocked storage keeps whatever the page already saved.
+                    // Nothing to do when the store refuses.
                 }
             }
+        }
+        for (const key of keys) {
             try {
-                const jar = String(document.cookie || '').split(';');
-                for (const entry of jar) {
-                    const name = entry.split('=')[0].trim();
-                    if (!name || !METER_KEY_PATTERN.test(name)) continue;
-                    document.cookie = `${name}=; Max-Age=0; path=/`;
-                    document.cookie = `${name}=; Max-Age=0; path=/; domain=.${window.location.hostname.replace(/^www\./, '')}`;
-                }
+                document.cookie = `${key}=; Max-Age=0; path=/`;
+                document.cookie = `${key}=; Max-Age=0; path=/; domain=.${window.location.hostname.replace(/^www\./, '')}`;
             } catch {
                 // Cookie access can throw in sandboxed frames.
             }
-        };
-        const stopMeterTimers = () => {
-            const nativeSetInterval = window.setInterval;
-            const nativeClearInterval = window.clearInterval;
-            if (typeof nativeSetInterval !== 'function' || typeof nativeClearInterval !== 'function') return;
-            const storageProto = typeof Storage !== 'undefined' ? Storage.prototype : null;
-            const nativeSetItem = storageProto && storageProto.setItem;
-
-            const liveTimers = new Set();
-            let runningTimer = null;
-
-            const killTimer = (id) => {
-                liveTimers.delete(id);
-                try {
-                    nativeClearInterval.call(window, id);
-                } catch {
-                    // Already gone.
-                }
-            };
-
-            window.setInterval = function setIntervalGuard(fn, delay, ...args) {
-                const ms = Number(delay);
-                if (typeof fn !== 'function' || !(ms >= METER_TIMER_MIN_MS && ms <= METER_TIMER_MAX_MS)) {
-                    return nativeSetInterval.call(this, fn, delay, ...args);
-                }
-                let id = 0;
-                const wrapped = function guardedTick() {
-                    if (!liveTimers.has(id)) return;
-                    const previous = runningTimer;
-                    runningTimer = id;
-                    try {
-                        fn.apply(this, args);
-                    } finally {
-                        runningTimer = previous;
-                    }
-                };
-                id = nativeSetInterval.call(this, wrapped, delay);
-                liveTimers.add(id);
-                return id;
-            };
-
-            window.clearInterval = function clearIntervalGuard(id) {
-                liveTimers.delete(id);
-                return nativeClearInterval.call(this, id);
-            };
-
-            if (!storageProto || typeof nativeSetItem !== 'function') return;
-            storageProto.setItem = function setItemGuard(key, value) {
-                if (runningTimer !== null && liveTimers.has(runningTimer) && METER_KEY_PATTERN.test(String(key))) {
-                    killTimer(runningTimer);
-                    markMeterStopped();
-                    return undefined;
-                }
-                return nativeSetItem.call(this, key, value);
-            };
-        };
-
-        clearStaleState();
-        stopMeterTimers();
+        }
+        return true;
     };
 
-    installPreviewMeterGuard();
+    // Look, do not hook: the meter's own progress key is the whole signal.
+    const noteMeter = () => {
+        if (resetMeterState() || meteredTab()) {
+            markMeterStopped();
+            suspendPlaybackGuards();
+        }
+    };
+
+    if (resetMeterState()) markMeterStopped();
+    METER_LOOK_MS.forEach((delay) => setTimeout(noteMeter, delay));
 
     const getFloatingVideo = () =>
         document.querySelector('#fvp-wrapper video, #fvp-wrapper audio') || document.querySelector('video, audio');
@@ -543,19 +519,53 @@
         const currentTime = Number(data.currentTime);
         return Number.isFinite(currentTime) && currentTime > 0;
     };
+
+    // Muting a message is a denial-of-service lever, so it is scoped to the frame the guard actually
+    // watches: the player frame of the metered site. A frame on another origin is never that player
+    // (the meter and its player share the site's storage), so chat, payment and SSO embeds keep their
+    // timeupdate messages even when the switch below is on. Same-origin frames are muted only when
+    // they are the media frame, or when they cannot be inspected at all.
+    const isWatchedPlayerFrame = (source, origin) => {
+        if (!source || source === window) return false;
+        if (origin && origin !== location.origin) return false;
+        const frames = document.querySelectorAll?.('iframe') || [];
+        for (const frame of frames) {
+            let frameWindow = null;
+            try {
+                frameWindow = frame.contentWindow;
+            } catch {
+                frameWindow = null;
+            }
+            if (!frameWindow || frameWindow !== source) continue;
+            try {
+                return !!frameWindow.document?.querySelector?.('video, audio');
+            } catch {
+                // Opaque frame: not provably the player, so its messages are left alone.
+                return false;
+            }
+        }
+        // Nested frame (not a direct child of this document) or a host without iframe nodes.
+        return true;
+    };
+
     window.addEventListener(
         'message',
         (e) => {
-            if (!(guardModeActive || meterStopped) || !e || e.source === window) return;
+            if (!e || !(guardModeActive || meterStopped)) return;
             if (!isSiteProgressMessage(e.data)) return;
+            if (!isWatchedPlayerFrame(e.source, e.origin)) return;
             e.stopImmediatePropagation();
         },
         true
     );
 
-    // The player's own cap and the page meter cut the same video at different marks; once the meter is
-    // known, every same-origin frame under it lifts its cap too, floated or not.
-    const METER_CAP_TRIES = [400, 1200, 3000, 6000];
+    // The player's own cap and the page meter cut the same video at different marks; once this frame has
+    // seen the meter, the sweep keeps lifting the cap as the player rebuilds itself. Only our own
+    // instrumentation counts here: window.__fvpPreviewMeterStopped is still written as a bookmark for
+    // the tab, but it is never read back as a switch — a page can write that global itself, and reading
+    // it was what let a site mute every frame's messages.
+    //
+    // Detection lives above (noteMeter): it reads the meter's key and never installs a hook.
     const meteredTab = () => {
         try {
             return window.top === window ? meterStopped : window.top.__fvpPreviewMeterStopped === true;
@@ -563,13 +573,6 @@
             return false;
         }
     };
-    METER_CAP_TRIES.forEach((delay) =>
-        setTimeout(() => {
-            if (!meteredTab()) return;
-            markMeterStopped();
-            suspendPlaybackGuards();
-        }, delay)
-    );
 
     // Content script <-> page world talk only over same-window postMessage with the bridge
     // marker; CustomEvent.detail objects are unreadable across Firefox Xrays.

@@ -30,6 +30,10 @@
 
     const isVideoActivelyPlaying = (video) => !!(video && !video.paused && !video.ended && video.readyState > 1);
 
+    const MIN_ONSCREEN_RATIO = 0.5;
+    const isMostlyInViewport = (video) => getViewportIntersection(getRect(video)).ratio >= MIN_ONSCREEN_RATIO;
+    const isPlayingOnScreen = (video) => isVideoActivelyPlaying(video) && isMostlyInViewport(video);
+
     const getVideoPriority = (video) => {
         const rect = getRect(video);
         const viewport = getViewportIntersection(rect);
@@ -176,14 +180,18 @@
 
             if (!isDetectableVideo(video)) continue;
 
+            const isTikTok = typeof location !== 'undefined' && location.hostname?.includes('tiktok.com');
+
             try {
                 const style = window.getComputedStyle(video);
-                if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') continue;
+                if (style.display === 'none' || style.visibility === 'hidden') continue;
+                // A transparent video is hidden, unless it is the one on screen: TikTok paints its video onto
+                // a <canvas> and keeps the real <video> at opacity:0, also while the user has it paused.
+                if (style.opacity === '0' && !(isTikTok ? isMostlyInViewport(video) : isPlayingOnScreen(video))) continue;
             } catch {
                 /* ignore */
             }
 
-            const isTikTok = typeof location !== 'undefined' && location.hostname?.includes('tiktok.com');
             if (isTikTok) {
                 const hasValidTikTokSource =
                     (video.src && video.src.startsWith('blob:')) ||
@@ -192,6 +200,9 @@
                     video.currentTime > 0 ||
                     !video.paused;
                 if (!hasValidTikTokSource) continue;
+                // The feed keeps the neighbouring videos preloaded and parked just outside the viewport:
+                // not what the user watches, so floating one of them shows the wrong clip.
+                if (!isMostlyInViewport(video)) continue;
             }
 
             const isYouTube =

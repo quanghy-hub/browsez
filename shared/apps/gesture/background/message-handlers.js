@@ -15,7 +15,16 @@
     // vượt qua chặn điều hướng top-level của trình duyệt.
     const isWebUrl = (value) => /^https?:$/.test(parseUrl(value)?.protocol || '');
 
+    // Mở/đóng tab là quyền của tab, không phải của từng frame: iframe (kể cả iframe bên thứ ba có
+    // content script) không được đóng tab người dùng hay mở tab dưới danh nghĩa trang chủ. Chrome chỉ
+    // gắn frameId số cho message từ content script, nên message từ extension page (không có frameId)
+    // vẫn đi qua như trước.
+    const isTopFrameSender = (sender) => typeof sender?.frameId !== 'number' || sender.frameId === 0;
+
     const handleOpenTab = async (payload, sender) => {
+        if (!isTopFrameSender(sender)) {
+            return { ok: false, error: 'Only the top frame can open tabs' };
+        }
         const url = payload?.url;
         if (!url) {
             return { ok: false, error: 'Missing url' };
@@ -41,6 +50,9 @@
     const handleCloseCurrentTab = async (sender) => {
         if (!sender.tab?.id) {
             return { ok: false, error: 'No sender tab' };
+        }
+        if (!isTopFrameSender(sender)) {
+            return { ok: false, error: 'Only the top frame can close the tab' };
         }
 
         await chrome.tabs.remove(sender.tab.id);
@@ -158,7 +170,8 @@
             return { ok: false, error: 'Missing url for download' };
         }
         // Content script chỉ tải dữ liệu nó tự tạo (ảnh chụp, ảnh đã lấy về) dưới dạng data URL.
-        if (!/^data:/i.test(url)) {
+        // Chỉ nhận ảnh: `data:text/html` hay `data:application/*` là một trang/mã chạy được tải về đĩa.
+        if (!/^data:image\//i.test(url)) {
             return { ok: false, error: 'Unsupported download url' };
         }
 
@@ -244,9 +257,15 @@
     };
 
     const handlePerformOcr = async (payload) => {
-        const imageUrl = payload?.imageUrl;
+        const imageUrl = String(payload?.imageUrl ?? '').trim();
         if (!imageUrl) {
             return { ok: false, error: 'Missing imageUrl' };
+        }
+        // Service worker có <all_urls>: nhận URL ảnh tuỳ ý từ trang là blind SSRF vào mạng nội bộ
+        // (127.0.0.1, 169.254.169.254, router LAN…). Chặn trước khi tải byte nào.
+        const ocrApi = ext.background.ocrApi;
+        if (ocrApi?.isAllowedImageUrl && !ocrApi.isAllowedImageUrl(imageUrl)) {
+            return { ok: false, error: 'Unsupported image url' };
         }
 
         const result = await ext.background.apiServiceRegistry.executeOcr({ imageUrl });

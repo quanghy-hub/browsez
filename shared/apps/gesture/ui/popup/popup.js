@@ -135,4 +135,27 @@
             appState.render();
         }, 0);
     });
+
+    // Firefox: <all_urls> is a permission the user grants at runtime, so offer it here instead of failing silently.
+    const initPermissionWarning = async () => {
+        if (!navigator.userAgent.includes('Firefox')) return;
+        const api = globalThis.browser || globalThis.chrome;
+        const warningCard = document.getElementById('permission-warning-card');
+        const grantBtn = document.getElementById('grant-all-urls-btn');
+        if (!api?.permissions?.contains || !warningCard || !grantBtn) return;
+        try {
+            if (await api.permissions.contains({ origins: ['<all_urls>'] })) return;
+            warningCard.style.display = 'block';
+            grantBtn.onclick = async () => {
+                try {
+                    if (await api.permissions.request({ origins: ['<all_urls>'] })) warningCard.style.display = 'none';
+                } catch (err) {
+                    console.error('[GestureExtension][popup] Failed to request permissions', err);
+                }
+            };
+        } catch {
+            // Permissions API unsupported: leave the card hidden.
+        }
+    };
+    initPermissionWarning();
 })();

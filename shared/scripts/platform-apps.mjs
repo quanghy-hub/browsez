@@ -11,10 +11,134 @@ export const APP_PLATFORMS = {
   reel: ['chromez', 'firefoxz'],
 };
 
+/**
+ * The shared kits that live once, in shared/<kit>/. Apps do not hold copies:
+ * build-platform.mjs copies them in with copyKitsForApp() (shared/scripts/kit-copy.mjs).
+ */
+export const KIT_NAMES = [
+  'foundation-kit',
+  'popup-kit',
+  'storage-kit',
+  'test-kit',
+  'toast-kit',
+  'url-kit',
+];
+
+/**
+ * Where each app expects a kit inside its own folder (and therefore inside
+ * dist/<platform>/<app>/). Only kits an app actually imports are listed. The
+ * target paths are the ones the (now deleted) vendored copies used, so every
+ * manifest, script tag and import statement keeps working unchanged.
+ *
+ * @type {Record<string, Record<string, string>>}
+ */
+export const KIT_TARGETS = {
+  gesture: {
+    'foundation-kit': 'shared/foundation-kit',
+    'popup-kit': 'shared/popup-kit',
+    'toast-kit': 'shared/toast-kit',
+    'url-kit': 'shared/url-kit',
+  },
+  homepage: {
+    'foundation-kit': 'src/shared/foundation-kit',
+    'url-kit': 'src/shared/url-kit',
+  },
+  session: {
+    'foundation-kit': 'src/shared/foundation-kit',
+    'popup-kit': 'src/shared/popup-kit',
+    'url-kit': 'src/shared/url-kit',
+  },
+  pacs: {
+    'foundation-kit': 'src/shared/foundation-kit',
+    'popup-kit': 'src/shared/popup-kit',
+    'storage-kit': 'src/shared/storage-kit',
+    'test-kit': 'src/shared/test-kit',
+    'toast-kit': 'src/shared/toast-kit',
+    'url-kit': 'src/shared/url-kit',
+  },
+  reel: {
+    'foundation-kit': 'popup/foundation-kit',
+    'popup-kit': 'popup/popup-kit',
+    'url-kit': 'popup/url-kit',
+    'toast-kit': 'shared/toast-kit',
+  },
+};
+
+/**
+ * Non-kit shared directories that live once, in shared/<dir>/: sync-core (cloud
+ * sync client plus the classic-script crypto module), browser-compat (browser ||
+ * chrome wrapper), platform-mac (⌘/⌥ keys, trackpad inertia, HIG tokens),
+ * offscreen-runtime (offscreen document lifecycle) and media-detector (media
+ * classification/scoring). They are copied with copySharedDirsForApp() next to
+ * the kits; none of the names ends in "-kit", so KIT_NAMES/KIT_TARGETS do not
+ * cover them.
+ */
+export const SHARED_DIR_NAMES = ['browser-compat', 'media-detector', 'offscreen-runtime', 'platform-mac', 'sync-core'];
+
+/**
+ * Where each app expects a shared directory inside its own folder (and
+ * therefore inside dist/<platform>/<app>/). The target paths are the ones the
+ * deleted vendored copies used, so importScripts(), manifest script lists and
+ * test loaders keep working. Apps that do not use any shared directory list an
+ * empty object (reel lists only media-detector), so the map still covers every
+ * app.
+ *
+ * @type {Record<string, Record<string, string>>}
+ */
+export const SHARED_DIR_TARGETS = {
+  gesture: { 'offscreen-runtime': 'shared/offscreen-runtime', 'sync-core': 'shared/sync-core' },
+  homepage: { 'sync-core': 'src/shared/sync-core' },
+  session: { 'offscreen-runtime': 'src/shared/offscreen-runtime', 'sync-core': 'src/shared/sync-core' },
+  pacs: {
+    'browser-compat': 'src/shared/browser-compat',
+    'offscreen-runtime': 'src/shared/offscreen-runtime',
+    'platform-mac': 'src/shared/platform-mac',
+    'sync-core': 'src/shared/sync-core',
+  },
+  reel: { 'media-detector': 'popup/media-detector' },
+};
+
 export const TEST_COMMANDS = {
   gesture: 'node tests/run.js',
   homepage: 'node --test tests/*.test.mjs',
   session: 'node scripts/run-tests.mjs',
   pacs: 'node scripts/run-tests.mjs',
   reel: "node --test tests/*.test.mjs && python3 -m unittest discover -s tests -p 'test_*.py'",
+};
+
+/**
+ * npm scripts every app must define. app-scripts.mjs fails when one is missing
+ * instead of skipping that app, so dropping a lint script cannot turn
+ * `npm run lint` green. Only apps that actually typecheck declare it (only gesture
+ * has a typecheck script today; add it here when another app gains one).
+ */
+export const REQUIRED_APP_SCRIPTS = {
+  gesture: ['lint', 'typecheck', 'test'],
+  homepage: ['lint', 'test'],
+  session: ['lint', 'test'],
+  pacs: ['lint', 'test'],
+  reel: ['lint', 'test'],
+};
+
+/**
+ * Runtime files each Firefox app ships in its .xpi. pack-zip treats a missing
+ * include root as an error, so a renamed folder cannot ship an .xpi without its
+ * content script, and the .xpi never carries package.json, tests or lockfiles.
+ */
+export const FIREFOX_XPI_INCLUDES = {
+  gesture: ['manifest.json', 'background', 'content', 'dist', 'icons', 'offscreen', 'shared', 'ui', 'types'],
+  homepage: ['manifest.json', 'assets', 'src'],
+  pacs: ['manifest.json', 'assets', 'src'],
+  reel: [
+    'manifest.json',
+    'background',
+    'content',
+    'popup',
+    'popup.css',
+    'popup.html',
+    'icon16.png',
+    'icon48.png',
+    'icon128.png',
+    'shared',
+  ],
 };

@@ -5,11 +5,11 @@ if (typeof importScripts === "function") {
     "shared/offscreen-runtime/index.global.js",
     "shared.js",
     "shared/sync-core/client.global.js",
+    "shared/sync-core/crypto.global.js",
     "background.constants.js",
     "background.state.js",
     "background.audio-state.js",
     "background.sync-api.js",
-    "background.crypto.js",
     "background.sync.js",
     "background.tabs.js",
     "background.storage.js",
@@ -30,6 +30,7 @@ const MUTATING_COMMANDS = new Set([
   "cloudflareVerify",
   "cloudflarePull",
   "cloudflarePush",
+  "syncOnOpen",
 ]);
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -46,6 +47,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     );
   return true;
 });
+
+// Pick up changes made on other devices while the browser was closed. The
+// API code is the only thing that can stop this after a restart, and the
+// sync status says so.
+chrome.runtime.onStartup?.addListener(() => scheduleAutoSync());
 
 async function handleMessage(message, sender) {
   switch (message?.type) {
@@ -87,6 +93,8 @@ async function handleMessage(message, sender) {
         message.apiCode,
         message.force === true,
       );
+    case "syncOnOpen":
+      return syncOnPopupOpen();
     case "getActiveProfileId":
       return getActiveProfileId();
     case "getSyncCryptoState":

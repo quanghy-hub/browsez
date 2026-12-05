@@ -7,14 +7,18 @@
   "scripts": {
     "test": "node shared/scripts/test-all.mjs",
     "test:all": "node shared/scripts/test-all.mjs",
+    "test:coverage": "node --experimental-test-coverage --test-coverage-lines=70 --test shared/tests/*.test.mjs && node --experimental-test-coverage --test-coverage-lines=87 --test shared/worker/tests/*.test.mjs",
+    "setup": "npm --prefix shared/apps/gesture ci && npm --prefix shared/apps/homepage ci && npm --prefix shared/apps/session ci && npm --prefix shared/apps/pacs ci && npm --prefix shared/apps/reel ci",
     "build:platform": "node shared/scripts/build-platform.mjs",
     "dev:chromez": "node shared/scripts/build-platform.mjs --platform=chromez --app=gesture --watch",
     "build:mobile": "node shared/scripts/pack-mobile.mjs",
     "build:mobile:zip": "node shared/scripts/pack-mobile.mjs",
     "check:manifests": "node shared/scripts/check-manifests.mjs --require-built",
+    "check:reproducible": "node shared/scripts/check-reproducible.mjs",
     "lint": "node shared/scripts/app-scripts.mjs lint",
     "typecheck": "node shared/scripts/app-scripts.mjs typecheck",
     "build:all": "node shared/scripts/build-all.mjs",
+    "e2e": "node shared/scripts/e2e.mjs",
     "install:firefox": "node shared/scripts/install-firefox.mjs"
   }
 }

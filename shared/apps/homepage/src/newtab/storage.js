@@ -13,6 +13,16 @@ import {
   isHttpUrl,
   normalizeFaviconSource
 } from '../shared/utils/link-utils.js';
+import {
+  DELETED_MAP_TTL_MS,
+  isGroupAlive,
+  mergeDeletedMaps,
+  mergeLocalAddsIntoRemote
+} from './sync-api.js';
+
+// Re-exported for the load path below (and for callers that always used this module).
+// Both prune stale tombstones with the same TTL as the worker.
+export { DELETED_MAP_TTL_MS, mergeDeletedMaps };
 
 export function normalizeSettings(settings) {
   const iconSize = Number(settings?.iconSize);
@@ -20,8 +30,6 @@ export function normalizeSettings(settings) {
     iconSize: Number.isFinite(iconSize) ? iconSize : DEFAULT_SETTINGS.iconSize
   };
 }
-
-export const DELETED_MAP_TTL_MS = 1000 * 60 * 60 * 24 * 90; // 90 days, same as the worker
 
 export function normalizeDeletedMap(value, now = Date.now()) {
   const out = {};
@@ -31,14 +39,24 @@ export function normalizeDeletedMap(value, now = Date.now()) {
   return out;
 }
 
-export function mergeDeletedMaps(...maps) {
-  const out = {};
-  maps.forEach((map) => {
-    Object.entries(map && typeof map === 'object' ? map : {}).forEach(([id, ts]) => {
-      if (id && Number.isSafeInteger(ts)) out[id] = Math.max(out[id] || 0, ts);
-    });
-  });
-  return out;
+/**
+ * Union of two link lists by `_id`: the newer `updatedAt` wins, links only one
+ * side has are kept, and tombstones stay authoritative so a link deleted on
+ * either side is never resurrected by a save or by another tab's write.
+ */
+export function mergeLinkLists(localLinks, otherLinks, deletedMap = {}) {
+  const hasId = (link) => !!link?._id;
+  // A link without an id cannot be matched across lists; keep the local one as it is
+  // instead of dropping user data.
+  const idless = (Array.isArray(localLinks) ? localLinks : []).filter(
+    (link) => link && !link._id
+  );
+  const merged = mergeLocalAddsIntoRemote(
+    { links: (Array.isArray(otherLinks) ? otherLinks : []).filter(hasId), deletedMap },
+    { links: (Array.isArray(localLinks) ? localLinks : []).filter(hasId), deletedMap }
+  ).links;
+  const links = normalizeLinks(idless.length ? [...merged, ...idless] : merged);
+  return links;
 }
 
 export function normalizeLinks(links) {
@@ -160,36 +178,84 @@ export function loadAppData(state) {
 
 let writeSeq = 0;
 
+// Read back before every write: another tab may have saved a link this tab does not know about.
+const MERGE_BEFORE_WRITE_KEYS = [
+  STORAGE_KEYS.links,
+  STORAGE_KEYS.groups,
+  STORAGE_KEYS.deletedMap,
+  STORAGE_KEYS.deletedGroupsMap,
+  STORAGE_KEYS.groupsCreatedMap
+];
+
 /** Resolves `{ ok, error }`; a failed write (e.g. storage quota) must not go unnoticed. */
 export function saveAppData(state, writerId = '') {
   const profiles = Object.assign({}, state.profiles || {});
   profiles[state.profileId || DEFAULT_PROFILE_ID] = getProfileFromState(state);
+  // Captured once: the read and the write must go to the same storage area.
+  const storage = globalThis.chrome?.storage?.local;
 
   return new Promise((resolve) => {
-    chrome.storage.local.set(
-      {
-        [STORAGE_KEYS.links]: state.links,
-        [STORAGE_KEYS.groups]: {
-          list: state.groups.list,
-          orderUpdatedAt: state.groups.orderUpdatedAt || 0
+    if (!storage) {
+      resolve({ ok: false, error: 'storage unavailable' });
+      return;
+    }
+    storage.get(MERGE_BEFORE_WRITE_KEYS, (stored) => {
+      // Writing this tab's whole in-RAM blob would drop whatever another tab (or the
+      // phone) saved since this tab read storage: merge with the stored value and let
+      // the tombstone maps have the last word, so a delete is never resurrected.
+      const deletedMap = mergeDeletedMaps(state.deletedMap, stored?.[STORAGE_KEYS.deletedMap]);
+      const deletedGroupsMap = mergeDeletedMaps(
+        state.deletedGroupsMap,
+        stored?.[STORAGE_KEYS.deletedGroupsMap]
+      );
+      const groupsCreatedMap = mergeDeletedMaps(
+        state.groupsCreatedMap,
+        stored?.[STORAGE_KEYS.groupsCreatedMap]
+      );
+      const links = mergeLinkLists(state.links, stored?.[STORAGE_KEYS.links], deletedMap);
+      // A group created in another tab must not disappear with this tab's list; a
+      // tombstoned group must not come back.
+      const storedGroups = stored?.[STORAGE_KEYS.groups] || {};
+      const groupList = [];
+      [...(state.groups.list || []), ...(storedGroups.list || [])].forEach((name) => {
+        if (typeof name !== 'string' || groupList.includes(name)) return;
+        if (!isGroupAlive(name, deletedGroupsMap, groupsCreatedMap)) return;
+        groupList.push(name);
+      });
+      const orderUpdatedAt = Math.max(
+        state.groups.orderUpdatedAt || 0,
+        storedGroups.orderUpdatedAt || 0
+      );
+
+      storage.set(
+        {
+          [STORAGE_KEYS.links]: links,
+          [STORAGE_KEYS.groups]: {
+            list: groupList,
+            orderUpdatedAt
+          },
+          [STORAGE_KEYS.settings]: state.settings,
+          [STORAGE_KEYS.profiles]: profiles,
+          [STORAGE_KEYS.syncProfile]: state.profileId || DEFAULT_PROFILE_ID,
+          [STORAGE_KEYS.deletedMap]: deletedMap,
+          [STORAGE_KEYS.deletedGroupsMap]: deletedGroupsMap,
+          [STORAGE_KEYS.groupsCreatedMap]: groupsCreatedMap,
+          [STORAGE_KEYS.lastWriter]: { id: writerId, seq: (writeSeq += 1) }
         },
-        [STORAGE_KEYS.settings]: state.settings,
-        [STORAGE_KEYS.profiles]: profiles,
-        [STORAGE_KEYS.syncProfile]: state.profileId || DEFAULT_PROFILE_ID,
-        [STORAGE_KEYS.deletedMap]: state.deletedMap || {},
-        [STORAGE_KEYS.deletedGroupsMap]: state.deletedGroupsMap || {},
-        [STORAGE_KEYS.groupsCreatedMap]: state.groupsCreatedMap || {},
-        [STORAGE_KEYS.lastWriter]: { id: writerId, seq: (writeSeq += 1) }
-      },
-      () => {
-        const error = globalThis.chrome?.runtime?.lastError?.message || '';
-        if (error) {
-          resolve({ ok: false, error });
-          return;
+        () => {
+          const error = globalThis.chrome?.runtime?.lastError?.message || '';
+          if (error) {
+            resolve({ ok: false, error });
+            return;
+          }
+          state.profiles = profiles;
+          // Keep this tab's view equal to what it just wrote, so the next save does
+          // not merge the same links again.
+          state.links = links;
+          state.groups = { ...state.groups, list: groupList, orderUpdatedAt };
+          resolve({ ok: true });
         }
-        state.profiles = profiles;
-        resolve({ ok: true });
-      }
-    );
+      );
+    });
   });
 }

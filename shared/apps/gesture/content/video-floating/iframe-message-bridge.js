@@ -80,12 +80,15 @@
             announceTo(parentOrigin, count);
         };
 
+        // Returns the reported count so the detection scheduler can treat a frame with no video
+        // (own or nested) as idle.
         const reportVideos = ({ force = false } = {}) => {
             for (const frame of [...childFrames.keys()]) {
                 if (!frame?.isConnected) childFrames.delete(frame);
             }
             ownVideoCount = videoManager.getOwnVideoCount();
             postVideoCount({ force });
+            return getTotalCount();
         };
 
         const playIframeVideo = (video) => {

@@ -7,6 +7,40 @@
         const { restoreNode, restoreVideoPresentation, captureVideoPresentation, createTransitionLayer, moveNode } =
             videoFloating.presentationHelper;
 
+        // A feed (TikTok) keeps only the video on screen in the sequence, because its neighbours are
+        // preloaded and parked off screen. Switching then means moving the feed itself with its own
+        // next/previous button, then floating the video that starts playing there. auto-sync cannot do
+        // that part: it needs a recent user activation, which a wheel over the shell never grants.
+        const FEED_NAV_SELECTORS = { next: '[data-e2e="feed-navigation-next"]', prev: '[data-e2e="feed-navigation-prev"]' };
+        const FEED_FOLLOW_TIMEOUT_MS = 3000;
+        let cancelFeedFollow = () => {};
+
+        const advanceHostFeed = (dir, floatFunc) => {
+            const button = document.querySelector(dir > 0 ? FEED_NAV_SELECTORS.next : FEED_NAV_SELECTORS.prev);
+            if (!button || button.disabled) return;
+            cancelFeedFollow();
+            button.click();
+
+            const timers = [];
+            const stop = () => {
+                timers.forEach((timer) => window.clearTimeout(timer));
+                window.removeEventListener('play', onPlay, true);
+                window.removeEventListener('playing', onPlay, true);
+                if (ctx.cancelFeedFollow === stop) ctx.cancelFeedFollow = null;
+            };
+            const onPlay = (event) => {
+                const video = event.target;
+                if (video?.tagName !== 'VIDEO' || !video.isConnected || video.closest('#fvp-wrapper')) return;
+                stop();
+                timers.push(window.setTimeout(() => floatFunc?.(video), 80));
+            };
+            window.addEventListener('play', onPlay, true);
+            window.addEventListener('playing', onPlay, true);
+            timers.push(window.setTimeout(stop, FEED_FOLLOW_TIMEOUT_MS));
+            cancelFeedFollow = stop;
+            ctx.cancelFeedFollow = stop;
+        };
+
         const cleanupSwitchTransition = () => {
             const transition = ctx.state.switchTransition;
             if (!transition) return false;
@@ -31,7 +65,10 @@
             const currentIndex = ctx.curVid && sequence.includes(ctx.curVid) ? sequence.indexOf(ctx.curVid) : 0;
             const nextIndex = (currentIndex + dir + sequence.length) % sequence.length;
             const nextVideo = sequence[nextIndex];
-            if (!nextVideo || nextVideo === ctx.curVid) return;
+            if (!nextVideo || nextVideo === ctx.curVid) {
+                advanceHostFeed(dir, floatFunc);
+                return;
+            }
             if (!ctx.curVid || !ctx.box || ctx.box.style.display === 'none') {
                 floatFunc?.(nextVideo);
                 return;

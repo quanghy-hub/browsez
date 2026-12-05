@@ -155,8 +155,35 @@
         return results;
     };
 
+    // Poll schedule for the media scanner. An idle frame backs off instead of re-walking the whole
+    // DOM forever: one idle hour is ~123 polls (~13 deep walks) instead of 600 full scans.
+    const DETECTION_POLL_SCHEDULE = Object.freeze({
+        activeMs: 6000,
+        slowMs: 12000,
+        idleMs: 30000,
+        slowAfterIdleScans: 3,
+        idleAfterIdleScans: 4,
+        deepRescanEveryIdleScans: 10
+    });
+
+    const getDetectionPollDelay = (idleScans) => {
+        const { activeMs, slowMs, idleMs, slowAfterIdleScans, idleAfterIdleScans } = DETECTION_POLL_SCHEDULE;
+        if (idleScans < slowAfterIdleScans) return activeMs;
+        if (idleScans < idleAfterIdleScans) return slowMs;
+        return idleMs;
+    };
+
+    // Cheap probe before a deep scan: one native selector run over the light DOM, no shadow walk and
+    // no layout. When it finds nothing, the deep scan would only repeat the previous answer.
+    const MEDIA_HOST_SELECTOR = 'video, audio, iframe, embed';
+    const hasMediaHost = () => !!document?.querySelector?.(MEDIA_HOST_SELECTOR);
+    // Media can also appear inside a shadow tree without a light-DOM mutation the observer would see,
+    // so a frame whose last walk found shadow roots always gets the deep scan.
+    const hasLiveShadowRoots = () => shadowRootCache.roots.some((root) => root?.host?.isConnected);
+
     // Event-driven media detection: run `fn` (debounced) when media/iframes are added or
-    // removed or start playing, plus a slow fallback poll for CSS/visibility-only changes.
+    // removed or start playing, plus a fallback poll for CSS/visibility-only changes.
+    // `fn` reports whether it found media, so a frame that keeps finding nothing can back off.
     // Never runs while the tab is hidden.
     const MEDIA_NODE_RE = /^(VIDEO|AUDIO|IFRAME)$/;
     const isMediaNode = (node) =>
@@ -164,30 +191,75 @@
         (MEDIA_NODE_RE.test(node.nodeName) ||
             (node.firstElementChild && typeof node.querySelector === 'function' && !!node.querySelector('video, audio, iframe')));
 
-    const createDetectionScheduler = (fn, { debounceMs = 250, fallbackMs = 6000, observe = true } = {}) => {
-        let timer = 0;
+    const createDetectionScheduler = (fn, { debounceMs = 250, observe = true } = {}) => {
+        let debounceTimer = 0;
+        let pollTimer = 0;
         let destroyed = false;
+        let idleScans = 0;
+        // null = no scan yet, otherwise the result of the last deep scan.
+        let lastScanFoundMedia = null;
+        let skippedScans = 0;
+
+        const shouldSkipDeepScan = () =>
+            lastScanFoundMedia === false &&
+            skippedScans < DETECTION_POLL_SCHEDULE.deepRescanEveryIdleScans &&
+            !hasMediaHost() &&
+            !hasLiveShadowRoots();
+
         const run = () => {
-            timer = 0;
             if (destroyed || document.hidden) return;
+            if (shouldSkipDeepScan()) {
+                // A skipped scan counts as idle: the deep walk would have found nothing.
+                skippedScans += 1;
+                idleScans += 1;
+                return;
+            }
+            skippedScans = 0;
+            let found = false;
             try {
-                fn();
+                found = Boolean(fn());
             } catch {
                 // Detection is best-effort.
             }
+            lastScanFoundMedia = found;
+            idleScans = found ? 0 : idleScans + 1;
         };
+
+        const schedulePoll = () => {
+            if (pollTimer) clearTimeout(pollTimer);
+            pollTimer = 0;
+            if (destroyed || document.hidden) return;
+            pollTimer = setTimeout(() => {
+                pollTimer = 0;
+                run();
+                schedulePoll();
+            }, getDetectionPollDelay(idleScans));
+        };
+
         const schedule = () => {
-            if (destroyed || timer || document.hidden) return;
-            timer = setTimeout(run, debounceMs);
+            if (destroyed || document.hidden) return;
+            // Any DOM/media/visibility hit puts this frame straight back on the active interval.
+            idleScans = 0;
+            schedulePoll();
+            if (debounceTimer) return;
+            debounceTimer = setTimeout(() => {
+                debounceTimer = 0;
+                run();
+            }, debounceMs);
         };
         const onMediaEvent = () => schedule();
         const onVisibilityChange = () => {
             if (!document.hidden) schedule();
         };
+        // A user scrolling an idle frame is activity too: back to the active interval. The cheap
+        // `idleScans` guard keeps the listener free while the frame is already on 6 s.
+        const onUserScroll = () => {
+            if (idleScans) schedule();
+        };
         let observer = null;
         if (observe && typeof MutationObserver === 'function' && document.documentElement) {
             observer = new MutationObserver((records) => {
-                if (timer) return;
+                if (debounceTimer) return;
                 for (const record of records) {
                     for (const node of record.addedNodes) {
                         if (isMediaNode(node)) return schedule();
@@ -202,18 +274,18 @@
         const MEDIA_EVENTS = ['play', 'loadedmetadata', 'emptied'];
         MEDIA_EVENTS.forEach((type) => window.addEventListener(type, onMediaEvent, true));
         document.addEventListener('visibilitychange', onVisibilityChange);
-        const pollTimer = setInterval(() => {
-            if (!document.hidden) run();
-        }, fallbackMs);
+        window.addEventListener('scroll', onUserScroll, { capture: true, passive: true });
+        schedulePoll();
         return {
             schedule,
             runNow: run,
             destroy() {
                 destroyed = true;
-                clearTimeout(timer);
-                clearInterval(pollTimer);
+                clearTimeout(debounceTimer);
+                clearTimeout(pollTimer);
                 observer?.disconnect();
                 MEDIA_EVENTS.forEach((type) => window.removeEventListener(type, onMediaEvent, true));
+                window.removeEventListener('scroll', onUserScroll, { capture: true });
                 document.removeEventListener('visibilitychange', onVisibilityChange);
             }
         };
@@ -271,6 +343,7 @@
         getOriginOf,
         findFrameElement,
         createDetectionScheduler,
+        DETECTION_POLL_SCHEDULE,
         sanitizeQualityLevels,
         $,
         getCoord,

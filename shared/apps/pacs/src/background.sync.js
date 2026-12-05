@@ -47,9 +47,24 @@ function runSerializedSync(operation) {
     : operation();
 }
 
+// Opening the popup checks the cloud for changes made on other devices, at
+// most once per SYNC_ON_OPEN_MIN_MS.
+const SYNC_ON_OPEN_MIN_MS = 30000;
+const SYNC_ON_OPEN_KEY = "syncOnOpenAt";
+
+async function syncOnPopupOpen() {
+  const stored = await chrome.storage.session.get(SYNC_ON_OPEN_KEY);
+  const last = stored?.[SYNC_ON_OPEN_KEY];
+  if (Number.isFinite(last) && Date.now() - last < SYNC_ON_OPEN_MIN_MS) {
+    return { action: "skipped" };
+  }
+  await chrome.storage.session.set({ [SYNC_ON_OPEN_KEY]: Date.now() });
+  return (await runAutoSync()) || { action: "none" };
+}
+
 async function runAutoSync() {
   if (await isAutoSyncInBackoff()) {
-    return;
+    return null;
   }
 
   try {
@@ -72,7 +87,7 @@ async function runAutoSync() {
       profileId,
     );
 
-    if (!workerUrl) return;
+    if (!workerUrl) return null;
     if (!apiCode) {
       // The API code lives in session storage only, so it is gone after a
       // browser restart. Say so instead of silently not syncing.
@@ -82,7 +97,7 @@ async function runAutoSync() {
           "warn",
         );
       }
-      return;
+      return null;
     }
 
     if (readyProfiles[profileId] !== true) {
@@ -93,20 +108,23 @@ async function runAutoSync() {
           "ok",
         );
         await clearAutoSyncBackoff();
-        return;
+        return boot;
       }
       if (boot.action === "skipped") {
         // Status already persisted by the bootstrap; local data was kept.
-        return;
+        return boot;
       }
     }
-    const result = await cloudflarePush();
-    await persistSyncStatus(
-      "Auto sync succeeded · " + syncStatusSuffix(result.revision),
-      "ok",
-    );
+    const result = await syncActiveProfile(workerUrl, apiCode);
+    const message =
+      result.action === "pulled"
+        ? "Pulled changes from another device · "
+        : result.action === "pushed"
+          ? "Auto sync succeeded · "
+          : "Up to date · ";
+    await persistSyncStatus(message + syncStatusSuffix(result.revision), "ok");
     await clearAutoSyncBackoff();
-    console.log("✓ Auto-synced successfully");
+    return result;
   } catch (err) {
     const message = String(err.message || "");
     if (message.startsWith("NEEDS_CONFIRMATION:")) {
@@ -114,6 +132,14 @@ async function runAutoSync() {
       await persistSyncStatus(
         "Cloud profile is newer. Use Push to overwrite it or Pull to review.",
         "warn",
+      );
+    } else if (isSyncPassphraseError(err)) {
+      // A wrong passphrase is a user-fixable mistake, not a reason to keep
+      // retrying the same failing pull.
+      await markAutoSyncBackoff();
+      await persistSyncStatus(
+        "Incorrect sync passphrase: the cloud profile was not applied. Fix the passphrase in settings, then pull again.",
+        "err",
       );
     } else {
       await markAutoSyncBackoff();
@@ -123,7 +149,73 @@ async function runAutoSync() {
       );
     }
     console.error("Auto sync error:", err);
+    return null;
   }
+}
+
+// One auto-sync step for the active profile: push local edits, pull edits
+// made on another device, and stop at a real conflict (both sides changed
+// since the last sync), which cloudflarePush reports as NEEDS_CONFIRMATION.
+async function syncActiveProfile(workerUrl, apiCode) {
+  const profileId = await getActiveProfileId();
+  const remote = await fetchCloudflareState(workerUrl, apiCode);
+  const revision = Number.isSafeInteger(remote.revision) ? remote.revision : 0;
+  const remoteProfiles = remote.profiles || {};
+  const localChanged = await localProfileChangedSinceLastSync(profileId);
+
+  if (Object.prototype.hasOwnProperty.call(remoteProfiles, profileId)) {
+    const cloudProfile = remoteProfiles[profileId];
+    const cloudChanged = !(await cloudProfileUnchangedSinceLastSync(
+      profileId,
+      cloudProfile,
+      revision,
+    ));
+    if (cloudChanged && !localChanged) {
+      const inspected = await inspectCloudProfile(cloudProfile, profileId);
+      if (inspected.error) {
+        throw inspected.error;
+      }
+      if (await isCloudProfileRollback(profileId, inspected.profile)) {
+        throw new Error(
+          "NEEDS_CONFIRMATION:The cloud profile is older than data this device already synced.",
+        );
+      }
+      const state = await applyDecodedCloudProfile(profileId, inspected.profile);
+      await markSyncReady(profileId, revision);
+      await rememberSyncBaseline(
+        profileId,
+        cloudProfile,
+        cloudProfileSeq(inspected.profile),
+      );
+      return { action: "pulled", revision, state };
+    }
+    if (!cloudChanged && !localChanged) {
+      return { action: "none", revision };
+    }
+  }
+
+  const pushed = await cloudflarePush(workerUrl, apiCode, false, remote);
+  return { action: "pushed", revision: pushed.revision };
+}
+
+// Fingerprint of what a device syncs for its active profile: the sites and
+// the per-site volumes.
+async function localProfileFingerprint(sites, volumes) {
+  return fingerprintCloudProfile({
+    sites: sites ?? (await getState()).sites,
+    volumes: volumes ?? (await getDomainVolumes()),
+  });
+}
+
+// True when this device changed the profile since its last push or pull.
+// Baselines written before this check existed count as changed, which
+// keeps the old push-first behaviour for them.
+async function localProfileChangedSinceLastSync(profileId) {
+  const baseline = (await getSyncBaselines())[profileId];
+  if (!baseline?.local) {
+    return true;
+  }
+  return baseline.local !== (await localProfileFingerprint());
 }
 
 // Failed auto-syncs back off exponentially so a broken Worker URL or
@@ -218,11 +310,12 @@ async function getSyncBaselines() {
     : {};
 }
 
-async function rememberSyncBaseline(profileId, cloudProfile, seq) {
+async function rememberSyncBaseline(profileId, cloudProfile, seq, local) {
   const baselines = await getSyncBaselines();
   baselines[profileId] = {
     fingerprint: await fingerprintCloudProfile(cloudProfile),
     seq: Number.isSafeInteger(seq) ? seq : 0,
+    local: local || (await localProfileFingerprint()),
   };
   await chrome.storage.local.set({ [SYNC_BASELINES_KEY]: baselines });
 }
@@ -287,6 +380,12 @@ function cloudSitesMatch(localState, profile) {
   return JSON.stringify(remoteSites) === JSON.stringify(localState.sites);
 }
 
+// A passphrase that does not open the cloud profile is reported as such:
+// it is never "local data was kept", which would hide the real problem.
+function isSyncPassphraseError(error) {
+  return /passphrase/i.test(String(error?.message || error || ""));
+}
+
 async function cloudflareBootstrap(workerUrl, apiCode) {
   if (!workerUrl) throw new Error("Worker URL is required");
   if (!apiCode) throw new Error("API Code is required");
@@ -301,6 +400,12 @@ async function cloudflareBootstrap(workerUrl, apiCode) {
   if (Object.prototype.hasOwnProperty.call(remoteProfiles, profileId)) {
     const cloudProfile = remoteProfiles[profileId];
     const inspected = await inspectCloudProfile(cloudProfile, profileId);
+    // Check the decryption error first: an unreadable cloud profile (wrong
+    // passphrase, tampered blob) must never be reported as "kept local
+    // data", which sends the user looking for the wrong problem.
+    if (inspected.error) {
+      throw inspected.error;
+    }
     // Never silently clobber sessions that were saved locally before this
     // device first synced. Only auto-pull when local data is empty or
     // already matches the cloud profile.
@@ -313,6 +418,9 @@ async function cloudflareBootstrap(workerUrl, apiCode) {
         "Cloud profile found; kept local data. Pull manually to overwrite.",
         "warn",
       );
+      // Back off instead of hammering the Worker on every local edit while
+      // the user has not pulled yet; a manual pull clears this.
+      await markAutoSyncBackoff();
       return {
         ok: true,
         action: "skipped",
@@ -320,14 +428,12 @@ async function cloudflareBootstrap(workerUrl, apiCode) {
         state: localState,
       };
     }
-    if (inspected.error) {
-      throw inspected.error;
-    }
     if (await isCloudProfileRollback(profileId, inspected.profile)) {
       await persistSyncStatus(
         "Cloud profile is older than data this device already synced; kept local data. Pull manually to accept it.",
         "warn",
       );
+      await markAutoSyncBackoff();
       return {
         ok: true,
         action: "skipped",
@@ -384,20 +490,28 @@ async function cloudflarePull(workerUrl, apiCode, force = false) {
 
   if (force !== true) {
     // Guard against destructive overwrites: pulling replaces the whole
-    // local profile state, so require an explicit confirmation when this
-    // device has local session data that differs from the cloud.
+    // local profile state. A cloud copy older than what this device already
+    // synced is checked first, because it is the more specific hazard.
     const localState = await getState();
-    const localData = stateSessionDataCount(localState);
-    if (localData > 0 && !cloudSitesMatch(localState, inspected.profile)) {
-      throw new Error(
-        "NEEDS_CONFIRMATION:Pull overwrites " +
-          localData +
-          " saved session item(s) on this device. Run pull again to confirm the overwrite.",
-      );
-    }
     if (await isCloudProfileRollback(profileId, inspected.profile)) {
       throw new Error(
-        "NEEDS_CONFIRMATION:The cloud profile is older than data this device already synced (possible rollback). Run pull again to accept it anyway.",
+        "NEEDS_CONFIRMATION:The cloud profile is older than data this device already synced (possible rollback). Pull replaces this device's profile: this device has " +
+          profileCountsLabel(profileDataCounts(localState)) +
+          ", the cloud copy has " +
+          profileCountsLabel(profileDataCounts(inspected.profile)) +
+          ". Run pull again to accept it anyway.",
+      );
+    }
+    if (
+      stateSessionDataCount(localState) > 0 &&
+      !cloudSitesMatch(localState, inspected.profile)
+    ) {
+      throw new Error(
+        "NEEDS_CONFIRMATION:Pull replaces this device's profile with the cloud copy, so anything that exists only here is deleted. This device: " +
+          profileCountsLabel(profileDataCounts(localState)) +
+          ". Cloud: " +
+          profileCountsLabel(profileDataCounts(inspected.profile)) +
+          ". Run pull again to confirm the overwrite.",
       );
     }
   }
@@ -416,11 +530,35 @@ async function cloudflarePull(workerUrl, apiCode, force = false) {
     cloudProfile,
     cloudProfileSeq(inspected.profile),
   );
+  // A manual pull is the user's answer to a paused auto-sync.
+  await clearAutoSyncBackoff();
 
   return { ok: true, revision: nextRevision, state: targetState };
 }
 
-async function cloudflarePush(workerUrl, apiCode, force = false) {
+// Every profile shares one cloud revision, so another device saving its
+// own profile can make this write a 409. The push re-reads the cloud and
+// tries again; a change to this profile still needs a confirmation.
+const PUSH_CONFLICT_RETRIES = 2;
+
+async function cloudflarePush(workerUrl, apiCode, force = false, prefetched = null) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await cloudflarePushOnce(
+        workerUrl,
+        apiCode,
+        force,
+        attempt === 0 ? prefetched : null,
+      );
+    } catch (error) {
+      if (error?.status !== 409 || attempt >= PUSH_CONFLICT_RETRIES) {
+        throw error;
+      }
+    }
+  }
+}
+
+async function cloudflarePushOnce(workerUrl, apiCode, force, prefetched) {
   if (!workerUrl || !apiCode) {
     const creds = await chrome.storage.local.get(SYNC_WORKER_URL_KEY);
     workerUrl = creds[SYNC_WORKER_URL_KEY] || DEFAULT_WORKER_URL;
@@ -440,7 +578,7 @@ async function cloudflarePush(workerUrl, apiCode, force = false) {
   // Learn the cloud revision and detect divergence BEFORE writing so a
   // stale/unknown local revision can never silently clobber newer cloud
   // data. The actual overwrite requires force=true (user confirmation).
-  const remote = await fetchCloudflareState(workerUrl, apiCode);
+  const remote = prefetched || (await fetchCloudflareState(workerUrl, apiCode));
   const remoteRevision = Number.isSafeInteger(remote.revision)
     ? remote.revision
     : 0;
@@ -464,9 +602,13 @@ async function cloudflarePush(workerUrl, apiCode, force = false) {
       !(inspected.profile && cloudSitesMatch(currentState, inspected.profile))
     ) {
       throw new Error(
-        "NEEDS_CONFIRMATION:Push overwrites the newer cloud profile (revision " +
+        "NEEDS_CONFIRMATION:Push replaces the cloud profile (revision " +
           remoteRevision +
-          ") with this device's data. Run push again to confirm.",
+          ") with this device's data, so anything that exists only in the cloud is deleted. Cloud: " +
+          profileCountsLabel(profileDataCounts(inspected.profile)) +
+          ". This device: " +
+          profileCountsLabel(profileDataCounts(currentState)) +
+          ". Run push again to confirm.",
       );
     }
   }
@@ -476,11 +618,12 @@ async function cloudflarePush(workerUrl, apiCode, force = false) {
       baselineSeq((await getSyncBaselines())[profileId]),
       remoteSeq,
     ) + 1;
+  const cloudProfile = await buildCloudProfile(currentState.sites, seq);
   const transportProfile = {
-    encrypted: await encryptSyncPayload(
-      JSON.stringify(await buildCloudProfile(currentState.sites, seq)),
-      { profileId, remoteProfiles },
-    ),
+    encrypted: await encryptSyncPayload(JSON.stringify(cloudProfile), {
+      profileId,
+      remoteProfiles,
+    }),
   };
 
   const updated = await putCloudflareProfile(
@@ -495,7 +638,17 @@ async function cloudflarePush(workerUrl, apiCode, force = false) {
     : remoteRevision + 1;
 
   await markSyncReady(profileId, nextRevision);
-  await rememberSyncBaseline(profileId, transportProfile, seq);
+  await rememberSyncBaseline(
+    profileId,
+    transportProfile,
+    seq,
+    await localProfileFingerprint(
+      currentState.sites,
+      cloudProfile.settings[SYNC_SITE_VOLUMES_KEY],
+    ),
+  );
+  // A manual push is the user's answer to a paused auto-sync.
+  await clearAutoSyncBackoff();
 
   return { ok: true, revision: nextRevision };
 }
@@ -526,12 +679,16 @@ async function applyDecodedCloudProfile(profileId, profile) {
   }).sites;
   const profiles = await getProfiles();
   profiles[profileId] = { sites: targetSites };
-  await saveProfiles(profiles);
+  // The profile list and the working state are written in a single set: two
+  // sets leave a window where a killed worker keeps the old profile but the
+  // new working state (or the other way round).
+  const payload = { [PROFILES_KEY]: profiles };
   // The working state belongs to the active profile only; never write
   // another profile's sites into it.
   if ((await getActiveProfileId()) === profileId) {
-    await chrome.storage.local.set({ [STORAGE_KEY]: { sites: targetSites } });
+    payload[STORAGE_KEY] = { sites: targetSites };
   }
+  await chrome.storage.local.set(payload);
 
   const settings = profile?.settings;
   if (
@@ -571,18 +728,41 @@ async function decryptCloudProfile(remoteProfile, profileId) {
   return parsed && typeof parsed === "object" ? parsed : {};
 }
 
-// Counts saved cookies and web storage entries so destructive sync actions
-// can warn the user before replacing local data.
+// Counts what a destructive sync action would destroy: every saved site,
+// every named session slot that holds data, and the cookies/storage entries
+// inside them. Counting only cookies let a profile that holds sites and
+// named slots (but no captured cookies yet) look empty and be overwritten
+// without asking.
 function stateSessionDataCount(state) {
-  const sites = Array.isArray(state?.sites) ? state.sites : [];
-  let total = 0;
+  const counts = profileDataCounts(state);
+  return counts.sites + counts.sessions + counts.entries;
+}
+
+// Same counting used for the site/session counts shown to the user before a
+// force push or pull replaces one side.
+function profileDataCounts(profile) {
+  const sites = Array.isArray(profile?.sites) ? profile.sites : [];
+  let sessions = 0;
+  let entries = 0;
   sites.forEach((site) => {
-    const sessions = Array.isArray(site?.sessions) ? site.sessions : [];
-    sessions.forEach((session) => {
-      total += Array.isArray(session?.cookies) ? session.cookies.length : 0;
-      total += Object.keys(session?.localStorage || {}).length;
-      total += Object.keys(session?.sessionStorage || {}).length;
+    const slots = Array.isArray(site?.sessions) ? site.sessions : [];
+    slots.forEach((session) => {
+      const cookies = Array.isArray(session?.cookies)
+        ? session.cookies.length
+        : 0;
+      const local = Object.keys(session?.localStorage || {}).length;
+      const tab = Object.keys(session?.sessionStorage || {}).length;
+      if (cookies + local + tab > 0) {
+        sessions += 1;
+      }
+      entries += cookies + local + tab;
     });
   });
-  return total;
+  return { sites: sites.length, sessions, entries };
+}
+
+function profileCountsLabel(counts) {
+  return (
+    counts.sites + " site(s), " + counts.sessions + " saved session(s)"
+  );
 }

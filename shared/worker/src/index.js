@@ -4,16 +4,25 @@ import {
   APP_ID_PATTERN,
   BACKUP_SLOT_PATTERN,
   MAX_REQUEST_BODY_BYTES,
+  WRITE_RATE_LIMIT_MAX_REQUESTS,
   checkRateLimit,
   errorResponse,
   getClientIp,
   isAuthorized,
   jsonResponse,
 } from './utils.js';
-import { readBackup, readState, runScheduledBackups, writeBackup, writeState } from './storage.js';
+import {
+  readBackup,
+  readState,
+  runScheduledBackups,
+  writeState,
+} from './storage.js';
+import { stateWriteRejection } from './models.js';
 import { RateLimiter } from './rate-limiter.js';
 
 export { RateLimiter };
+
+const WRITE_METHODS = new Set(['PUT', 'PATCH', 'POST', 'DELETE']);
 
 // Returns null when the segment is not valid percent-encoding.
 function decodeSegment(value) {
@@ -86,9 +95,12 @@ function withoutEtag(state) {
 }
 
 export default {
-  async scheduled(_event, env, _ctx) {
+  async scheduled(event, env, _ctx) {
     if (env?.EXTENSION_BUCKET) {
-      await runScheduledBackups(env.EXTENSION_BUCKET);
+      // The cron event carries the scheduled time; tests pin it that way.
+      const scheduledTime = Number(event?.scheduledTime);
+      const now = Number.isFinite(scheduledTime) ? new Date(scheduledTime) : new Date();
+      await runScheduledBackups(env.EXTENSION_BUCKET, now);
     }
   },
 
@@ -124,9 +136,19 @@ export default {
     if (await checkRateLimit(`${clientIp}:${appId}`, env)) {
       return tooManyRequests();
     }
+    // Writes also spend a per-IP budget that does not mention the app id, so
+    // rotating the app id segment cannot buy unlimited writes (and objects).
+    if (
+      WRITE_METHODS.has(request.method) &&
+      (await checkRateLimit(`write:${clientIp}`, env, { max: WRITE_RATE_LIMIT_MAX_REQUESTS }))
+    ) {
+      return tooManyRequests();
+    }
 
     try {
-      // Backup route handling
+      // Backup route handling. Backups are written by the hourly cron and by
+      // state writes only: there is no client-writable backup route, so a
+      // client cannot overwrite the daily snapshot or mark it as done.
       if (route.slot !== null) {
         if (request.method === 'GET') {
           const backup = await readBackup(env.EXTENSION_BUCKET, appId, route.slot);
@@ -134,9 +156,6 @@ export default {
             return errorResponse('Backup not found', 404);
           }
           return jsonResponse(backup);
-        }
-        if (request.method === 'PUT' && route.slot === 'a') {
-          return jsonResponse(await writeBackup(env.EXTENSION_BUCKET, appId, route.slot));
         }
         return errorResponse('Method not allowed', 405);
       }
@@ -149,6 +168,8 @@ export default {
       if (request.method === 'PUT') {
         const { body, error } = await readJsonBody(request);
         if (error) return error;
+        const rejection = stateWriteRejection(body);
+        if (rejection) return errorResponse(rejection, 413);
         return jsonResponse(withoutEtag(await writeState(env.EXTENSION_BUCKET, appId, body)));
       }
 

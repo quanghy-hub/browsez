@@ -84,11 +84,13 @@
             updateLeftPanelLayout?.();
         };
 
+        // Returns the media count it found: the detection scheduler reads it to decide whether this
+        // frame is idle (nothing to float) and can slow its poll down.
         const updateVideoDetectionUI = () => {
             if (!isFeatureEnabled()) {
                 ctx.iconRef?.hide();
                 ctx.menuRef?.hide();
-                return;
+                return 0;
             }
             for (const frame of [...ctx.iframeVideoMap.keys()]) if (!frame?.isConnected) ctx.iframeVideoMap.delete(frame);
             const directVideos = getVideos();
@@ -105,9 +107,9 @@
             const count = directVideos.length + tracked + fallbackIframeCount;
             // Lazily build the floating UI the first time media shows up on the page.
             if (!ctx.iconRef) {
-                if (count <= 0) return;
+                if (count <= 0) return 0;
                 deps.ensureInitialized?.();
-                if (!ctx.iconRef) return;
+                if (!ctx.iconRef) return count;
             }
             if (count > 0) {
                 ctx.iconRef.show();
@@ -115,6 +117,7 @@
             } else {
                 ctx.iconRef.hide();
             }
+            return count;
         };
 
         return {

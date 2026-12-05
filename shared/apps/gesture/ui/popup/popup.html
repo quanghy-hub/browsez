@@ -20,6 +20,16 @@
                 </div>
             </header>
 
+            <!-- Firefox only: popup.js shows this while <all_urls> site access is not granted yet. -->
+            <section id="permission-warning-card" class="card permission-warning-card" style="display: none" role="alert">
+                <h2 class="card-title">Site access needed</h2>
+                <p class="permission-warning-text">
+                    Firefox only lets the extension run on pages after you allow site access. Allow it so gestures, floating video and
+                    translation work on websites.
+                </p>
+                <button id="grant-all-urls-btn" type="button">Allow on all sites</button>
+            </section>
+
             <section class="card" data-panel-id="host-blacklist">
                 <div class="host-blacklist-row">
                     <h2 class="card-title">Host Blacklist</h2>

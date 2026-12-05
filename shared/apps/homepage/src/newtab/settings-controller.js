@@ -78,12 +78,23 @@ export function createSettingsController({
     if (event.target === settingsOverlay) close();
   });
 
+  // The slider fires `input` on every pixel of the drag: preview the size live but only write
+  // once the value is committed (release / keyboard step), instead of rewriting the whole blob
+  // on each event (which also wakes every other tab through storage.onChanged).
   settingIconSize.addEventListener('input', () => {
     const value = Number.parseInt(settingIconSize.value, 10);
+    if (!Number.isFinite(value)) return;
     settingIconSizeVal.textContent = value + 'px';
     getSettings().iconSize = value;
-    saveData();
     applySettings();
+  });
+
+  settingIconSize.addEventListener('change', () => {
+    const value = Number.parseInt(settingIconSize.value, 10);
+    if (!Number.isFinite(value)) return;
+    getSettings().iconSize = value;
+    applySettings();
+    saveData();
   });
 
   cleanupFaviconsBtn.addEventListener('click', () => {

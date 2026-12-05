@@ -3,6 +3,11 @@
  * Build each Firefox app from dist/firefoxz/<app>, zip it into an .xpi, and install it
  * into the Firefox profile(s). Replaces the per-package install-dev scripts.
  *
+ * The .xpi is packed from an explicit include whitelist (like pack-mobile), never from
+ * the whole app root: dist/ still holds package.json, lockfiles, tests, .gitignore and
+ * a machine-local worker-config.local.js, and packing those made the same commit hash
+ * differently on a dev machine and on CI.
+ *
  *   node shared/scripts/install-firefox.mjs              # dev-edition profiles
  *   node shared/scripts/install-firefox.mjs --profile all
  */
@@ -11,10 +16,19 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getFirefoxProfiles } from '../firefox-dev/installer.mjs';
-import { packZip } from './pack-zip.mjs';
-import { APP_PLATFORMS } from './platform-apps.mjs';
+import { packZip, RELEASE_EXCLUDES } from './pack-zip.mjs';
+import { APP_PLATFORMS, FIREFOX_XPI_INCLUDES } from './platform-apps.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const XPI_EXCLUDES = new Set([
+  ...RELEASE_EXCLUDES,
+  'AGENTS.md',
+  'README.md',
+  'CHANGELOG.md',
+  'CHROMEWEBSTORE.md',
+  'PRIVACY.md',
+]);
+
 const profileArg = process.argv.indexOf('--profile');
 const profileFilter = profileArg !== -1 && process.argv[profileArg + 1] === 'all' ? 'all' : 'dev-edition';
 const xpiDir = path.join(repoRoot, 'dist', 'xpi');
@@ -27,6 +41,13 @@ if (profiles.length === 0) {
 
 const apps = Object.entries(APP_PLATFORMS).filter(([, platforms]) => platforms.includes('firefoxz')).map(([app]) => app);
 for (const app of apps) {
+  const includes = FIREFOX_XPI_INCLUDES[app];
+  if (!includes) {
+    throw new Error(
+      `no include whitelist for "${app}": add FIREFOX_XPI_INCLUDES.${app} in shared/scripts/platform-apps.mjs so the .xpi ships only runtime files`
+    );
+  }
+
   const build = spawnSync('node', ['shared/scripts/build-platform.mjs', '--platform=firefoxz', `--app=${app}`], {
     cwd: repoRoot,
     stdio: 'inherit',
@@ -41,17 +62,20 @@ for (const app of apps) {
   fs.mkdirSync(xpiDir, { recursive: true });
   const xpiPath = path.join(xpiDir, `${app}-${manifest.version}.xpi`);
   fs.rmSync(xpiPath, { force: true });
-  await packZip({
+  const packed = await packZip({
     rootDir,
     zipPath: xpiPath,
-    includes: fs.readdirSync(rootDir),
-    excludes: new Set(['.DS_Store', 'Thumbs.db', 'node_modules', 'AGENTS.md', 'README.md', 'CHANGELOG.md', 'CHROMEWEBSTORE.md', 'PRIVACY.md']),
+    includes,
+    excludes: XPI_EXCLUDES,
   });
+  if (!packed.names.includes('manifest.json')) {
+    throw new Error(`${app}: packed .xpi has no manifest.json (includes: ${includes.join(', ')})`);
+  }
 
   for (const profile of profiles) {
     fs.mkdirSync(profile.extensionsDir, { recursive: true });
     fs.copyFileSync(xpiPath, path.join(profile.extensionsDir, `${geckoId}.xpi`));
-    console.log(`✔ ${app} ${manifest.version} -> ${profile.name}`);
+    console.log(`✔ ${app} ${manifest.version} -> ${profile.name} (${packed.entryCount} entries)`);
   }
 }
 console.log(`Installed ${apps.length} Firefox apps into ${profiles.length} profile(s). Restart Firefox to load them.`);

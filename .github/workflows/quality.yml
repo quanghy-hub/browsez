@@ -77,8 +77,16 @@ jobs:
       - name: Run all test suites
         run: npm test
 
+      # floors sit 3 points under the measured value (shared 74%, worker 91%)
+      - name: Coverage gate (shared + worker)
+        run: npm run test:coverage
+
       # Smoke test không có secrets (PR từ fork cũng chạy): ký bằng khoá tạm, không bao giờ phát hành.
       - name: Mobile Packaging Smoke Test
         env:
           BROWSEZ_CRX_EPHEMERAL: '1'
         run: npm run build:mobile
+
+      # Cùng một cây nguồn phải ra cùng byte: hai lần pack với SOURCE_DATE_EPOCH cố định.
+      - name: Reproducible mobile packages
+        run: npm run check:reproducible

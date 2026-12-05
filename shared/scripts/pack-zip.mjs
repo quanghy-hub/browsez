@@ -37,6 +37,32 @@ export function crc32(buffer) {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
+/**
+ * Locale-independent string comparison (byte order). `localeCompare` reorders
+ * names differently per machine locale, which changes zip entry order and with
+ * it the archive bytes and every published SHA256.
+ *
+ * @param {string} a
+ * @param {string} b
+ * @returns {number}
+ */
+export function compareBytes(a, b) {
+  return Buffer.compare(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
+}
+
+/**
+ * Thrown when an include root (e.g. `src` or `content`) is not in the package.
+ * Silent skips ship a zip that loads in no browser and still passes every gate.
+ */
+export class MissingIncludeError extends Error {
+  constructor(item, rootDir) {
+    super(`include root not found: "${item}" in ${rootDir}`);
+    this.name = 'MissingIncludeError';
+    this.include = item;
+    this.rootDir = rootDir;
+  }
+}
+
 export function dosDateTime(date = new Date()) {
   // UTC fields keep entry timestamps identical regardless of the build machine's timezone.
   const dosTime =
@@ -81,12 +107,23 @@ export function resolveBuildDate(cwd = process.cwd()) {
  * Names never shipped in an extension package: OS/editor junk, dependencies,
  * and test-only kits that are symlinked into src/shared for unit tests.
  *
- * Note: packaging follows symlinks, so a git-ignored personal file such as
- * homepage-constants/worker-config.local.js IS included in local builds (that is
- * how the author's phone build gets its worker URL). CI/release builds come from
- * a clean checkout where that file does not exist.
+ * Release packaging (pack-mobile, install-firefox) must pass an explicit
+ * `includes` whitelist instead of packing the whole app root: the built folder
+ * still holds package.json, lockfiles, tests and machine-local files such as
+ * homepage-constants/worker-config.local.js, which CI never has (the same commit
+ * would then hash differently on a dev machine and on a runner). RELEASE_EXCLUDES
+ * drops the local-only files that live inside an included folder.
  */
 export const DEFAULT_EXCLUDES = Object.freeze(['.DS_Store', 'Thumbs.db', 'node_modules', '.git', 'test-kit']);
+
+/**
+ * Names never shipped in a published artifact (zip, crx, xpi), on top of
+ * DEFAULT_EXCLUDES. `worker-config.local.js` is git-ignored and holds a personal
+ * worker URL: CI does not have it, so including it locally would make the same
+ * commit hash differently on a dev machine and on a runner. The runtime import of
+ * that file already handles it being absent.
+ */
+export const RELEASE_EXCLUDES = Object.freeze([...DEFAULT_EXCLUDES, 'worker-config.local.js']);
 
 /**
  * Recursively collects files and directories under dir.
@@ -102,7 +139,7 @@ export const DEFAULT_EXCLUDES = Object.freeze(['.DS_Store', 'Thumbs.db', 'node_m
 export async function collectFiles(dir, base = '', options = {}) {
   const out = [];
   const entries = await readdir(dir, { withFileTypes: true });
-  entries.sort((a, b) => a.name.localeCompare(b.name));
+  entries.sort((a, b) => compareBytes(a.name, b.name));
 
   const excludes = new Set([...DEFAULT_EXCLUDES, ...(options.excludes ?? [])]);
 
@@ -138,15 +175,21 @@ export async function collectFiles(dir, base = '', options = {}) {
  * @param {string} rootDir
  * @param {string[]} includes
  * @param {object} [options]
+ * @param {boolean} [options.allowMissingIncludes=false] Skip include roots that do
+ *   not exist instead of throwing MissingIncludeError. Only for callers that
+ *   deliberately pack an optional set of paths; never for release artifacts.
  * @returns {Promise<Array<{name: string, directory: boolean, data?: Buffer, path?: string}>>}
  */
 export async function collectIncludes(rootDir, includes, options = {}) {
   const out = [];
-  const sortedIncludes = [...includes].sort((a, b) => a.localeCompare(b));
+  const sortedIncludes = [...includes].sort(compareBytes);
 
   for (const item of sortedIncludes) {
     const fullPath = path.join(rootDir, item);
-    if (!existsSync(fullPath)) continue;
+    if (!existsSync(fullPath)) {
+      if (options.allowMissingIncludes) continue;
+      throw new MissingIncludeError(item, rootDir);
+    }
 
     const fileStat = await stat(fullPath);
     if (fileStat.isDirectory()) {
@@ -172,7 +215,7 @@ export async function collectIncludes(rootDir, includes, options = {}) {
  * @param {object} [options]
  * @param {boolean} [options.storeOnly=false] Store files uncompressed instead of deflating.
  * @param {Date} [options.date] Entry timestamp; defaults to resolveBuildDate().
- * @returns {Promise<{ zipPath: string, entryCount: number, byteSize: number }>}
+ * @returns {Promise<{ zipPath: string, entryCount: number, byteSize: number, names: string[] }>}
  */
 export async function writeZip(zipPath, files, options = {}) {
   const chunks = [];
@@ -283,7 +326,8 @@ export async function writeZip(zipPath, files, options = {}) {
   return {
     zipPath,
     entryCount: files.length,
-    byteSize: finalBuffer.length
+    byteSize: finalBuffer.length,
+    names: files.map((file) => file.name.replace(/\\/g, '/'))
   };
 }
 
@@ -296,17 +340,18 @@ export async function writeZip(zipPath, files, options = {}) {
  * @param {string[]} [options.includes] Top-level files/dirs to include
  * @param {string[]|Set<string>} [options.excludes] Items to exclude
  * @param {boolean} [options.storeOnly=false]
- * @returns {Promise<{ zipPath: string, entryCount: number, byteSize: number }>}
+ * @param {boolean} [options.allowMissingIncludes=false] See collectIncludes.
+ * @returns {Promise<{ zipPath: string, entryCount: number, byteSize: number, names: string[] }>}
  */
 export async function packZip(options) {
-  const { rootDir, zipPath, includes, excludes, storeOnly, date } = options;
+  const { rootDir, zipPath, includes, excludes, storeOnly, date, allowMissingIncludes } = options;
   if (!rootDir || !zipPath) {
     throw new Error('packZip requires rootDir and zipPath');
   }
 
   let files;
   if (includes && includes.length > 0) {
-    files = await collectIncludes(rootDir, includes, { excludes });
+    files = await collectIncludes(rootDir, includes, { excludes, allowMissingIncludes });
   } else {
     files = await collectFiles(rootDir, '', { excludes });
   }
@@ -317,19 +362,22 @@ export async function packZip(options) {
 // CLI runner
 async function main() {
   const args = process.argv.slice(2);
-  if (args.length < 2) {
-    console.log('Usage: node pack-zip.mjs <rootDir> <outputZip> [includes...]');
+  const allowMissingIncludes = args.includes('--allow-missing-includes');
+  const positional = args.filter((arg) => arg !== '--allow-missing-includes');
+  if (positional.length < 2) {
+    console.log('Usage: node pack-zip.mjs <rootDir> <outputZip> [includes...] [--allow-missing-includes]');
     process.exit(1);
   }
 
-  const rootDir = path.resolve(args[0]);
-  const zipPath = path.resolve(args[1]);
-  const includes = args.slice(2);
+  const rootDir = path.resolve(positional[0]);
+  const zipPath = path.resolve(positional[1]);
+  const includes = positional.slice(2);
 
   const result = await packZip({
     rootDir,
     zipPath,
-    includes: includes.length > 0 ? includes : undefined
+    includes: includes.length > 0 ? includes : undefined,
+    allowMissingIncludes
   });
 
   console.log(`✔ Packed ${result.entryCount} entries to ${result.zipPath} (${(result.byteSize / 1024).toFixed(1)} KB)`);

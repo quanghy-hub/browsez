@@ -34,5 +34,10 @@ __pycache__/
 # Sensitive data
 cookies.txt
 
+# Signing keys & signed packages (keys live in ~/.config/browsez or CI secrets)
+*.pem
+*.key
+*.crx
+
 # Orca Worktrees
 .worktrees/

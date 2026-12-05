@@ -662,6 +662,12 @@
     opacity: 0.5;
 }
 
+/* TikTok's super-resolution renderer paints the <video> onto a canvas in its player. While that video is
+   floated the canvas would keep playing it on the page as well, so hide it until the placeholder goes. */
+.xgplayer-container:has(.fvp-ph) tt-vod-sr-wrap {
+    visibility: hidden !important;
+}
+
 /* Fullscreen */
 #fvp-container:fullscreen {
     width: 100vw !important;

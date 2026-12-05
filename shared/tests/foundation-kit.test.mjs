@@ -81,6 +81,7 @@ test('foundation-kit: copyText handles null gracefully', async () => {
 });
 
 test('foundation-kit: queryAllDeep and queryDeep search across shadow roots', () => {
+  // querySelectorAll('*') is how queryAllDeep finds shadow hosts inside a tree scope.
   const mockShadowNode = {
     children: [],
     querySelectorAll: (sel) => (sel === '.target' ? [{ id: 'shadow-match' }] : [])
@@ -92,7 +93,11 @@ test('foundation-kit: queryAllDeep and queryDeep search across shadow roots', ()
   };
   const mockRoot = {
     children: [mockChildWithShadow],
-    querySelectorAll: (sel) => (sel === '.normal' ? [{ id: 'normal-match' }] : [])
+    querySelectorAll: (sel) => {
+      if (sel === '.normal') return [{ id: 'normal-match' }];
+      if (sel === '*') return [mockChildWithShadow];
+      return [];
+    }
   };
 
   const matches = queryAllDeep('.target', mockRoot);
@@ -103,6 +108,46 @@ test('foundation-kit: queryAllDeep and queryDeep search across shadow roots', ()
   assert.equal(firstDeep?.id, 'shadow-match');
 
   assert.deepEqual(queryAllDeep(null), []);
+});
+
+test('foundation-kit: queryAllDeep runs one querySelectorAll per tree scope, not per element', () => {
+  // Shadow roots are separate tree scopes; nesting is followed depth-first.
+  let calls = [];
+  const scope = (children) => ({
+    children,
+    querySelectorAll(selector) {
+      calls.push(selector);
+      const out = [];
+      const walk = (list) => {
+        for (const child of list) {
+          if (selector === '*' || child.tag === selector) out.push(child);
+          walk(child.children);
+        }
+      };
+      walk(children);
+      return out;
+    }
+  });
+  const node = (tag, children = [], shadow = null) => {
+    const created = { tag, children };
+    if (shadow) created.shadowRoot = scope(shadow);
+    return created;
+  };
+
+  const light = node('video');
+  const inner = node('video');
+  const nested = node('video');
+  const filler = Array.from({ length: 100 }, () => node('div', [node('span')]));
+  const doc = scope([
+    node('div', [light, ...filler]),
+    node('x-player', [], [node('div', [inner]), node('x-inner', [], [nested])])
+  ]);
+
+  calls = [];
+  const found = queryAllDeep('video', doc);
+  assert.deepEqual(new Set(found), new Set([light, inner, nested]));
+  assert.equal(found.length, 3, 'no duplicates');
+  assert.equal(calls.length, 6, 'one selector + one "*" scan for each of 3 scopes');
 });
 
 test('foundation-kit: hasVisibleSize checks dimensions and computed styles', () => {

@@ -6,7 +6,6 @@ exported every browser cookie into one long-lived file; those are removed.
 """
 import glob
 import os
-import shutil
 import time
 import urllib.parse
 import uuid
@@ -55,14 +54,20 @@ RELATED_SITES = {
 def site_root(host):
     """The registrable domain of host (www.youtube.com -> youtube.com)."""
     host = (host or "").strip(".").lower()
-    labels = host.split(".")
-    if len(labels) < 2 or all(label.isdigit() for label in labels):
-        return host
+    labels = [label for label in host.split(".") if label]
+    # A single label ("com", "localhost") has no registrable root: using it as
+    # one would match every cookie under that label.
+    if len(labels) < 2:
+        return ""
+    if all(label.isdigit() for label in labels):
+        return ".".join(labels)
     suffix = ".".join(labels[-2:])
     if suffix in SHARED_HOSTING_SUFFIXES or (
         len(labels[-1]) == 2 and labels[-2] in PUBLIC_SECOND_LEVEL_LABELS
     ):
-        return ".".join(labels[-3:])
+        # Escalate one label, but only when there is one: "co.uk" is a public
+        # suffix, not a site, so it must not become a root either.
+        return ".".join(labels[-3:]) if len(labels) >= 3 else ""
     return suffix
 
 
@@ -120,13 +125,32 @@ def new_cookie_path():
 
 
 def copy_cookie_file(path):
-    """A copy for a second process; each one deletes its own file."""
+    """A copy for a second process; each one deletes its own file.
+
+    The copy is created with mode 0600 before any byte is written, so there is
+    no window in which another user can read the cookies.
+    """
     if not path or not os.path.exists(path):
         return ""
-    copy = new_cookie_path()
-    shutil.copyfile(path, copy)
-    os.chmod(copy, 0o600)
-    return copy
+    with open(path, "rb") as source:
+        data = source.read()
+
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    for _ in range(5):
+        copy = new_cookie_path()
+        try:
+            fd = os.open(copy, flags, 0o600)
+        except FileExistsError:
+            continue
+        try:
+            with os.fdopen(fd, "wb") as target:
+                target.write(data)
+        except BaseException:
+            remove_cookie_file(copy)
+            raise
+        os.chmod(copy, 0o600)
+        return copy
+    raise OSError("Could not create a private cookie file")
 
 
 def remove_cookie_file(path):

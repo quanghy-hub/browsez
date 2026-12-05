@@ -13,7 +13,17 @@ const RATE_LIMIT_WINDOW_MS = 60000;
 export const RATE_LIMIT_MAX_REQUESTS = 60;
 // Failed logins allowed per client IP and window, across every app id.
 export const AUTH_FAILURE_LIMIT = 10;
-export const MAX_REQUEST_BODY_BYTES = 8 * 1024 * 1024;
+// Writes allowed per client IP and window, across every app id. The general
+// limit above is keyed by ip + app id, so a rotating app id would buy an
+// unlimited write budget without this one.
+export const WRITE_RATE_LIMIT_MAX_REQUESTS = 30;
+// A whole sync request (body echoed back on every GET) stays small.
+export const MAX_REQUEST_BODY_BYTES = 2 * 1024 * 1024;
+// The encrypted session profile is the biggest field of a state push; 1.5 MB
+// of base64 leaves room inside the 2 MB body for the link list.
+export const MAX_ENCRYPTED_PROFILE_BYTES = 1536 * 1024;
+// One person has a few thousand bookmarks at most; 20k leaves plenty of room.
+export const MAX_STATE_LINKS = 20000;
 const RATE_LIMIT_MAX_TRACKED_IPS = 10000;
 const rateBuckets = new Map();
 
@@ -60,8 +70,12 @@ export async function checkRateLimit(key, env, { max = RATE_LIMIT_MAX_REQUESTS, 
         const data = await res.json();
         return Boolean(data?.limited);
       }
-    } catch {
+      // A broken limiter must not be silent: every isolate would then count
+      // on its own and the real limit would be much higher.
+      console.error(`Rate limiter returned HTTP ${res.status}, falling back to per-isolate memory`);
+    } catch (err) {
       // Fallback to memory tracking if Durable Object call fails
+      console.error('Rate limiter unavailable, falling back to per-isolate memory', err);
     }
   }
   return isRateLimited(key, { max, peek });

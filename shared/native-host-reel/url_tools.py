@@ -2,12 +2,26 @@ import re
 import urllib.parse
 
 
+def hostname_labels(hostname):
+    """Non-empty DNS labels of hostname ("www.example.com." -> [www, example, com])."""
+    return [label for label in (hostname or "").strip(".").lower().split(".") if label]
+
+
+def is_site_hostname(hostname):
+    """A site needs a registrable domain: at least two labels. A single label
+    ("com", "localhost") is not a site and its "root" would be shared with
+    every other host under that label."""
+    return len(hostname_labels(hostname)) >= 2
+
+
 def validate_url(url):
     if not url or not isinstance(url, str):
         raise ValueError("URL must be a non-empty string")
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ValueError(f"Invalid URL: {url}")
+    if not is_site_hostname(parsed.hostname):
+        raise ValueError(f"URL host is not a domain name: {url}")
     return url
 
 

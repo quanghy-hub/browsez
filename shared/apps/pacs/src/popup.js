@@ -35,8 +35,26 @@ async function init() {
       savedSync[SYNC_KEYS.profile] || (await send("getActiveProfileId")),
     );
     render();
+    syncOnOpen();
   } catch (error) {
     setStatus(error.message, "error");
+  }
+}
+
+// Picks up changes made on other devices; the popup is usable meanwhile.
+async function syncOnOpen() {
+  try {
+    const result = await send("syncOnOpen");
+    if (result?.state) {
+      state = result.state;
+      activeInfo.site = findActiveSite();
+      render();
+    }
+    restoreSyncStatuses(
+      await chrome.storage.local.get([SYNC_KEYS.status, SYNC_KEYS.statusType]),
+    );
+  } catch {
+    // Auto-sync reports its own errors in the sync status.
   }
 }
 

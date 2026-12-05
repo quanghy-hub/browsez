@@ -41,6 +41,10 @@
             const sideways = isSidewaysAngle(ctx.rotationAngle);
             video.style.transform = buildMediaTransform({ angle: ctx.rotationAngle, zoom: ZOOM_LEVELS[ctx.zoomIdx] });
             video.style.objectFit = sideways ? 'contain' : FIT_MODES[ctx.fitIdx];
+            // Some pages (TikTok) keep the playing <video> at opacity:0 and paint a canvas copy instead;
+            // inside the shell there is no canvas, so the video itself must show. The captured original
+            // style (with its opacity) comes back on restore.
+            video.style.opacity = '1';
             video.classList?.toggle('fvp-rotated-side', sideways);
         };
 
@@ -73,6 +77,12 @@
             const tick = () => {
                 ctx.state.rafId = null;
                 if (!ctx.curVid) return;
+                // The page can swap its <video> out mid-session; stop drawing and put the box away
+                // instead of spinning frames on a detached node forever.
+                if (!ctx.curVid.isConnected) {
+                    restore();
+                    return;
+                }
                 renderProgress();
                 if (!ctx.curVid.paused) ctx.state.rafId = requestAnimationFrame(tick);
             };
@@ -166,6 +176,9 @@
         };
 
         const restore = (cleanupSwitchTransition, restoreFloatedIframe) => {
+            // A pending feed handoff (TikTok next/previous) must not float a new video after the
+            // user already closed the box: it fires on the feed's next play event, seconds later.
+            ctx.cancelFeedFollow?.();
             stopProgressLoop();
             unbindCurrentVideo();
             if (ctx.state.seekApplyRaf) {
@@ -213,7 +226,7 @@
             if (ctx.curVid && ctx.curVid !== video) {
                 restoreFunc?.();
             }
-            if (ctx.curVid === video || !video?.parentNode) return;
+            if (ctx.curVid === video || !video?.isConnected) return;
 
             deps.ensureInitialized();
             const wrapper = $('fvp-wrapper');

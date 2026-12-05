@@ -10,6 +10,7 @@ import {
   BACKUP_B_MIN_AGE_MS,
   DELETED_MAP_TTL_MS,
   DEFAULT_BACKUP_A_HOUR,
+  DEFAULT_BACKUP_A_TIME_ZONE,
   normalizeDeletedMap,
   normalizeDeletedNamesMap,
   normalizeProfile,
@@ -143,16 +144,23 @@ export async function maybeRotateBackupB(bucket, appId, previous, now = new Date
 }
 
 export async function runScheduledBackups(bucket, now = new Date()) {
-  const listed = await bucket.list({ prefix: 'apps/' });
-  for (const obj of listed.objects || []) {
-    const match = obj.key.match(/^apps\/([^/]+)\/state\.v1\.json$/);
-    if (!match) continue;
-    const appId = match[1];
-    const snapshot = await readState(bucket, appId);
-    if (snapshot?.revision > 0) {
-      await maybeRunScheduledBackupA(bucket, appId, snapshot, now);
+  // R2 returns at most one page of keys per call; without following the
+  // cursor every app past the first page would silently never be backed up.
+  let cursor;
+  do {
+    const listed = await bucket.list(cursor ? { prefix: 'apps/', cursor } : { prefix: 'apps/' });
+    for (const obj of listed.objects || []) {
+      const match = obj.key.match(/^apps\/([^/]+)\/state\.v1\.json$/);
+      if (!match) continue;
+      const appId = match[1];
+      const snapshot = await readState(bucket, appId);
+      if (snapshot?.revision > 0) {
+        await maybeRunScheduledBackupA(bucket, appId, snapshot, now);
+      }
     }
-  }
+    const next = listed.truncated ? listed.cursor : undefined;
+    cursor = next && next !== cursor ? next : undefined;
+  } while (cursor);
 }
 
 // Session profiles carry cookies and web storage; only encrypted envelopes

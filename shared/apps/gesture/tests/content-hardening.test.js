@@ -840,8 +840,7 @@ module.exports = async ({ runTest, assert }) => {
         );
     });
 
-    await runTest('security: page-api dừng đồng hồ đếm giờ xem thử và xoá cờ khoá cũ của trang', () => {
-        const writes = [];
+    await runTest('security: page-api nhận diện đồng hồ xem thử bằng cách đọc, không vá API trang', () => {
         class FakeStorage {
             constructor(initial = {}) {
                 this.data = new Map(Object.entries(initial));
@@ -857,43 +856,42 @@ module.exports = async ({ runTest, assert }) => {
             }
             setItem(key, value) {
                 this.data.set(key, String(value));
-                writes.push([key, String(value)]);
             }
             removeItem(key) {
                 this.data.delete(key);
             }
         }
 
-        const timers = new Map();
-        const cleared = [];
-        let nextId = 1;
+        const nativeSetItem = FakeStorage.prototype.setItem;
+        const timeouts = [];
+        const setIntervalStub = () => 0;
+        const clearIntervalStub = () => {};
         const sandbox = createSandbox({
             Storage: FakeStorage,
             localStorage: new FakeStorage({ vip_locked_movie_2061: '1', vip_watch_sec_movie_2061: '90', theme: 'dark' }),
             sessionStorage: new FakeStorage({ vip_watch_sec_movie_2061: '90' }),
-            setInterval: (fn) => {
-                const id = nextId++;
-                timers.set(id, fn);
-                return id;
-            },
-            clearInterval: (id) => {
-                cleared.push(id);
-                timers.delete(id);
+            setInterval: setIntervalStub,
+            clearInterval: clearIntervalStub,
+            setTimeout: (fn, delay) => {
+                timeouts.push({ fn, delay });
+                return timeouts.length;
             }
         });
         load(sandbox, 'content/video-floating/page-api.js');
 
+        // A spent allowance from an earlier visit is dropped so the next visit starts from zero.
         assert.equal(sandbox.localStorage.getItem('vip_locked_movie_2061'), null, 'a lock left over from an earlier visit is gone');
         assert.equal(sandbox.localStorage.getItem('vip_watch_sec_movie_2061'), null, 'the spent allowance is reset');
         assert.equal(sandbox.sessionStorage.getItem('vip_watch_sec_movie_2061'), null, 'session copies go too');
         assert.equal(sandbox.localStorage.getItem('theme'), 'dark', 'unrelated page state is untouched');
+        assert.equal(sandbox.__fvpPreviewMeterStopped, true, 'a stale meter key proves this site meters previews');
 
-        // The meter is a 1 s interval that saves its own progress key each tick.
-        const meterId = sandbox.setInterval(() => sandbox.localStorage.setItem('vip_watch_sec_movie_1', '5'), 1000);
-        timers.get(meterId)();
-        assert.deepEqual(cleared, [meterId], 'the meter stops itself on its own write');
-        assert.equal(sandbox.localStorage.getItem('vip_watch_sec_movie_1'), null, 'the lock flag is never written');
-        assert.equal(sandbox.__fvpPreviewMeterStopped, true, 'the tab remembers this site meters previews');
+        // No hook: the page keeps its own timer and storage methods.
+        assert.equal(sandbox.setInterval, setIntervalStub, 'setInterval is the page native');
+        assert.equal(sandbox.clearInterval, clearIntervalStub, 'clearInterval is the page native');
+        assert.equal(FakeStorage.prototype.setItem, nativeSetItem, 'setItem is the page native');
+        sandbox.localStorage.setItem('vip_watch_sec_movie_1', '5');
+        assert.equal(sandbox.localStorage.getItem('vip_watch_sec_movie_1'), '5', 'a meter write lands untouched');
 
         // With the meter known, the page is deaf to its own player's progress: a reported position past
         // the allowance is what locks a long video even when nothing is floating.
@@ -911,14 +909,23 @@ module.exports = async ({ runTest, assert }) => {
         sandbox.emit('message', fromChild({ type: 'fvp-iframe-videos', count: 1 }));
         assert.deepEqual(seenByPage, ['fvp-iframe-videos'], 'frame bookkeeping still gets through');
 
-        const appId = sandbox.setInterval(() => sandbox.localStorage.setItem('app_state', '1'), 1000);
-        timers.get(appId)();
-        assert.equal(sandbox.localStorage.getItem('app_state'), '1', 'other page timers keep running');
-        assert.ok(!cleared.includes(appId));
-
-        const fastId = sandbox.setInterval(() => sandbox.localStorage.setItem('vip_watch_sec_movie_1', '9'), 100);
-        timers.get(fastId)();
-        assert.equal(sandbox.localStorage.getItem('vip_watch_sec_movie_1'), '9', 'fast timers are not treated as meters');
+        // A page that starts metering later is caught by the delayed read, without a hook.
+        const laterTimeouts = [];
+        const later = createSandbox({
+            Storage: FakeStorage,
+            localStorage: new FakeStorage({}),
+            sessionStorage: new FakeStorage({}),
+            setTimeout: (fn, delay) => {
+                laterTimeouts.push({ fn, delay });
+                return laterTimeouts.length;
+            }
+        });
+        load(later, 'content/video-floating/page-api.js');
+        assert.ok(!later.__fvpPreviewMeterStopped, 'a page without the meter is not flagged');
+        later.localStorage.setItem('vip_watch_sec_movie_9', '12');
+        laterTimeouts[0].fn();
+        assert.equal(later.__fvpPreviewMeterStopped, true, 'the meter key is what flags the tab');
+        assert.equal(later.localStorage.getItem('vip_watch_sec_movie_9'), null, 'the spent key is dropped once');
     });
 
     await runTest('videoFloating touch seek: vuốt ngoài khung video đang phát không bị chiếm (carousel)', () => {

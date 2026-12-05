@@ -7,45 +7,13 @@ if (typeof importScripts === 'function') {
 }
 
 const { STORAGE_KEY } = GestureExtension.shared.config;
-const CONTENT_SCRIPT_IDS = ['gesture-content-isolated', 'gesture-content-main'];
 
 const getStoredConfig = () => GestureExtension.shared.storage.getConfig();
-
-const cleanupLegacyDynamicScripts = async () => {
-    if (!chrome.scripting?.getRegisteredContentScripts || !chrome.scripting?.unregisterContentScripts) {
-        return;
-    }
-    try {
-        const existing = await chrome.scripting.getRegisteredContentScripts({ ids: CONTENT_SCRIPT_IDS });
-        if (existing && existing.length > 0) {
-            await chrome.scripting.unregisterContentScripts({ ids: CONTENT_SCRIPT_IDS });
-        }
-    } catch {
-        // Ignore errors in environments where dynamic registration API is not supported.
-    }
-};
-
-chrome.runtime.onInstalled.addListener(() => {
-    cleanupLegacyDynamicScripts();
-});
-
-const triggerOfflinePreload = () => {
-    GestureExtension.background?.offlineTranslation?.preload?.().catch?.(() => {});
-};
-
-chrome.runtime.onStartup.addListener(() => {
-    cleanupLegacyDynamicScripts();
-    triggerOfflinePreload();
-});
-
-cleanupLegacyDynamicScripts();
-triggerOfflinePreload();
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
     if (areaName !== 'local' || !changes[STORAGE_KEY]) {
         return;
     }
-    triggerOfflinePreload();
     GestureExtension.shared.cloudflareSync
         .consumeSkipNextConfigChange()
         .then((shouldSkip) => {

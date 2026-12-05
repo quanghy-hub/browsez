@@ -103,30 +103,32 @@ test('keeps the remote version of a shared link when it is newer', () => {
 });
 
 test('drops local-only links that were deleted on the remote side (tombstone)', () => {
+  const now = Date.now();
   const remote = {
     links: [],
     groups: { list: [] },
-    deletedMap: { l1: 3000 }
+    deletedMap: { l1: now }
   };
   const local = {
-    links: [{ _id: 'l1', url: 'https://a.com', updatedAt: 1000 }],
+    links: [{ _id: 'l1', url: 'https://a.com', updatedAt: now - 2000 }],
     groups: { list: ['G1'] }
   };
 
   const result = mergeLocalAddsIntoRemote(remote, local);
 
   assert.deepEqual(result.links, []);
-  assert.deepEqual(result.deletedMap, { l1: 3000 });
+  assert.deepEqual(result.deletedMap, { l1: now });
 });
 
 test('keeps a link edited after a remote deletion (edit-after-delete wins)', () => {
+  const now = Date.now();
   const remote = {
-    links: [{ _id: 'l9', url: 'https://z.com', updatedAt: 5000 }],
+    links: [{ _id: 'l9', url: 'https://z.com', updatedAt: now }],
     groups: { list: ['G2'] },
-    deletedMap: { l1: 3000 }
+    deletedMap: { l1: now - 1000 }
   };
   const local = {
-    links: [{ _id: 'l1', url: 'https://a.com', title: 'Edited later', updatedAt: 4000 }],
+    links: [{ _id: 'l1', url: 'https://a.com', title: 'Edited later', updatedAt: now }],
     groups: { list: ['G1'] }
   };
 
@@ -137,16 +139,25 @@ test('keeps a link edited after a remote deletion (edit-after-delete wins)', () 
 });
 
 test('merges deletedMap tombstones from both sides keeping the newest timestamp', () => {
-  const remote = { links: [], groups: { list: [] }, deletedMap: { l1: 100, l2: 100 } };
-  const local = { links: [], groups: { list: [] }, deletedMap: { l2: 200 } };
+  const now = Date.now();
+  const remote = {
+    links: [],
+    groups: { list: [] },
+    deletedMap: { l1: now - 300, l2: now - 300 }
+  };
+  const local = { links: [], groups: { list: [] }, deletedMap: { l2: now - 100 } };
 
   const result = mergeLocalAddsIntoRemote(remote, local);
 
-  assert.deepEqual(result.deletedMap, { l1: 100, l2: 200 });
+  assert.deepEqual(result.deletedMap, { l1: now - 300, l2: now - 100 });
 });
 
 test('mergeDeletedMaps unions maps and ignores invalid entries', () => {
-  assert.deepEqual(mergeDeletedMaps({ a: 1 }, { a: 3, b: 2 }, { b: 'x' }), { a: 3, b: 2 });
+  const now = Date.now();
+  assert.deepEqual(
+    mergeDeletedMaps({ a: now - 3 }, { a: now - 1, b: now - 2 }, { b: 'x' }),
+    { a: now - 1, b: now - 2 }
+  );
   assert.deepEqual(mergeDeletedMaps(null, undefined), {});
 });
 

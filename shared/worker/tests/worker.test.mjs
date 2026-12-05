@@ -149,7 +149,8 @@ test('worker handles backup slot endpoints', async () => {
     env
   );
 
-  // Write backup 'a'
+  // Backup 'a' is written by the hourly cron, not by clients: the write
+  // route is gone, so no client can mark today's snapshot as done.
   const backupPut = await worker.fetch(
     new Request('https://worker.dev/sync/homepage/backup/a', {
       method: 'PUT',
@@ -157,7 +158,10 @@ test('worker handles backup slot endpoints', async () => {
     }),
     env
   );
-  assert.equal(backupPut.status, 200);
+  assert.equal(backupPut.status, 405);
+
+  // 01:00 in the default time zone (Asia/Ho_Chi_Minh, UTC+7).
+  await worker.scheduled({ scheduledTime: Date.parse('2020-01-01T18:00:00Z') }, env, null);
 
   // Read backup 'a'
   const backupGet = await worker.fetch(
@@ -452,8 +456,9 @@ test('backups never carry the internal etag', async () => {
   const bucket = createMockBucket();
   const env = { SYNC_API_KEY: 'secret-key', EXTENSION_BUCKET: bucket };
   await worker.fetch(authed('/sync/session-switcher/state', { method: 'PUT', body: encryptedPut(null) }), env);
+  await worker.scheduled({ scheduledTime: Date.parse('2020-01-01T18:00:00Z') }, env, null);
 
-  const backup = await worker.fetch(authed('/sync/session-switcher/backup/a', { method: 'PUT' }), env);
+  const backup = await worker.fetch(authed('/sync/session-switcher/backup/a'), env);
   assert.equal(backup.status, 200);
   assert.equal('_etag' in (await backup.json()), false);
   assert.doesNotMatch(bucket.store.get('apps/session-switcher/backup-a.v1.json').value, /_etag/);

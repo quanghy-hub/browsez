@@ -5,33 +5,8 @@ importScripts('/shared/namespace.js', '/background/imports.js');
 importScripts(...GestureExtension.background.SW_IMPORT_PATHS);
 
 const { STORAGE_KEY } = GestureExtension.shared.config;
-const CONTENT_SCRIPT_IDS = ['gesture-content-isolated', 'gesture-content-main'];
 
 const getStoredConfig = () => GestureExtension.shared.storage.getConfig();
-
-const cleanupLegacyDynamicScripts = async () => {
-    if (!chrome.scripting?.getRegisteredContentScripts || !chrome.scripting?.unregisterContentScripts) {
-        return;
-    }
-    try {
-        const existing = await chrome.scripting.getRegisteredContentScripts({ ids: CONTENT_SCRIPT_IDS });
-        if (existing && existing.length > 0) {
-            await chrome.scripting.unregisterContentScripts({ ids: CONTENT_SCRIPT_IDS });
-        }
-    } catch {
-        // Ignore errors in environments where dynamic registration API is not supported.
-    }
-};
-
-chrome.runtime.onInstalled.addListener(() => {
-    cleanupLegacyDynamicScripts();
-});
-
-chrome.runtime.onStartup.addListener(() => {
-    cleanupLegacyDynamicScripts();
-});
-
-cleanupLegacyDynamicScripts();
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
     if (areaName !== 'local' || !changes[STORAGE_KEY]) {

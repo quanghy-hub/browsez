@@ -963,7 +963,7 @@ async function runAllTests() {
         assert.match(captionSourceSource, /\.caption-visual-line,\s*\.ytp-caption-segment/);
     });
 
-    runTest('youtubeSubtitles videoSync: seeked/loadedmetadata phải reset state trước khi render lại', async () => {
+    await runTest('youtubeSubtitles videoSync: seeked/loadedmetadata phải reset state trước khi render lại', async () => {
         const { createVideoSync } = sandbox.globalThis.GestureExtension.youtubeSubtitles;
         const events = [];
         const listeners = {};
@@ -1019,7 +1019,7 @@ async function runAllTests() {
         ]);
     });
 
-    runTest('youtubeSubtitles prefetch: ưu tiên timedtext full transcript trước streaming track.cues', async () => {
+    await runTest('youtubeSubtitles prefetch: ưu tiên timedtext full transcript trước streaming track.cues', async () => {
         const ns = sandbox.globalThis.GestureExtension.youtubeSubtitles;
         ns.timedtextSource.clearCache();
         ns.timedtextSource.setCuesForVideo('vid-tt', [
@@ -1076,7 +1076,7 @@ async function runAllTests() {
         }
     );
 
-    runTest('youtubeSubtitles prefetch: khoá prefetch khớp đúng chunk hiển thị thật (rolling ASR), tôn trọng cache', async () => {
+    await runTest('youtubeSubtitles prefetch: khoá prefetch khớp đúng chunk hiển thị thật (rolling ASR), tôn trọng cache', async () => {
         const ns = sandbox.globalThis.GestureExtension.youtubeSubtitles;
         const created = [];
         const cachedKeys = new Set();
@@ -1140,7 +1140,7 @@ async function runAllTests() {
         assert.equal(created.length, before);
     });
 
-    runTest('youtubeSubtitles prefetch: hoãn khởi request mới khi bản dịch live đang chờ', async () => {
+    await runTest('youtubeSubtitles prefetch: hoãn khởi request mới khi bản dịch live đang chờ', async () => {
         const ns = sandbox.globalThis.GestureExtension.youtubeSubtitles;
         const created = [];
         const translator = {
@@ -1459,7 +1459,15 @@ async function runAllTests() {
 
     runTest('manifest: permission surface tối thiểu (không khai báo quyền tabs)', () => {
         const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'manifest.json'), 'utf8'));
-        assert.deepEqual(manifest.permissions, ['storage', 'unlimitedStorage', 'downloads', 'scripting', 'clipboardWrite', 'offscreen']);
+        const permissions = manifest.permissions;
+        // Chromium needs offscreen for the translation document; the Firefox build removes it and
+        // runs the engine in the background page instead.
+        const isFirefox = Array.isArray(manifest.background?.scripts);
+        const expected = ['storage', 'unlimitedStorage', 'downloads', 'clipboardWrite'];
+        if (!isFirefox) expected.push('offscreen');
+        assert.deepEqual(permissions, expected);
+        assert.equal(permissions.includes('scripting'), false, 'scripting chỉ cần cho dynamic registration đã bị xoá');
+        assert.equal(permissions.includes('tabs'), false, 'tabs không được khai báo: dùng host permissions');
         // Dịch offline chạy WASM trong extension page → cần cho phép instantiate wasm
         assert.match(manifest.content_security_policy.extension_pages, /'wasm-unsafe-eval'/);
     });
@@ -1497,6 +1505,9 @@ async function runAllTests() {
     await require('./unblock-google.test.js')({ runTest, assert });
     await require('./quick-search-behavior.test.js')({ runTest, assert });
     await require('./platform-core.test.js')({ runTest, assert });
+    await require('./privilege-guards.test.js')({ runTest, assert });
+    await require('./tiktok-floating.test.js')({ runTest, assert });
+    await require('./poll-backoff.test.js')({ runTest, assert });
 
     // ============================================================================
     // Kết luận

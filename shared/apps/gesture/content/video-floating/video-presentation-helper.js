@@ -55,17 +55,20 @@
     };
 
     // Put a floated node back where its placeholder stands (the page may have moved it), else at the
-    // end of its original parent; if the page removed both, the node goes too. Returns moveNode's result.
+    // end of its original parent. When the page already took that subtree out of the document (a feed
+    // recycling its player), the node still goes back into it: the page's player keeps a reference to the
+    // node, and a player left without its <video> never plays again when the feed returns to it.
+    // Returns moveNode's result.
     const restoreNode = (node, parent, placeholder) => {
         if (!node) return false;
         const slot = placeholder?.parentNode;
-        if (slot?.isConnected) {
+        if (slot) {
             const kept = moveNode(slot, node, placeholder);
             placeholder.remove();
             return kept;
         }
         placeholder?.remove?.();
-        if (parent?.isConnected) return moveNode(parent, node);
+        if (parent) return moveNode(parent, node);
         node.remove();
         return false;
     };
