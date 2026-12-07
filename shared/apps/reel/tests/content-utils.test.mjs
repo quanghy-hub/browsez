@@ -9,6 +9,33 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REEL_ROOT = path.resolve(__dirname, '..');
 
+function makeFakeElement(tag) {
+  const el = {
+    tagName: tag.toUpperCase(),
+    children: [],
+    attributes: {},
+    listeners: {},
+    style: {},
+    appendChild(child) {
+      el.children.push(child);
+      return child;
+    },
+    setAttribute(name, value) {
+      el.attributes[name] = String(value);
+    },
+    getAttribute(name) {
+      return el.attributes[name] ?? null;
+    },
+    addEventListener(type, handler) {
+      el.listeners[type] = handler;
+    },
+    querySelector(selector) {
+      return selector === 'svg' ? el.children.find((child) => child.tagName === 'SVG') || null : null;
+    },
+  };
+  return el;
+}
+
 function loadReelContext() {
   const locationObj = { hostname: 'www.youtube.com' };
   const sandbox = {
@@ -17,6 +44,8 @@ function loadReelContext() {
       location: locationObj,
       querySelector: () => null,
       querySelectorAll: () => [],
+      createElement: (tag) => makeFakeElement(tag),
+      createElementNS: (_ns, tag) => makeFakeElement(tag),
       documentElement: { appendChild: () => {} },
       body: { appendChild: () => {} },
       getElementById: () => null
@@ -133,4 +162,77 @@ test('YouTube hover finds the thumbnail with one hit test, even under a preview 
 
   ctx.Reel.mouseX = 900;
   assert.equal(ctx.Reel.findHoveredYoutubeThumbnail(), null);
+});
+
+test('Reel floatingControls: action buttons are real, labelled buttons', () => {
+  const ctx = loadReelContext();
+  const { Reel } = ctx;
+
+  const button = Reel.createActionButton('Tải Video', 'M0 0', 'tenzaa-download-btn');
+  assert.equal(button.tagName, 'BUTTON');
+  assert.equal(button.type, 'button');
+  assert.equal(button.getAttribute('aria-label'), 'Tải Video');
+  assert.equal(button.children[0].tagName, 'SVG');
+});
+
+test('Reel floatingControls: click handlers work without mousemove', () => {
+  const ctx = loadReelContext();
+  const { Reel } = ctx;
+  let downloads = 0;
+  let mpv = 0;
+  Reel.triggerDownload = () => {
+    downloads += 1;
+  };
+  Reel.triggerPlayMpv = () => {
+    mpv += 1;
+  };
+
+  Reel.initUi();
+  Reel.downloadBtn.listeners.click({ isTrusted: true });
+  Reel.mpvBtn.listeners.click({ isTrusted: true });
+
+  assert.equal(downloads, 1);
+  assert.equal(mpv, 1);
+});
+
+test('Reel floatingControls: clamps coordinates into the viewport', () => {
+  const ctx = loadReelContext();
+  const { Reel } = ctx;
+  Reel.container = { offsetWidth: 56, offsetHeight: 24 };
+  ctx.innerWidth = 375;
+  ctx.innerHeight = 300;
+  ctx.scrollX = 0;
+  ctx.scrollY = 0;
+
+  const offscreen = Reel.clampActionPosition(-50, -20);
+  assert.equal(offscreen.top, 8);
+  assert.equal(offscreen.left, 8);
+  const overshoot = Reel.clampActionPosition(1000, 1000);
+  assert.equal(overshoot.top, 268);
+  assert.equal(overshoot.left, 311);
+
+  ctx.scrollY = 100;
+  ctx.scrollX = 50;
+  const scrolled = Reel.clampActionPosition(-50, -20);
+  assert.equal(scrolled.top, 108);
+  assert.equal(scrolled.left, 58);
+});
+
+test('Reel floatingControls: updateBtnPos clamps an off-screen anchor', () => {
+  const ctx = loadReelContext();
+  const { Reel } = ctx;
+  Reel.container = { offsetWidth: 56, offsetHeight: 24, style: {} };
+  Reel.activeVideo = {
+    isConnected: true,
+    getBoundingClientRect: () => ({ top: -100, left: -100, width: 10, height: 10 }),
+  };
+  ctx.innerWidth = 375;
+  ctx.innerHeight = 300;
+  ctx.scrollX = 0;
+  ctx.scrollY = 0;
+
+  Reel.updateBtnPos();
+
+  assert.equal(Reel.container.style.top, '8px');
+  assert.equal(Reel.container.style.left, '8px');
 });

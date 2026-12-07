@@ -121,7 +121,6 @@ test('SHARED_DIR_TARGETS covers every app and only lists real shared dirs', () =
   const EXPECTED_TARGETS = {
     'offscreen-runtime': { gesture: 'shared/offscreen-runtime', session: 'src/shared/offscreen-runtime', pacs: 'src/shared/offscreen-runtime' },
     'browser-compat': { pacs: 'src/shared/browser-compat' },
-    'platform-mac': { pacs: 'src/shared/platform-mac' },
     'media-detector': { reel: 'popup/media-detector' },
   };
   for (const [name, byApp] of Object.entries(EXPECTED_TARGETS)) {
@@ -233,11 +232,11 @@ test('copyKitsForApp replaces a stale kit and rejects an unknown app', () => {
     const copied = copyKitsForApp('reel', outDir);
     assert.deepEqual(
       copied.map((entry) => entry.target).sort(),
-      ['popup/foundation-kit', 'popup/popup-kit', 'popup/url-kit', 'shared/toast-kit']
+      ['popup/foundation-kit', 'popup/popup-kit', 'popup/ui-kit', 'popup/url-kit', 'shared/toast-kit']
     );
     assert.ok(!fs.existsSync(path.join(stale, 'stale.js')), 'stale files must not survive the copy');
     assert.ok(fs.existsSync(path.join(outDir, 'popup', 'url-kit', 'index.js')));
-    assert.ok(fs.existsSync(path.join(outDir, 'shared', 'toast-kit', 'toast.css')));
+    assert.ok(fs.existsSync(path.join(outDir, 'shared', 'toast-kit', 'index.js')));
 
     assert.throws(() => copyKitsForApp('nope', outDir), /no entry for app "nope"/);
   } finally {

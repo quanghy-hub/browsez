@@ -10,6 +10,7 @@ if (typeof importScripts === "function") {
     "background.state.js",
     "background.audio-state.js",
     "background.sync-api.js",
+    "shared/sync-core/sync-orchestration.global.js",
     "background.sync.js",
     "background.tabs.js",
     "background.storage.js",
@@ -25,6 +26,7 @@ if (typeof importScripts === "function") {
 const MUTATING_COMMANDS = new Set([
   "addSite",
   "removeSite",
+  "restoreSite",
   "setPacsViewerTabsEnabled",
   "switchProfile",
   "cloudflareVerify",
@@ -71,6 +73,8 @@ async function handleMessage(message, sender) {
       return addSite(message.input);
     case "removeSite":
       return removeSite(message.siteId);
+    case "restoreSite":
+      return restoreSite(message.site, message.index);
     case "getPacsViewerConfig":
       return getPacsViewerConfig(
         message.pageUrl || sender?.url || sender?.tab?.url || "",

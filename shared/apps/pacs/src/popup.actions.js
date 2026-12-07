@@ -135,10 +135,55 @@ async function saveRenamedSession(siteId, slot, name) {
   await renameSession(siteId, slot, name);
 }
 
-async function removeSite(siteId) {
+// Removing a site deletes every session saved for it, so a site with saved
+// sessions needs a second click on the same button; Undo follows either way.
+const REMOVE_CONFIRM_MS = 4000;
+var armedRemove = null;
+
+async function removeSite(siteId, button) {
+  const index = state.sites.findIndex((item) => item.id === siteId);
+  const site = state.sites[index];
+  const saved = site ? site.sessions.filter(sessionHasData).length : 0;
+  if (saved > 0 && button && armedRemove?.siteId !== siteId) {
+    armRemoveSite(siteId, button, saved);
+    return;
+  }
+  disarmRemoveSite();
+  const undo = site ? { site: cloneData(site), index } : null;
   await executeAction(
     async () => ({ state: await send("removeSite", { siteId }) }),
-    "Site removed.",
+    () => ({
+      message: `Removed ${site?.host || "site"}.`,
+      undo: undo
+        ? { label: "Undo", handler: () => undoRemoveSite(undo) }
+        : null,
+    }),
+  );
+}
+
+function armRemoveSite(siteId, button, saved) {
+  disarmRemoveSite();
+  button.textContent = `Delete ${saved} saved session${saved === 1 ? "" : "s"}?`;
+  armedRemove = {
+    siteId,
+    button,
+    timer: setTimeout(disarmRemoveSite, REMOVE_CONFIRM_MS),
+  };
+}
+
+function disarmRemoveSite() {
+  if (!armedRemove) {
+    return;
+  }
+  clearTimeout(armedRemove.timer);
+  armedRemove.button.textContent = "Remove";
+  armedRemove = null;
+}
+
+async function undoRemoveSite(undo) {
+  await executeAction(
+    async () => ({ state: await send("restoreSite", undo) }),
+    "Site restored.",
   );
 }
 

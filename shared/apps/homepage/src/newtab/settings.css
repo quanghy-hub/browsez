@@ -40,7 +40,7 @@
   border: none;
   border-radius: 8px;
   background: rgba(255, 255, 255, 0.06);
-  color: #c9d1d9;
+  color: var(--text);
   font-size: 16px;
   cursor: pointer;
   transition:
@@ -56,7 +56,7 @@
 #setting-icon-size-val {
   display: inline;
   margin-top: 0;
-  color: #8b949e;
+  color: var(--text-muted);
   font-size: 12px;
   font-weight: 500;
   padding: 0;
@@ -71,7 +71,7 @@
   align-items: center;
   gap: 8px;
   margin-bottom: 10px;
-  color: #8b949e;
+  color: var(--text-muted);
   font-size: 12px;
   font-weight: 600;
 }
@@ -87,14 +87,9 @@
   text-align: right;
   border: none;
   border-radius: 8px;
-  background: #0d1117;
-  color: #e6edf3;
+  background: var(--surface);
+  color: var(--text);
   font-size: 14px;
-  outline: none;
-}
-
-.sync-live-row input:focus {
-  box-shadow: 0 0 0 1px #388bfd;
 }
 
 .sync-actions {
@@ -112,7 +107,7 @@
   font-weight: 600;
   cursor: pointer;
   background: rgba(255, 255, 255, 0.06);
-  color: #c9d1d9;
+  color: var(--text);
   transition: background 0.15s;
 }
 
@@ -129,7 +124,7 @@
   margin-top: 8px;
   font-size: 11px;
   min-height: 16px;
-  color: #8b949e;
+  color: var(--text-muted);
 }
 
 .settings-sync-status {
@@ -138,16 +133,16 @@
 }
 
 .sync-status.ok {
-  color: #3fb950;
+  color: var(--success);
 }
 
 .sync-status.err {
-  color: #f85149;
+  color: var(--danger);
 }
 
 #settings-close {
   background: rgba(255, 255, 255, 0.06);
-  color: #8b949e;
+  color: var(--text-muted);
 }
 
 #settings-close:hover {
@@ -168,7 +163,7 @@
 /* ===== Segmented Control ===== */
 .segmented-control {
   display: flex;
-  background: #0d1117;
+  background: var(--surface);
   border-radius: 8px;
   padding: 2px;
   border: 1px solid rgba(255, 255, 255, 0.08);
@@ -178,6 +173,7 @@
 }
 
 .segment-option {
+  position: relative;
   flex: 1;
   text-align: center;
   margin-bottom: 0 !important;
@@ -186,8 +182,18 @@
   user-select: none;
 }
 
+/* Visually hidden, not display:none: the radios stay in the tab order and keep
+   their native arrow-key navigation. feedback.css uses the same clip recipe. */
 .segment-option input[type='radio'] {
-  display: none !important;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .segment-option span {
@@ -195,18 +201,24 @@
   padding: 6px 12px;
   border-radius: 6px;
   font-size: 13px;
-  color: #8b949e;
+  color: var(--text-muted);
   transition: all 0.15s ease;
 }
 
+/* The radio is clipped, so its focus ring is drawn on the visible label. */
+.segment-option input[type='radio']:focus-visible + span {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .segment-option input[type='radio']:checked + span {
-  background: #1f6feb;
+  background: var(--accent-strong);
   color: #ffffff;
   box-shadow: 0 2px 6px rgba(31, 111, 235, 0.28);
 }
 
 .segment-option:hover span {
-  color: #e6edf3;
+  color: var(--text);
 }
 
 /* ===== Android: the settings panel fits small screens ===== */
@@ -230,7 +242,7 @@ html.is-android .settings-modal {
 
 .favicon-perm-hint {
   font-size: 11px;
-  color: #8b949e;
+  color: var(--text-muted);
   margin-top: 6px;
   line-height: 1.4;
 }

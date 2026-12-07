@@ -15,6 +15,19 @@ import { createFaviconSourcePicker } from './favicon-source-picker.js';
 // every partial host name to Google). Wait until typing pauses.
 export const FAVICON_PREVIEW_DEBOUNCE_MS = 300;
 
+/**
+ * Keys inside the modal fields. Enter saves; Escape is deliberately not
+ * stopped, so it bubbles to the document handler that closes the topmost layer
+ * (the modal) instead of being swallowed by the field.
+ */
+export function handleFieldKeydown(event, onSave) {
+  if (event.key === 'Escape') return;
+  event.stopPropagation();
+  if (event.key !== 'Enter' || event.isComposing) return;
+  event.preventDefault();
+  onSave();
+}
+
 export function createModalController({
   dom,
   deleteGroup,
@@ -334,12 +347,7 @@ export function createModalController({
   });
 
   [inputUrl, inputName, inputGroupName, inputGroup].forEach((el) => {
-    el.addEventListener('keydown', (e) => {
-      e.stopPropagation();
-      if (e.key !== 'Enter' || e.isComposing) return;
-      e.preventDefault();
-      modalSave.click();
-    });
+    el.addEventListener('keydown', (e) => handleFieldKeydown(e, () => modalSave.click()));
   });
 
   inputUrl.addEventListener('blur', () => {

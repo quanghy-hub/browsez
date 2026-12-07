@@ -129,8 +129,16 @@
             const cellHeight = parseFloat(panelStyle.gridAutoRows || '30') || 30;
             const reservedTop = 12;
             const reservedBottom = 68;
-            const availableHeight = Math.max(cellHeight, ctx.box.clientHeight - reservedTop - reservedBottom);
-            const rows = Math.max(1, Math.min(itemCount, Math.floor((availableHeight + rowGap) / (cellHeight + rowGap))));
+            const boxWidth = ctx.box.clientWidth || 200;
+            const boxHeight = ctx.box.clientHeight || cellHeight;
+            const availableHeight = Math.max(cellHeight, boxHeight - reservedTop - reservedBottom);
+            const rowsByHeight = Math.max(1, Math.min(itemCount, Math.floor((availableHeight + rowGap) / (cellHeight + rowGap))));
+            // Cap the columns to the box width so the right-most buttons are never clipped by
+            // the player's overflow: hidden; if that needs more rows, use them (2 rows at 120px).
+            const maxColumns = Math.max(1, Math.floor((boxWidth - 8 + rowGap) / (cellHeight + rowGap)));
+            const rowsForWidth = Math.ceil(itemCount / maxColumns);
+            const maxRows = Math.max(1, Math.floor((boxHeight - reservedTop + rowGap) / (cellHeight + rowGap)));
+            const rows = Math.max(1, Math.min(itemCount, Math.min(maxRows, Math.max(rowsByHeight, rowsForWidth))));
 
             panel.style.gridAutoFlow = 'column';
             panel.style.gridTemplateRows = `repeat(${rows}, ${cellHeight}px)`;

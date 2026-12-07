@@ -62,12 +62,13 @@
                 return;
             }
             items.forEach((entry) => {
-                const item = el('div', `fvp-menu-item${entry.active ? ' active' : ''}`);
-                item.append(elHtml('span', 'fvp-menu-icon', menuVideoIcon), el('span', '', entry.label));
-                item.onclick = () => {
+                const item = el('button', `fvp-menu-item${entry.active ? ' active' : ''}`);
+                item.type = 'button';
+                item.append(elHtml('span', 'fvp-menu-icon', menuVideoIcon), el('span', 'fvp-menu-label', entry.label));
+                item.addEventListener('click', () => {
                     entry.onSelect();
                     ctx.menuRef.hide();
-                };
+                });
                 menu.appendChild(item);
             });
         };

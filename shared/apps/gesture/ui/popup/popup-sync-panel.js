@@ -55,14 +55,15 @@
         profile: profileMobile.checked ? 'mobile' : 'macbook'
     });
 
+    // The markup's checked radio is the platform default (mobile build: Mobile).
+    const defaultProfile = profileMobile?.defaultChecked ? 'mobile' : 'macbook';
+
     const renderSyncSettings = (settings) => {
         backupWorkerUrl.value = settings.workerUrl || cloudflareSync.DEFAULT_WORKER_URL;
         backupApiCode.value = settings.apiCode || '';
-        if (settings.profile === 'mobile') {
-            profileMobile.checked = true;
-        } else {
-            profileMacbook.checked = true;
-        }
+        const profile = settings.profile === 'mobile' || settings.profile === 'macbook' ? settings.profile : defaultProfile;
+        profileMobile.checked = profile === 'mobile';
+        profileMacbook.checked = profile !== 'mobile';
     };
 
     const saveSyncSettingsFromControls = async (patch = {}) => {

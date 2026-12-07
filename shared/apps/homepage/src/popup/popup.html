@@ -3,14 +3,16 @@
   <head>
     <meta charset="UTF-8" />
     <title>Homepage</title>
+    <!-- Shared UI kit: tokens first, then base. This popup has no primitive of its own. -->
+    <link rel="stylesheet" href="../shared/ui-kit/tokens.css" />
+    <link rel="stylesheet" href="../shared/ui-kit/base.css" />
     <style>
+      /* Layout only: surface, text colour, font and size come from the kit. */
       body {
-        margin: 0;
         min-width: 180px;
-        font-family: system-ui, sans-serif;
-        font-size: 13px;
-        color: #444;
         padding: 12px 14px;
+        font-size: var(--text-lg);
+        color: var(--text-muted);
       }
     </style>
   </head>

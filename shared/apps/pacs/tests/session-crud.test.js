@@ -12,6 +12,7 @@ const sessionSources = [
   "src/background.tabs.js",
   "src/background.sites.js",
   "src/background.storage.js",
+  "src/shared/sync-core/sync-orchestration.global.js",
   "src/background.sync.js",
 ]
   .map((path) => fs.readFileSync(path, "utf8"))
@@ -55,6 +56,22 @@ test("removeSite removes a configured site", async () => {
 
   state = await harness.call(`removeSite('${siteId}')`);
   assert.equal(state.sites.length, 0);
+});
+
+test("restoreSite puts a removed site back at its old index", async () => {
+  const harness = createSessionHarness();
+  const added = await harness.call("addSite('https://example.com')");
+
+  let state = await harness.call(`removeSite('${added.site.id}')`);
+  assert.equal(state.sites.length, 0);
+
+  state = await harness.call(`restoreSite(${JSON.stringify(added.site)}, 0)`);
+  assert.equal(state.sites.length, 1);
+  assert.equal(state.sites[0].host, "example.com");
+
+  // Undo twice must not duplicate the site.
+  state = await harness.call(`restoreSite(${JSON.stringify(added.site)}, 0)`);
+  assert.equal(state.sites.length, 1);
 });
 
 test("switchProfile switches profiles and isolates site states", async () => {

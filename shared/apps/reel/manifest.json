@@ -53,7 +53,6 @@
         "content/index.js"
       ],
       "css": [
-        "shared/toast-kit/toast.css",
         "content/ui.css"
       ],
       "run_at": "document_end"

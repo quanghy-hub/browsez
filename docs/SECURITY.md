@@ -151,5 +151,5 @@ Các key này nằm trong config `gesture` và bị đẩy lên cloud dạng pla
 
 - `shared/apps/gesture/tests/privilege-guards.test.js`: `isTrusted`, top-frame, `data:` download, Worker URL http, page-api, OCR SSRF và redirect nội bộ.
 - `shared/worker/tests/worker.test.mjs` và `shared/worker/tests/hardening.test.mjs`: xác thực, rate limit, CAS, backup chỉ đọc.
-- `shared/apps/session/tests/sync-crypto.test.js`, `shared/apps/pacs/tests/sync-crypto.test.js`: envelope `enc:v4`, AAD.
+- `shared/tests/sync-crypto-*.test.mjs`: envelope `enc:v4`, AAD, passphrase adoption.
 - `shared/apps/reel/tests/test_native_host_hardening.py`: quyền file cookie, lọc hostname.

@@ -34,7 +34,7 @@
 .gesture-google-search-panel {
     position: fixed;
     z-index: 2147483645;
-    padding: 10px;
+    padding: var(--space-4, 10px);
     border-radius: 12px;
     background: #1a1a1a;
     box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
@@ -58,26 +58,26 @@
 
 .gesture-google-search-panel .grid {
     display: grid;
-    grid-template-columns: repeat(6, 32px);
-    gap: 4px;
+    grid-template-columns: repeat(6, 40px);
+    gap: var(--space-1, 4px);
 }
 
 .gesture-google-search-panel .header {
     grid-column: 1 / -1;
-    padding: 4px 2px 2px;
+    padding: var(--space-1, 4px) 2px 2px;
     color: #9aa0a6;
-    font-size: 10px;
+    font-size: var(--text-xs, 10px);
     font-weight: 600;
 }
 
 .gesture-google-search-panel .cell {
-    width: 32px;
-    height: 28px;
+    width: 40px;
+    height: 36px;
     border: none;
-    border-radius: 6px;
+    border-radius: var(--radius-sm, 6px);
     background: #2a2a2a;
     color: #e8eaed;
-    font-size: 11px;
+    font-size: var(--text-sm, 11px);
     font-weight: 500;
     cursor: pointer;
     transition: background 0.2s;
@@ -86,4 +86,11 @@
 .gesture-google-search-panel .cell:hover {
     background: #4285f4;
     color: #fff;
+}
+
+/* shortcut: base.css is not injected into host pages, so the kit focus ring lives here. */
+.gesture-google-search-trigger:focus-visible,
+.gesture-google-search-panel :focus-visible {
+    outline: 2px solid var(--accent, #4285f4);
+    outline-offset: 2px;
 }

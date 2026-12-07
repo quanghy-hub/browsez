@@ -10,6 +10,7 @@ if (typeof importScripts === "function") {
     "background.state.js",
     "background.audio-state.js",
     "background.sync-api.js",
+    "shared/sync-core/sync-orchestration.global.js",
     "background.sync.js",
     "background.tabs.js",
     "background.cookies.js",

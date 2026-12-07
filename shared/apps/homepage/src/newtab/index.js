@@ -2,7 +2,9 @@ import { autoTitle, isHttpUrl } from '../shared/utils/link-utils.js';
 import { getDomRefs } from './dom.js';
 import { bindDragDrop } from './drag-drop.js';
 import { bindEditModeActivation } from './edit-mode.js';
+import { describeFocus, restoreFocus } from './focus-restore.js';
 import { createHomeRenderer } from './home-renderer.js';
+import { closeTopmostLayer } from './layers.js';
 import { createModalController } from './modal-controller.js';
 import { isAndroid, isFirefox } from './platform.js';
 import { resolveRecentPage } from './recent-page.js';
@@ -133,7 +135,11 @@ import { createUndoBar } from './undo-bar.js';
 
   /* ========== RENDERING ========== */
   function render() {
+    // The grids are rebuilt, not patched: remember the focused link / group and
+    // focus its replacement afterwards instead of dropping focus to <body>.
+    const focused = describeFocus(document.activeElement);
     homeRenderer.render();
+    restoreFocus(focused);
   }
 
   function setQuickActionStatus(message, type = '') {
@@ -205,7 +211,11 @@ import { createUndoBar } from './undo-bar.js';
   function deleteLinkWithUndo(linkId) {
     const removed = store.deleteLink(linkId);
     if (!removed) return;
-    undoBar.show(`Deleted “${removed.title || removed.url}”`, () => store.restoreLink(removed));
+    undoBar.show(`Deleted “${removed.title || removed.url}”`, () => {
+      store.restoreLink(removed);
+      // The undo button is gone with the bar: put focus back on the restored link.
+      focusAfterRender(`.link-item[data-id="${CSS.escape(removed._id)}"]`);
+    });
   }
 
   function deleteGroupWithUndo(groupName) {
@@ -214,7 +224,13 @@ import { createUndoBar } from './undo-bar.js';
     const count = removed.links.length;
     undoBar.show(
       `Deleted group “${removed.name}”${count ? ` and ${count} link${count === 1 ? '' : 's'}` : ''}`,
-      () => store.restoreGroup(removed)
+      () => {
+        store.restoreGroup(removed);
+        const name = CSS.escape(removed.name);
+        focusAfterRender(
+          `.pinned-group-header[data-group-name="${name}"], #group-tabs .tab[data-group-name="${name}"]`
+        );
+      }
     );
   }
 
@@ -403,9 +419,15 @@ import { createUndoBar } from './undo-bar.js';
     }
 
     if (e.key === 'Escape') {
-      modalController.closeModal();
-      settingsController.close();
-      exitEditMode();
+      // One Escape closes one layer: the modal, else Settings, else edit mode.
+      closeTopmostLayer({
+        isModalOpen: () => modalController.isOpen(),
+        isSettingsOpen: () => settingsController.isOpen(),
+        isEditMode: () => store.isEditMode,
+        closeModal: () => modalController.closeModal(),
+        closeSettings: () => settingsController.close(),
+        exitEditMode
+      });
       return;
     }
 

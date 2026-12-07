@@ -146,7 +146,16 @@ const ISOLATED_FILES = [
 
 const MAIN_FILES = ['content/video-floating/page-api.js'];
 
-const CSS_FILES = ['content/video-floating/styles.css', 'content/google-search/styles.css'];
+// Content CSS is injected into arbitrary pages, so the UI kit is scoped to our own overlay
+// roots instead of leaking :root tokens (and color-scheme) into the host page. base.css is
+// intentionally not bundled: its global reset would repaint every site.
+const CONTENT_CSS_SCOPE =
+    '#fvp-master-icon, #fvp-menu, #fvp-container, .gesture-google-search-trigger, .gesture-google-search-panel';
+const CSS_FILES = [
+    { path: 'shared/ui-kit/tokens.css', scope: CONTENT_CSS_SCOPE },
+    'content/video-floating/styles.css',
+    'content/google-search/styles.css'
+];
 
 /**
  * Đọc danh sách import của service worker từ background/imports.js
@@ -230,14 +239,19 @@ function buildCssBundle(fileList, outputFileName) {
 
     contents.push(`/**\n * Gesture Extension CSS Bundle: ${outputFileName}\n * Generated: ${BUILD_TIME}\n */\n`);
 
-    for (const relativePath of fileList) {
+    for (const entry of fileList) {
+        const relativePath = typeof entry === 'string' ? entry : entry.path;
+        const scope = typeof entry === 'string' ? '' : entry.scope;
         const absolutePath = path.join(ROOT_DIR, relativePath);
         if (!fs.existsSync(absolutePath)) {
             throw new Error(`Source CSS missing: ${relativePath}`);
         }
-        const fileCode = fs.readFileSync(absolutePath, 'utf8');
-        contents.push(`/* --- Source: ${relativePath} --- */`);
-        contents.push(fileCode.trim());
+        let fileCode = fs.readFileSync(absolutePath, 'utf8').trim();
+        if (scope) {
+            fileCode = fileCode.replace(/^(\s*):root\b/gm, `$1:where(${scope})`);
+        }
+        contents.push(`/* --- Source: ${relativePath}${scope ? ' (scoped)' : ''} --- */`);
+        contents.push(fileCode);
         contents.push('\n');
     }
 

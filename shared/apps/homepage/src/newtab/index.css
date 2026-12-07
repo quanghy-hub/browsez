@@ -1,22 +1,45 @@
-/* ===== Reset & Base ===== */
+/* ===== Reset & Base =====
+ * base.css resets box-sizing and margin; the app only still zeroes padding.
+ */
 *,
 *::before,
 *::after {
-  box-sizing: border-box;
-  margin: 0;
   padding: 0;
+}
+
+/* ── UI kit colour hooks ─────────────────────────────────────────────────
+ * The GitHub palette this page grew on, re-pointed at the kit's semantic
+ * tokens (shared/ui-kit/README.md → "Per-app colour hook"). tokens.css reads
+ * --app-<token> for every colour, so the look stays the same while the kit
+ * keeps owning light/dark.
+ */
+:root {
+  --app-surface: #0d1117;
+  --app-surface-raised: #161b22;
+  --app-surface-hover: rgba(255, 255, 255, 0.08);
+  --app-border: #30363d;
+  --app-border-strong: #484f58;
+  --app-text: #e6edf3;
+  --app-text-muted: #8b949e;
+  --app-text-faint: #6e7681;
+  --app-accent: #58a6ff;
+  --app-accent-strong: #1f6feb;
+  --app-success: #3fb950;
+  --app-danger: #f85149;
+  --app-shadow-1: 0 12px 40px rgba(0, 0, 0, 0.5);
+
+  /* App-only shades the kit has no semantic token for yet. */
+  --home-tab-selected: #1c2333;
+  --home-tab-hover: #9aa3ae;
+  --home-undo-surface: #1c2128;
+  --home-drag-surface: #263545;
 }
 
 html,
 body {
   min-height: 100%;
-  font-family:
-    'Segoe UI',
-    system-ui,
-    -apple-system,
-    sans-serif;
-  background: #0d1117;
-  color: #e6edf3;
+  background: var(--surface);
+  color: var(--text);
   overflow-x: hidden;
   overflow-y: auto;
   user-select: none;
@@ -40,7 +63,8 @@ body {
 }
 
 body.edit-mode {
-  background: radial-gradient(circle at top, rgba(31, 111, 235, 0.12), transparent 32%), #0d1117;
+  background:
+    radial-gradient(circle at top, rgba(31, 111, 235, 0.12), transparent 32%), var(--surface);
 }
 
 body.app-loading #main-container,
@@ -86,6 +110,8 @@ body:not(.app-loading) #loading-shell {
 .shell-tab {
   display: block;
   background: rgba(255, 255, 255, 0.06);
+  /* base.css stops this pulse under prefers-reduced-motion (animation-duration
+     and iteration-count are overridden globally), so no local opt-out is needed. */
   animation: shellPulse 1.1s ease-in-out infinite alternate;
 }
 
@@ -153,7 +179,7 @@ body:not(.app-loading) #loading-shell {
   height: 24px;
   padding: 0 8px;
   background: transparent;
-  color: #8b949e;
+  color: var(--text-muted);
   font-size: 18px;
   font-weight: 600;
   line-height: 1;
@@ -162,36 +188,28 @@ body:not(.app-loading) #loading-shell {
 }
 
 .quick-action-btn:hover {
-  color: #e6edf3;
+  color: var(--text);
 }
 
 body.edit-mode .quick-action-btn {
-  color: #58a6ff;
+  color: var(--accent);
 }
 
 .quick-action-status {
   display: none;
   text-align: left;
   font-size: 11px;
-  color: #8b949e;
-}
-
-.pinned-group-row {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0;
-  width: 100%;
+  color: var(--text-muted);
 }
 
 .quick-action-status.ok {
   display: block;
-  color: #3fb950;
+  color: var(--success);
 }
 
 .quick-action-status.err {
   display: block;
-  color: #f85149;
+  color: var(--danger);
 }
 
 /* ===== Links Grid ===== */
@@ -251,7 +269,7 @@ body.edit-mode .pinned-group-header {
   background: rgba(255, 255, 255, 0.04);
   font-size: 18px;
   font-weight: 700;
-  color: #58a6ff;
+  color: var(--accent);
 }
 
 .link-item:hover .icon-wrap {
@@ -268,7 +286,7 @@ body.edit-mode .pinned-group-header {
 .link-item .icon-label {
   margin-top: 4px;
   font-size: 10px;
-  color: #8b949e;
+  color: var(--text-muted);
   text-align: center;
   width: 100%;
   overflow: hidden;
@@ -308,7 +326,7 @@ body.edit-mode .link-edit-badge {
 }
 
 .link-item.drag-over .icon-wrap {
-  background: #263545;
+  background: var(--home-drag-surface);
   transform: scale(1.1);
 }
 
@@ -327,7 +345,7 @@ body.edit-mode .link-edit-badge {
   border-radius: 16px;
   border: none;
   background: transparent;
-  color: #8b949e;
+  color: var(--text-muted);
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
@@ -336,17 +354,17 @@ body.edit-mode .link-edit-badge {
 }
 
 #group-tabs .tab:hover {
-  color: #9aa3ae;
+  color: var(--home-tab-hover);
 }
 
 #group-tabs .tab.active {
-  background: #1c2333;
-  color: #e6edf3;
+  background: var(--home-tab-selected);
+  color: var(--text);
 }
 
 body.edit-mode #group-tabs .tab,
 body.edit-mode .pinned-group-header {
-  color: #9ecbff;
+  color: var(--accent);
 }
 
 body.edit-mode #group-tabs .tab,
@@ -375,14 +393,14 @@ body.edit-mode .pinned-group-header:active {
 .pinned-group-header.dragging-group-header {
   opacity: 0.4;
   transform: scale(0.95);
-  border: 1px dashed #58a6ff !important;
+  border: 1px dashed var(--accent) !important;
 }
 
 #group-tabs .tab.drag-over,
 .pinned-group-header.drag-over {
   background: rgba(88, 166, 255, 0.15) !important;
-  border-color: #58a6ff !important;
-  color: #fff !important;
+  border-color: var(--accent) !important;
+  color: var(--text) !important;
   transform: scale(1.08);
 }
 
@@ -390,7 +408,7 @@ body.edit-mode .pinned-group-header:active {
   padding: 5px 12px !important;
   border-radius: 16px;
   border: 1px dashed rgba(88, 166, 255, 0.45) !important;
-  color: #58a6ff !important;
+  color: var(--accent) !important;
   min-width: 34px;
 }
 
@@ -411,7 +429,7 @@ body.edit-mode .pinned-group-header:active {
   border-radius: 50%;
   border: none;
   background: rgba(255, 255, 255, 0.06);
-  color: #8b949e;
+  color: var(--text-muted);
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -425,13 +443,13 @@ body.edit-mode .pinned-group-header:active {
 
 #edit-mode-btn:hover,
 #settings-btn:hover {
-  color: #e6edf3;
+  color: var(--text);
   background: rgba(255, 255, 255, 0.1);
 }
 
 body.edit-mode #edit-mode-btn {
   background: rgba(88, 166, 255, 0.25);
-  color: #58a6ff;
+  color: var(--accent);
   box-shadow: 0 0 12px rgba(88, 166, 255, 0.4);
 }
 
@@ -464,16 +482,7 @@ body.edit-mode #edit-mode-btn {
   border-radius: 3px;
 }
 
-/* Keyboard focus (edit-mode reordering, tabs, dialogs) */
-.link-item:focus-visible,
-#group-tabs .tab:focus-visible,
-.pinned-group-header:focus-visible,
-.quick-action-btn:focus-visible,
-#edit-mode-btn:focus-visible,
-#settings-btn:focus-visible {
-  outline: 2px solid #58a6ff;
-  outline-offset: 2px;
-}
+/* Keyboard focus everywhere is base.css's single :focus-visible ring. */
 
 /* Undo bar for one-click deletes */
 .undo-bar {
@@ -488,9 +497,9 @@ body.edit-mode #edit-mode-btn {
   max-width: calc(100vw - 32px);
   padding: 8px 8px 8px 16px;
   border-radius: 10px;
-  background: #1c2128;
-  border: 1px solid #30363d;
-  color: #e6edf3;
+  background: var(--home-undo-surface);
+  border: 1px solid var(--border);
+  color: var(--text);
   font-size: 13px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
 }
@@ -506,16 +515,11 @@ body.edit-mode #edit-mode-btn {
   padding: 6px 12px;
   border: none;
   border-radius: 6px;
-  background: #1f6feb;
+  background: var(--accent-strong);
   color: #fff;
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
-}
-
-.undo-bar-btn:focus-visible {
-  outline: 2px solid #58a6ff;
-  outline-offset: 2px;
 }
 
 /* ===== Android (Quetta, Kiwi, Lemur…): safe areas and touch targets ===== */

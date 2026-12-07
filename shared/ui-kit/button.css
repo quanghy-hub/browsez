@@ -1,0 +1,101 @@
+/**
+ * browsez UI kit — layer 3: button primitive.
+ *
+ * Backed by the native <button>. Variants are `data-variant` on that same
+ * element: primary | secondary | danger | icon. No wrapper divs, no JS.
+ *
+ * Requires tokens.css + base.css.
+ */
+
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 28px;
+  padding: var(--space-2) var(--space-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text);
+  font-size: var(--text-md);
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background-color var(--duration-fast) var(--ease),
+    border-color var(--duration-fast) var(--ease),
+    color var(--duration-fast) var(--ease);
+}
+
+button:hover:not(:disabled):not([aria-disabled='true']) {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+}
+
+button:active:not(:disabled):not([aria-disabled='true']) {
+  transform: translateY(1px);
+}
+
+button:disabled,
+button[aria-disabled='true'] {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+/* primary — the one accented action per surface. */
+button[data-variant='primary'] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+button[data-variant='primary']:hover:not(:disabled):not([aria-disabled='true']) {
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+}
+
+/* secondary — the default look, named so markup can say what it means. */
+button[data-variant='secondary'] {
+  background: var(--surface-raised);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+/* danger — destructive action; outline only, never a filled red button. */
+button[data-variant='danger'] {
+  background: var(--surface-raised);
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+button[data-variant='danger']:hover:not(:disabled):not([aria-disabled='true']) {
+  background: color-mix(in srgb, var(--danger) 15%, transparent);
+  border-color: var(--danger);
+}
+
+/* icon — square, borderless, for a glyph or an <svg> child. */
+button[data-variant='icon'] {
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-muted);
+}
+
+button[data-variant='icon']:hover:not(:disabled):not([aria-disabled='true']) {
+  background: var(--surface-hover);
+  border-color: transparent;
+  color: var(--text);
+}
+
+/* A touch target wins over the 28px icon/compact box ([data-tap] min-size). */
+button[data-variant='icon'][data-tap] {
+  width: auto;
+  height: auto;
+}

@@ -1,0 +1,92 @@
+/* Mobile-only popup sizing on top of shared popup.css: touch targets, safe areas, full height. */
+
+body {
+    min-width: 320px;
+    width: 100%;
+    max-width: 100vw;
+    padding-bottom: max(12px, env(safe-area-inset-bottom, 12px));
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.popup {
+    max-height: 100vh;
+    -webkit-overflow-scrolling: touch;
+}
+
+select,
+input[type='number'],
+input[type='text'],
+input[type='url'],
+input[type='password'],
+input[type='color'] {
+    height: 34px;
+    padding: 6px 10px;
+    touch-action: manipulation;
+}
+
+input[type='checkbox'] {
+    width: 18px;
+    height: 18px;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+button {
+    padding: 10px 14px;
+    touch-action: manipulation;
+}
+
+button.inline-button {
+    padding: 6px 12px;
+    min-height: 34px;
+}
+
+/* 44px tap floor from base.css [data-tap], re-asserted over the desktop reset in popup.css. */
+[data-tap] {
+    min-width: 44px;
+    min-height: 44px;
+}
+
+/* Same specificity as button.inline-button, later file wins. */
+button[data-tap] {
+    min-height: 44px;
+}
+
+/* popup.css pins the header checkbox at 15px; the tap floor must win in this build. */
+.card-title-actions input[type='checkbox'],
+.host-blacklist-row input[type='checkbox'] {
+    width: 44px;
+    height: 44px;
+}
+
+.card-title-actions {
+    width: 96px;
+    height: 44px;
+    flex: 0 0 96px;
+}
+
+.drag-handle {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+}
+
+/* The provider tile itself is the tap target; keep its checkbox a corner glyph. */
+.provider-tile input[type='checkbox'] {
+    width: 14px;
+    height: 14px;
+    min-width: 14px;
+    min-height: 14px;
+}
+
+/* Give the 44px row toggles their own column instead of overlapping the value field. */
+.table {
+    grid-template-columns: 88px 68px minmax(0, 1fr) minmax(0, 1fr) 44px;
+    column-gap: 6px;
+}
+
+.table-api-services {
+    grid-template-columns: 88px 68px minmax(0, 1.7fr) minmax(0, 0.3fr) 44px;
+    column-gap: 6px;
+}

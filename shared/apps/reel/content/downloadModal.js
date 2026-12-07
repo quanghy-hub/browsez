@@ -30,10 +30,9 @@ Reel.renderDownloadModal = function (
   Reel.closeDownloadModal();
   const { host, root } = Reel.createDownloadModalRoot();
 
-  const overlay = Reel.createElement("div", {
-    id: "tenzaa-download-modal-overlay",
-  });
-  const modal = Reel.createElement("div", { id: "tenzaa-download-modal" });
+  // Native <dialog>: showModal() gives Esc, the focus trap and an inert page,
+  // and ::backdrop replaces the hand-rolled overlay.
+  const modal = Reel.createElement("dialog", { id: "tenzaa-download-modal" });
   modal.appendChild(Reel.createModalHeader(info));
 
   const { toolSelect, resField, resSelect, toolHint } =
@@ -52,7 +51,6 @@ Reel.renderDownloadModal = function (
   modal.appendChild(advanced.grid);
   modal.appendChild(
     Reel.createModalButtons({
-      overlay,
       url,
       toolSelect,
       resSelect,
@@ -71,13 +69,19 @@ Reel.renderDownloadModal = function (
   };
   toolSelect.onchange();
 
-  overlay.addEventListener("click", (event) => {
-    if (event.isTrusted && event.target === overlay) Reel.closeDownloadModal();
+  // A trusted click on the backdrop (the dialog itself, outside its content)
+  // closes it; Esc and the Cancel button are handled by the dialog.
+  modal.addEventListener("click", (event) => {
+    if (event.isTrusted && event.target === modal) Reel.closeDownloadModal();
   });
-  overlay.appendChild(modal);
-  root.appendChild(overlay);
+  modal.addEventListener("close", () => {
+    if (Reel.downloadModalHost === host) Reel.closeDownloadModal();
+  });
+  root.appendChild(modal);
   (document.body || document.documentElement).appendChild(host);
   Reel.downloadModalHost = host;
+  Reel.hideActions?.();
+  modal.showModal();
 };
 
 Reel.createModalHeader = function (info) {

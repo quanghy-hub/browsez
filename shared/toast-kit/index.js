@@ -41,7 +41,7 @@ const TOAST_CSS = `
   line-height: 1.4;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28), 0 0 0 0.5px rgba(255, 255, 255, 0.12);
   transition: opacity 0.2s cubic-bezier(0.16, 1, 0.3, 1), transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-  max-width: 380px;
+  max-width: min(380px, calc(100vw - 16px));
   word-break: break-word;
 }
 .browsez-toast.cursor-mode {
@@ -64,7 +64,12 @@ const TOAST_CSS = `
   opacity: 0.6;
   font-size: 13px;
   padding: 2px 4px;
+  border: 0;
   border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  line-height: 1;
   user-select: none;
 }
 .browsez-toast-close:hover {
@@ -120,6 +125,8 @@ export function showToast(message, options = {}) {
 
     const toast = doc.createElement('div');
     toast.className = `browsez-toast cursor-mode type-${type}`;
+    toast.setAttribute('role', 'status');
+    toast.setAttribute('aria-live', 'polite');
     toast.textContent = message;
     doc.documentElement.appendChild(toast);
 
@@ -169,6 +176,8 @@ export function showToast(message, options = {}) {
 
   const toast = doc.createElement('div');
   toast.className = `browsez-toast type-${type}`;
+  toast.setAttribute('role', 'status');
+  toast.setAttribute('aria-live', 'polite');
 
   const msgSpan = doc.createElement('span');
   msgSpan.textContent = message;
@@ -176,8 +185,10 @@ export function showToast(message, options = {}) {
 
   const isClosable = options.closable ?? true;
   if (isClosable) {
-    const closeBtn = doc.createElement('span');
+    const closeBtn = doc.createElement('button');
+    closeBtn.type = 'button';
     closeBtn.className = 'browsez-toast-close';
+    closeBtn.setAttribute('aria-label', 'Close');
     closeBtn.textContent = '✕';
     closeBtn.onclick = () => dismiss();
     toast.appendChild(closeBtn);

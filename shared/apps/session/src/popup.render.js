@@ -2,6 +2,7 @@ function render() {
   mainView.hidden = settingsOpen;
   settingsView.hidden = !settingsOpen;
   toggleSettings.classList.toggle("active", settingsOpen);
+  toggleSettings.setAttribute("aria-expanded", String(settingsOpen));
   renderMainView();
   renderSettingsView();
 }

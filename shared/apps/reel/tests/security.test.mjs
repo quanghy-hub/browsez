@@ -108,26 +108,51 @@ function loadModalContext() {
   return { Reel: sandbox.Reel, attachModes, body };
 }
 
-test('download modal: rendered in a closed shadow root', () => {
+test('download modal: rendered in a closed shadow root as a native dialog', () => {
   const { Reel, attachModes, body } = loadModalContext();
+  const shown = [];
   Reel.createToolAndResolutionFields = () => {
-    const select = { parentElement: {}, options: [], onchange: null };
-    return { toolSelect: select, resField: {}, resSelect: select, toolHint: {} };
+    const select = { parentElement: {}, options: [], onchange: null, value: 'ytdlp' };
+    return { toolSelect: select, resField: { style: {} }, resSelect: select, toolHint: { textContent: '' } };
   };
   Reel.createModalHeader = () => ({});
   Reel.createSaveField = () => ({ saveField: {}, saveSelect: {} });
   Reel.createTextField = () => ({});
-  Reel.createAdvancedFields = () => ({ grid: {} });
+  Reel.createAdvancedFields = () => ({
+    grid: {},
+    itemLimitInput: {},
+    threadCountInput: {},
+    subtitleLanguageInput: {},
+  });
   Reel.createModalButtons = () => ({});
-  Reel.createElement = (tag) => body.appendChild({ tag, appendChild() {}, addEventListener() {}, style: {} });
+  Reel.createElement = (tag) =>
+    body.appendChild({
+      tag,
+      appendChild() {},
+      addEventListener() {},
+      style: {},
+      showModal() {
+        shown.push(tag);
+      },
+    });
   Reel.getDownloaderHint = () => '';
-  try {
-    Reel.renderDownloadModal('https://example.com/v', { resolutions: [] });
-  } catch {
-    // The stubs are minimal; only the shadow-root creation matters here.
-  }
+
+  Reel.renderDownloadModal('https://example.com/v', { resolutions: [] });
+
   assert.deepEqual(attachModes, ['closed']);
+  assert.deepEqual(shown, ['dialog']);
   assert.ok(Reel.MODAL_CSS.includes('#tenzaa-download-modal'));
+});
+
+test('download modal: shell is viewport-safe and keeps a visible focus ring', () => {
+  const { Reel } = loadModalContext();
+  assert.match(Reel.MODAL_CSS, /dialog#tenzaa-download-modal/);
+  assert.match(Reel.MODAL_CSS, /width: min\(440px, calc\(100vw - 32px\)\)/);
+  assert.match(Reel.MODAL_CSS, /max-height: calc\(100dvh - 32px\)/);
+  assert.match(Reel.MODAL_CSS, /overflow-y: auto/);
+  assert.match(Reel.MODAL_CSS, /::backdrop/);
+  assert.match(Reel.MODAL_CSS, /:focus-visible/);
+  assert.doesNotMatch(Reel.MODAL_CSS, /rgba\(255, 255, 255, 0\.45\)/);
 });
 
 test('download modal: buttons ignore synthetic (untrusted) clicks', () => {

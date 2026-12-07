@@ -1,0 +1,127 @@
+/**
+ * Session/PACS popup palette and shared popup skin.
+ *
+ * One copy for both popups: they used to carry byte-identical shared.css files.
+ * The palette is expressed through the ui-kit --app-* hooks, so popup.css keeps
+ * its --bg/--panel/--muted names while shared/ui-kit/tokens.css stays the only
+ * file that defines a colour. Load after tokens.css + base.css.
+ */
+
+:root {
+  /* Light is the popup default; the dark block re-points the same hooks. */
+  --app-surface: #f7f8fa;
+  --app-surface-raised: #ffffff;
+  --app-text: #15191f;
+  --app-text-muted: #657083;
+  --app-border: #d7dce4;
+  --app-accent: #1769e0;
+  --app-accent-strong: #0f55ba;
+  --app-danger: #c92626;
+  --app-success: #147647;
+
+  /* App-local names kept for popup.css; each one reads a kit token. */
+  --bg: var(--surface);
+  --panel: var(--surface-raised);
+  --muted: var(--text-muted);
+  --ok: var(--success);
+  --ok-bg: color-mix(in srgb, var(--success) 15%, transparent);
+  --danger-bg: color-mix(in srgb, var(--danger) 15%, transparent);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --app-surface: #1c1c1e;
+    --app-surface-raised: rgba(44, 44, 46, 0.75);
+    --app-text: #ffffff;
+    --app-text-muted: rgba(235, 235, 245, 0.6);
+    --app-border: rgba(255, 255, 255, 0.12);
+    --app-accent: #0a84ff;
+    --app-accent-strong: #0071e3;
+    --app-danger: #ff453a;
+    --app-success: #30d158;
+  }
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--text-lg);
+  line-height: var(--leading);
+}
+
+button {
+  min-height: 28px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  color: var(--text);
+  cursor: pointer;
+  padding: var(--space-1) var(--space-3);
+}
+
+button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+button.primary:hover:not(:disabled) {
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+}
+
+button.danger {
+  color: var(--danger);
+}
+
+input {
+  min-height: 32px;
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  color: var(--text);
+  padding: var(--space-2) var(--space-3);
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.status {
+  align-items: center;
+  border-radius: var(--radius-sm);
+  display: flex;
+  gap: var(--space-3);
+  justify-content: space-between;
+  margin-top: var(--space-4);
+  padding: var(--space-3);
+}
+
+.status button {
+  flex: 0 0 auto;
+}
+
+.status:empty {
+  display: none;
+}
+
+.status.ok {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+
+.status.error {
+  background: var(--danger-bg);
+  color: var(--danger);
+}

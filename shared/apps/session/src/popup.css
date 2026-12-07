@@ -23,6 +23,13 @@ html.is-android body {
   -webkit-tap-highlight-color: transparent;
 }
 
+/* The .popup below is the only scroll owner on Android: a 580px-capped body
+   would nest a second scroll box inside the 100vh page. */
+html.is-android body {
+  max-height: none;
+  overflow: visible;
+}
+
 html.is-android .popup {
   max-height: 100vh;
   overflow-x: hidden;
@@ -288,7 +295,8 @@ h2 {
 .token-row {
   display: grid;
   gap: 6px;
-  grid-template-columns: minmax(0, 1fr) auto;
+  /* input + one or two actions (Test, Save + Rotate) on one line */
+  grid-template-columns: minmax(0, 1fr) auto auto;
 }
 
 .segmented-control {
@@ -334,6 +342,12 @@ h2 {
   background: var(--panel);
   color: var(--accent);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+}
+
+/* The radio itself is 0x0: the visible ring has to land on its segment. */
+.segment-option input[type="radio"]:focus-visible + span {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .sync-status {

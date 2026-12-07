@@ -15,6 +15,10 @@ const SESSION_EXTENSION = path.join(REPO_ROOT, 'dist', 'chromez', 'session');
 const PACS_EXTENSION = path.join(REPO_ROOT, 'dist', 'firefoxz', 'pacs');
 const POPUP_PAGE = 'src/popup.html';
 
+const GESTURE_DESKTOP_EXTENSION = path.join(REPO_ROOT, 'dist', 'chromez', 'gesture');
+const GESTURE_MOBILE_EXTENSION = path.join(REPO_ROOT, 'dist', 'mobile', 'gesture');
+const GESTURE_POPUP_PAGE = 'ui/popup/popup.html';
+
 // Controls that exist in the session build only: the "previous login backup" row
 // and the "restore from cloud slot A" button.
 const SESSION_ONLY_CONTROLS = ['#switchBackupRow', '#restoreSwitchBackup', '#syncRestoreA'];
@@ -89,6 +93,51 @@ async function pacsPopupTest({ log }) {
   }
 }
 
+async function gesturePopupTest({ log }) {
+  const open = async (extensionDir, name) => {
+    const browser = await launchHelium({ extensionDir });
+    try {
+      const page = await browser.openExtensionPage(GESTURE_POPUP_PAGE);
+      await page.waitForReady();
+      const check = (selectors) =>
+        page.evaluate((list) => list.map((selector) => [selector, !!document.querySelector(selector)]), { args: [selectors] });
+      const present = ['#youtube-subtitles-tts-enabled', '[data-panel-id="forum"]'];
+      const found = await check(present);
+      const missing = found.filter(([, ok]) => !ok).map(([selector]) => selector);
+      if (missing.length) throw new Error(`${name}: missing ${missing.join(', ')}`);
+      const mobileOnly = await check(['#profile-mobile']);
+      if (!mobileOnly.every(([, ok]) => ok)) throw new Error(`${name}: missing #profile-mobile`);
+      log(`${name}: TTS + forum markup present`);
+      if (page.exceptions.length) throw new Error(`${name}: uncaught exception: ${page.exceptions[0].text}`);
+      await page.close();
+    } finally {
+      await browser.close();
+    }
+  };
+
+  await open(GESTURE_DESKTOP_EXTENSION, 'gesture desktop popup');
+
+  const browser = await launchHelium({ extensionDir: GESTURE_MOBILE_EXTENSION });
+  try {
+    const page = await browser.openExtensionPage(GESTURE_POPUP_PAGE);
+    await page.waitForReady();
+    const leaked = await page.evaluate(
+      (selectors) => selectors.filter((selector) => !!document.querySelector(selector)),
+      { args: [['#youtube-subtitles-tts-enabled', '[data-panel-id="forum"]']] }
+    );
+    if (leaked.length) throw new Error(`gesture mobile popup shows desktop-only markup: ${leaked.join(', ')}`);
+    const mobileCss = await page.evaluate(
+      () => [...document.querySelectorAll('link[rel="stylesheet"]')].some((link) => link.href.endsWith('popup-mobile.css'))
+    );
+    if (!mobileCss) throw new Error('gesture mobile popup did not load popup-mobile.css');
+    log('gesture mobile popup: no TTS/forum markup, mobile stylesheet loaded');
+    if (page.exceptions.length) throw new Error(`gesture mobile popup: uncaught exception: ${page.exceptions[0].text}`);
+    await page.close();
+  } finally {
+    await browser.close();
+  }
+}
+
 export const tests = [
   {
     name: 'session popup: renders, sync controls exist, settings toggle works',
@@ -97,5 +146,9 @@ export const tests = [
   {
     name: 'pacs popup: renders without the session-only controls',
     run: pacsPopupTest
+  },
+  {
+    name: 'gesture popup: desktop shows TTS + forum, mobile shell drops them',
+    run: gesturePopupTest
   }
 ];

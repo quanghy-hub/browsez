@@ -1,0 +1,109 @@
+/**
+ * browsez UI kit — layer 3: field primitive.
+ *
+ * Native <input>, <select>, <textarea>, <input type="range"> and <label>.
+ * The focus ring comes from base.css :focus-visible; this layer only shifts the
+ * border colour. `<select>` keeps its native arrow (appearance stays auto).
+ *
+ * Requires tokens.css + base.css.
+ */
+
+/* Field wrapper: <div data-field> <label> <control> <span data-hint> */
+[data-field] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+[data-field] > label {
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+[data-field] > [data-hint] {
+  font-size: var(--text-sm);
+  color: var(--text-faint);
+}
+
+/* Text-like controls. Checkbox/radio/range keep their native box or track. */
+input:not([type='checkbox']):not([type='radio']):not([type='range']),
+select,
+textarea {
+  width: 100%;
+  min-height: 32px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text);
+  font-size: var(--text-md);
+  transition:
+    border-color var(--duration-fast) var(--ease),
+    background-color var(--duration-fast) var(--ease);
+}
+
+input:not([type='checkbox']):not([type='radio']):not([type='range']):hover:not(:disabled),
+select:hover:not(:disabled),
+textarea:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+
+input:not([type='checkbox']):not([type='radio']):not([type='range']):focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  border-color: var(--accent);
+}
+
+input:disabled,
+select:disabled,
+textarea:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+textarea {
+  min-height: calc(var(--space-7) * 3);
+  line-height: var(--leading);
+  resize: vertical;
+}
+
+/* Native arrow and native popup list: do not restyle the select widget. */
+select {
+  appearance: auto;
+}
+
+/**
+ * Invalid state: the app opts in with aria-invalid="true" (or data-invalid on a
+ * wrapper) once it knows the value is bad, so an empty required field is not
+ * painted red before the user touched it.
+ */
+input[aria-invalid='true'],
+select[aria-invalid='true'],
+textarea[aria-invalid='true'],
+[data-invalid] input,
+[data-invalid] select,
+[data-invalid] textarea {
+  border-color: var(--danger);
+}
+
+/* Range: native track and thumb, tinted with accent-color. */
+input[type='range'] {
+  width: 100%;
+  min-height: var(--space-6);
+  accent-color: var(--accent);
+  background: transparent;
+  cursor: pointer;
+}
+
+/* Checkbox and radio: native widgets tinted with accent-color. */
+input[type='checkbox'],
+input[type='radio'] {
+  flex: 0 0 auto;
+  width: var(--space-6);
+  height: var(--space-6);
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}

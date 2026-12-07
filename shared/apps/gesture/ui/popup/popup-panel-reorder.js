@@ -55,6 +55,39 @@
     const initPanelReorder = ({ popupRoot, panelCards, dragHandles, getConfig, scheduleAutoSave }) => {
         let draggingCard = null;
 
+        const moveCard = (card, target, pointerY) => {
+            if (!target || target === card) return;
+            const bounds = target.getBoundingClientRect();
+            const before = pointerY < bounds.top + bounds.height / 2;
+            popupRoot.insertBefore(card, before ? target : target.nextSibling);
+        };
+
+        // Touch/pen has no HTML5 dragstart, so the same reorder runs on pointer events.
+        const startPointerDrag = (event, card) => {
+            if (event.pointerType === 'mouse') return;
+            event.preventDefault();
+            draggingCard = card;
+            card.classList.add('is-dragging');
+            const pointerId = event.pointerId;
+            const onMove = (moveEvent) => {
+                if (moveEvent.pointerId !== pointerId) return;
+                moveEvent.preventDefault();
+                const target = document.elementFromPoint?.(moveEvent.clientX, moveEvent.clientY)?.closest?.('.card[data-panel-id]');
+                moveCard(card, target, moveEvent.clientY);
+            };
+            const onEnd = () => {
+                window.removeEventListener('pointermove', onMove);
+                window.removeEventListener('pointerup', onEnd);
+                window.removeEventListener('pointercancel', onEnd);
+                card.classList.remove('is-dragging');
+                draggingCard = null;
+                savePanelOrder(getConfig(), popupRoot, panelCards, scheduleAutoSave);
+            };
+            window.addEventListener('pointermove', onMove, { passive: false });
+            window.addEventListener('pointerup', onEnd);
+            window.addEventListener('pointercancel', onEnd);
+        };
+
         panelCards.forEach((card) => {
             card.draggable = false;
 
@@ -68,13 +101,7 @@
             card.addEventListener('dragover', (event) => {
                 if (!draggingCard || draggingCard === card) return;
                 event.preventDefault();
-                const bounds = card.getBoundingClientRect();
-                const before = event.clientY < bounds.top + bounds.height / 2;
-
-                const nextSibling = before ? card : card.nextSibling;
-                if (draggingCard.nextSibling !== nextSibling && draggingCard !== nextSibling) {
-                    popupRoot.insertBefore(draggingCard, nextSibling);
-                }
+                moveCard(draggingCard, card, event.clientY);
             });
 
             card.addEventListener('dragend', () => {
@@ -89,8 +116,26 @@
             const card = handle.closest('.card[data-panel-id]');
             if (!card) return;
 
-            handle.addEventListener('pointerdown', () => {
+            handle.addEventListener('pointerdown', (event) => {
                 card.draggable = true;
+                startPointerDrag(event, card);
+            });
+
+            // Keyboard reorder: the handle is a real button, so Enter/Space already work and
+            // the arrows move the card one slot without a drag session.
+            handle.addEventListener('keydown', (event) => {
+                if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+                event.preventDefault();
+                const direction = event.key === 'ArrowUp' ? 'previousElementSibling' : 'nextElementSibling';
+                let sibling = card[direction];
+                while (sibling && !sibling.matches?.('.card[data-panel-id]')) {
+                    sibling = sibling[direction];
+                }
+                if (!sibling) return;
+                if (event.key === 'ArrowUp') popupRoot.insertBefore(card, sibling);
+                else popupRoot.insertBefore(sibling, card);
+                savePanelOrder(getConfig(), popupRoot, panelCards, scheduleAutoSave);
+                handle.focus();
             });
 
             const resetDraggable = () => {

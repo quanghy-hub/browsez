@@ -48,7 +48,8 @@
                 return;
             }
             const paused = getPausedState();
-            button.textContent = '⏸';
+            // Paused → show the play glyph, because the action is play (label "Resume video").
+            button.textContent = paused ? '▶' : '⏸';
             button.setAttribute('aria-label', paused ? 'Resume video' : 'Pause video');
             button.hidden = !paused;
         };

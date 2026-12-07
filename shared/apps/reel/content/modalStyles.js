@@ -3,44 +3,91 @@ window.Reel = window.Reel || {};
 // Styles for the download modal. The modal lives in a closed shadow root (so
 // the page cannot read or drive its controls), which page/content CSS cannot
 // reach; the rules are therefore injected into the shadow root from here.
+//
+// shortcut: the shadow root is isolated from the popup's <link>ed ui-kit and
+// this app has no bundler, so the kit's tokens/base/dialog layers are restated
+// once below instead of loaded. Only kit token names are used; the shell is the
+// native <dialog> primitive (::backdrop, dvh max-height, Esc/focus trap/inert
+// page from showModal()), not a hand-rolled overlay div.
 Reel.MODAL_CSS = `
 :host {
   all: initial;
+
+  /* ui-kit tokens.css, bridged into the shadow root so page-defined custom
+     properties cannot leak into the modal. */
+  --surface: var(--app-surface, #1c1c1e);
+  --surface-raised: var(--app-surface-raised, #2c2c2e);
+  --surface-hover: var(--app-surface-hover, rgba(255, 255, 255, 0.08));
+  --border: var(--app-border, rgba(255, 255, 255, 0.12));
+  --border-strong: var(--app-border-strong, rgba(255, 255, 255, 0.22));
+  --text: var(--app-text, #ffffff);
+  --text-muted: var(--app-text-muted, rgba(235, 235, 245, 0.65));
+  --text-faint: var(--app-text-faint, rgba(235, 235, 245, 0.35));
+  --accent: var(--app-accent, #f87171);
+  --accent-strong: var(--app-accent-strong, #ef4444);
+  --success: var(--app-success, #30d158);
+  --warning: var(--app-warning, #ff9f0a);
+  --danger: var(--app-danger, #ff453a);
+  --shadow-1: var(--app-shadow-1, 0 4px 16px rgba(0, 0, 0, 0.35));
+
+  --space-1: 4px;
+  --space-2: 6px;
+  --space-3: 8px;
+  --space-4: 10px;
+  --space-5: 12px;
+  --space-6: 16px;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-full: 999px;
+
+  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --text-xs: 10px;
+  --text-sm: 11px;
+  --text-md: 12px;
+  --text-lg: 13px;
+  --leading: 1.45;
+
+  --duration-fast: 0.15s;
+  --ease: cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-#tenzaa-download-modal-overlay {
-  align-items: center;
-  animation: tenzaa-fade-in 0.2s ease-out;
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  background: rgba(0, 0, 0, 0.65);
-  bottom: 0;
-  display: flex;
-  font-family:
-    -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial,
-    sans-serif;
-  justify-content: center;
-  left: 0;
-  position: fixed;
-  right: 0;
-  top: 0;
-  z-index: 2147483640 !important;
+/* ui-kit dialog.css: native <dialog>, one flat scrim, never wider/taller than
+   the viewport, and the dialog itself scrolls. */
+dialog#tenzaa-download-modal {
+  box-sizing: border-box;
+  width: min(440px, calc(100vw - 32px));
+  max-width: 100%;
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: var(--space-6);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+  color: var(--text);
+  color-scheme: dark;
+  font-family: var(--font-ui);
+  font-size: var(--text-lg);
+  line-height: var(--leading);
+  box-shadow: var(--shadow-1);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
-#tenzaa-download-modal {
-  animation: tenzaa-slide-up 0.25s cubic-bezier(0.16, 1, 0.3, 1);
-  backdrop-filter: blur(25px) !important;
-  -webkit-backdrop-filter: blur(25px) !important;
-  background: rgba(28, 28, 30, 0.85) !important;
-  border: 1px solid rgba(255, 255, 255, 0.15) !important;
-  border-radius: 20px;
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.7) !important;
-  color: #fff !important;
+dialog#tenzaa-download-modal[open] {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  padding: 24px;
-  width: 440px;
+  gap: var(--space-6);
+  animation: tenzaa-slide-up 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+dialog#tenzaa-download-modal[open]::backdrop {
+  animation: tenzaa-fade-in 0.2s ease-out;
+}
+
+dialog#tenzaa-download-modal::backdrop {
+  background: rgba(0, 0, 0, 0.65);
 }
 
 @keyframes tenzaa-fade-in {
@@ -63,16 +110,33 @@ Reel.MODAL_CSS = `
   }
 }
 
+@media (prefers-reduced-motion: reduce) {
+  dialog#tenzaa-download-modal[open],
+  dialog#tenzaa-download-modal[open]::backdrop {
+    animation: none;
+  }
+}
+
+/* ui-kit base.css: the one focus ring. */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+:focus:not(:focus-visible) {
+  outline: none;
+}
+
 .tenzaa-header {
   align-items: center;
   display: flex;
-  gap: 14px;
+  gap: var(--space-5);
 }
 
 .tenzaa-thumb {
   background: #000;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
   height: 75px;
   object-fit: cover;
   width: 120px;
@@ -86,16 +150,16 @@ Reel.MODAL_CSS = `
 
 .tenzaa-meta-info {
   flex: 1;
-  gap: 4px;
+  gap: var(--space-1);
   min-width: 0;
 }
 
 .tenzaa-field {
-  gap: 6px;
+  gap: var(--space-2);
 }
 
 .tenzaa-title {
-  color: #fff;
+  color: var(--text);
   font-size: 15px;
   font-weight: 600;
   line-height: 1.4;
@@ -106,120 +170,121 @@ Reel.MODAL_CSS = `
 }
 
 .tenzaa-duration {
-  color: rgba(255, 255, 255, 0.5);
-  font-size: 12px;
+  color: var(--text-muted);
+  font-size: var(--text-md);
 }
 
 .tenzaa-platform-tag {
   align-self: flex-start;
-  background: rgba(220, 38, 38, 0.2);
-  border: 1px solid rgba(220, 38, 38, 0.3);
-  border-radius: 4px;
-  color: #f87171;
-  font-size: 10px;
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  border-radius: var(--radius-sm);
+  color: var(--accent);
+  font-size: var(--text-xs);
   font-weight: 700;
-  padding: 2px 6px;
+  padding: 2px var(--space-2);
   text-transform: uppercase;
 }
 
+/* 11px uppercase labels need 4.5:1: --text-muted (0.65 alpha), not 0.45. */
 .tenzaa-field label,
 .tenzaa-settings-grid label {
-  color: rgba(255, 255, 255, 0.45);
-  font-size: 11px;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
   font-weight: 600;
   letter-spacing: 0.5px;
   text-transform: uppercase;
 }
 
+/* ui-kit field.css: native controls, native select arrow, focus from base. */
 .tenzaa-select,
 .tenzaa-input {
-  background: rgba(45, 45, 48, 0.75) !important;
-  border: 1px solid rgba(255, 255, 255, 0.12) !important;
-  border-radius: 10px;
-  color: #fff !important;
-  font-size: 14px;
-  outline: none;
+  width: 100%;
+  min-height: 40px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-md);
 }
 
 .tenzaa-select {
-  appearance: none;
-  -webkit-appearance: none;
-  background-image: url("data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white'%3e%3cpath d='M7 10l5 5 5-5z'/%3e%3c/svg%3e") !important;
-  background-position: right 12px center !important;
-  background-repeat: no-repeat !important;
-  background-size: 18px !important;
+  padding: var(--space-2) var(--space-3);
   cursor: pointer;
-  padding: 10px 36px 10px 14px;
-}
-
-.tenzaa-select:focus {
-  border-color: rgba(220, 38, 38, 0.8) !important;
-  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.2) !important;
 }
 
 .tenzaa-input {
-  min-height: 40px;
-  padding: 0 12px;
+  padding: 0 var(--space-3);
+}
+
+.tenzaa-select:hover,
+.tenzaa-input:hover {
+  border-color: var(--border-strong);
+}
+
+.tenzaa-select:focus-visible,
+.tenzaa-input:focus-visible {
+  border-color: var(--accent);
 }
 
 .tenzaa-media-hint {
-  background: rgba(255, 255, 255, 0.06);
-  border-radius: 8px;
-  color: rgba(255, 255, 255, 0.62);
-  font-size: 12px;
+  background: var(--surface-hover);
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  font-size: var(--text-md);
   line-height: 1.4;
-  padding: 8px 10px;
+  padding: var(--space-3) var(--space-4);
   word-break: break-all;
 }
 
 .tenzaa-settings-grid {
   align-items: center;
   display: grid;
-  gap: 10px;
+  gap: var(--space-4);
   grid-template-columns: 1fr 96px;
 }
 
 .tenzaa-buttons {
   display: flex;
-  gap: 12px;
-  margin-top: 8px;
+  gap: var(--space-5);
+  margin-top: var(--space-3);
 }
 
 .tenzaa-btn-cancel,
 .tenzaa-btn-stop,
 .tenzaa-btn-download {
-  border-radius: 10px;
-  color: #fff !important;
-  cursor: pointer;
   flex: 1;
-  font-size: 14px;
+  min-height: 40px;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-hover);
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--text-lg);
   font-weight: 600;
-  padding: 12px;
+  transition:
+    background-color var(--duration-fast) var(--ease),
+    border-color var(--duration-fast) var(--ease);
 }
 
-.tenzaa-btn-cancel,
-.tenzaa-btn-stop {
-  background: rgba(255, 255, 255, 0.08) !important;
-  border: 1px solid rgba(255, 255, 255, 0.1) !important;
-}
-
-.tenzaa-btn-cancel:hover {
-  background: rgba(255, 255, 255, 0.15) !important;
+.tenzaa-btn-cancel:hover,
+.tenzaa-btn-stop:hover {
+  background: var(--surface-raised);
+  border-color: var(--border-strong);
 }
 
 .tenzaa-btn-download {
-  background: linear-gradient(135deg, #ef4444, #dc2626) !important;
-  border: none !important;
-  box-shadow: 0 4px 15px rgba(220, 38, 38, 0.4) !important;
   flex: 2;
-  transition:
-    transform 0.1s,
-    box-shadow 0.2s,
-    background 0.2s;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
 }
 
 .tenzaa-btn-download:hover {
-  box-shadow: 0 6px 20px rgba(220, 38, 38, 0.5) !important;
-  transform: translateY(-1px);
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
 }
 `;

@@ -61,6 +61,7 @@ export default [
         setDomainVolume: "writable",
         addSite: "writable",
         removeSite: "writable",
+        restoreSite: "writable",
         addSession: "writable",
         removeSession: "writable",
         restoreSession: "writable",

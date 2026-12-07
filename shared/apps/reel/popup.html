@@ -5,6 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Video Downloader</title>
     <link rel="stylesheet" href="popup/popup-kit/popup-base.css" />
+    <!-- shared/ui-kit, copied to popup/ui-kit by build-platform.mjs (tokens first) -->
+    <link rel="stylesheet" href="popup/ui-kit/tokens.css" />
+    <link rel="stylesheet" href="popup/ui-kit/base.css" />
+    <link rel="stylesheet" href="popup/ui-kit/button.css" />
+    <link rel="stylesheet" href="popup/ui-kit/field.css" />
+    <link rel="stylesheet" href="popup/ui-kit/surface.css" />
+    <link rel="stylesheet" href="popup/ui-kit/feedback.css" />
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
@@ -16,7 +23,7 @@
         </div>
       </header>
 
-      <section class="field">
+      <section class="field" data-surface>
         <label id="sourceLabel" for="urlInput">Source URL / file path</label>
         <div class="url-row">
           <input
@@ -29,7 +36,9 @@
         </div>
       </section>
 
-      <button id="loadBtn" class="primary" type="button">Get formats</button>
+      <button id="loadBtn" data-variant="primary" type="button">
+        Get formats
+      </button>
 
       <section id="info" class="info" hidden>
         <img id="thumb" alt="" />
@@ -39,7 +48,7 @@
         </div>
       </section>
 
-      <section id="options" class="options">
+      <section id="options" class="options" data-surface>
         <label for="toolSelect">Downloader</label>
         <select id="toolSelect">
           <option value="ytdlp" selected>yt-dlp (Default)</option>
@@ -103,14 +112,14 @@
         </div>
 
         <div class="button-row">
-          <button id="downloadBtn" class="primary" type="button">
+          <button id="downloadBtn" data-variant="primary" type="button">
             Download
           </button>
           <button id="stopBtn" type="button">Stop</button>
         </div>
       </section>
 
-      <p id="status" class="status"></p>
+      <p id="status" class="status" role="status" aria-live="polite"></p>
     </main>
 
     <script type="module" src="popup/index.js"></script>

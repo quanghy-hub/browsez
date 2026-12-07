@@ -29,9 +29,12 @@ export function createDialogFocus(overlay) {
     const last = items[items.length - 1];
     const current = document.activeElement;
 
-    if (!overlay.contains(current)) {
+    if (!items.includes(current)) {
+      // Focus sits on the dialog container itself (tabindex="-1") or outside
+      // it: Tab enters the dialog at the first control, Shift+Tab at the last
+      // one, so one Shift+Tab can never land on the button behind the overlay.
       event.preventDefault();
-      first.focus();
+      (event.shiftKey ? last : first).focus();
     } else if (event.shiftKey && current === first) {
       event.preventDefault();
       last.focus();
@@ -47,6 +50,10 @@ export function createDialogFocus(overlay) {
       active = true;
       returnTo = document.activeElement;
       document.addEventListener('keydown', onKeydown, true);
+    },
+    /** Focuses the first real control of the dialog, never the dialog box itself. */
+    focusFirst() {
+      focusables()[0]?.focus();
     },
     release() {
       if (!active) return;

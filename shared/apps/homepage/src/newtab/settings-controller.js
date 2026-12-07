@@ -59,7 +59,9 @@ export function createSettingsController({
   function open() {
     dialogFocus.activate();
     settingsOverlay.classList.remove('hidden');
-    settingsOverlay.querySelector('[role="dialog"]')?.focus();
+    // Focus the first control, not the dialog box: a focused container is not a
+    // tab stop, so Shift+Tab from it used to land on the gear behind the overlay.
+    dialogFocus.focusFirst();
     refreshControls();
     loadSyncCredentials();
     checkFaviconPermissions();

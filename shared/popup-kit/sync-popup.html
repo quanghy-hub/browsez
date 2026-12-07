@@ -3,18 +3,29 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="{{VIEWPORT}}" />
-    <title>Session Switcher</title>
+    <title>{{POPUP_TITLE}}</title>
     <!--@if platformFlags--><script src="platform-flags.js"></script><!--/@if-->
+    <!-- ui-kit first: popup-base only aliases its tokens. -->
+    <link rel="stylesheet" href="shared/ui-kit/tokens.css" />
+    <link rel="stylesheet" href="shared/ui-kit/base.css" />
     <link rel="stylesheet" href="shared/popup-kit/popup-base.css" />
-    <link rel="stylesheet" href="shared.css" />
+    <link rel="stylesheet" href="shared/popup-kit/popup-tokens.css" />
     <link rel="stylesheet" href="popup.css" />
     <link rel="stylesheet" href="popup.audio.css" />
   </head>
   <body>
     <main class="popup">
       <header>
-        <h1>Session Switcher</h1>
-        <button id="toggleSettings" class="icon-btn" title="Toggle settings">
+        <h1>{{POPUP_TITLE}}</h1>
+        <button
+          id="toggleSettings"
+          class="icon-btn"
+          type="button"
+          title="Toggle settings"
+          aria-label="Toggle settings"
+          aria-expanded="false"
+          aria-controls="settingsView"
+        >
           <svg width="16" height="16" viewBox="0 0 20 20" fill="none">
             <path
               d="M10 12.5a2.5 2.5 0 100-5 2.5 2.5 0 000 5z"
@@ -226,6 +237,7 @@
             <input
               id="siteInput"
               placeholder="https://example.com"
+              aria-label="Site URL or host"
               autocomplete="off"
             />
             <button id="addInput" class="primary">Add</button>
@@ -310,8 +322,18 @@
               Restore B
             </button>
           </div><!--/@if-->
-          <div id="syncVerifyStatus" class="sync-status"></div>
-          <div id="syncStatus" class="sync-status"></div>
+          <div
+            id="syncVerifyStatus"
+            class="sync-status"
+            role="status"
+            aria-live="polite"
+          ></div>
+          <div
+            id="syncStatus"
+            class="sync-status"
+            role="status"
+            aria-live="polite"
+          ></div>
         </section>
 
         <section class="panel settings-sites-panel">
@@ -323,7 +345,7 @@
         </section>
       </section>
 
-      <div id="status" class="status"></div>
+      <div id="status" class="status" role="status" aria-live="polite"></div>
     </main>
     <script src="shared/foundation-kit/index.global.js"></script>
     <script src="shared/url-kit/index.global.js"></script>

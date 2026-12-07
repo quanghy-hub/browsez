@@ -69,7 +69,7 @@
         },
 
         syncFeatureCards: (activeHost, els) => {
-            const canUseForumControls = !!activeHost && els.featureForumEnabled.checked;
+            const canUseForumControls = !!activeHost && !!els.featureForumEnabled?.checked;
             setCardState(els.unblockCopyCard, els.featureUnblockCopyEnabled.checked);
             setCardState(els.gesturesCard, els.featureGesturesEnabled.checked);
             setCardState(els.videoFloatingCard, els.featureVideoFloatingEnabled.checked);
@@ -77,8 +77,11 @@
             setCardState(els.quickSearchCard, els.featureQuickSearchEnabled.checked);
             setCardState(els.inlineTranslateCard, els.featureInlineTranslateEnabled.checked);
             setCardState(els.youtubeSubtitlesCard, els.featureYoutubeSubtitlesEnabled.checked);
-            setCardState(els.forumCard, els.featureForumEnabled.checked);
-            setHostControlsState(els.hostBoundControls, els.hostOnlyRows, canUseForumControls);
+            // The mobile popup has no Forum section (the mobile build drops the forum layout).
+            if (els.forumCard) {
+                setCardState(els.forumCard, els.featureForumEnabled.checked);
+                setHostControlsState(els.hostBoundControls, els.hostOnlyRows, canUseForumControls);
+            }
         },
 
         render: (config, activeHost, els, panelReorder, fieldMap, fieldMapElements) => {
@@ -117,7 +120,7 @@
             els.gestureBlockHostToggle.checked = normalizedActiveHost ? isGestureHostExcluded(config, normalizedActiveHost) : false;
             els.gestureBlockHostLabel.textContent = normalizedActiveHost || 'No host';
 
-            els.featureForumEnabled.checked = !!getForumConfig(config, activeHost).enabled;
+            if (els.featureForumEnabled) els.featureForumEnabled.checked = !!getForumConfig(config, activeHost).enabled;
 
             if (!activeHost) {
                 els.hostLabel.textContent = 'No active host';
@@ -130,11 +133,13 @@
             const forumConfig = getForumConfig(config, activeHost);
             els.hostLabel.textContent = activeHost;
             if (els.forumScopeLabel) els.forumScopeLabel.textContent = `Only applicable for the current XenForo site: ${activeHost}`;
-            els.forumWide.checked = !!forumConfig.wide;
-            els.forumMinWidth.value = forumConfig.minWidth;
-            els.forumGap.value = forumConfig.gap;
-            els.forumFade.value = forumConfig.fadeTime;
-            els.forumDelay.value = forumConfig.initDelay;
+            if (els.forumWide) {
+                els.forumWide.checked = !!forumConfig.wide;
+                els.forumMinWidth.value = forumConfig.minWidth;
+                els.forumGap.value = forumConfig.gap;
+                els.forumFade.value = forumConfig.fadeTime;
+                els.forumDelay.value = forumConfig.initDelay;
+            }
             ext.ui.popupRender.syncFeatureCards(activeHost, els);
         }
     };

@@ -2,6 +2,8 @@
 .modal-overlay {
   position: fixed;
   inset: 0;
+  /* Keeps the dialog off the viewport edge; the dialog itself scrolls. */
+  padding: 16px;
   background: rgba(0, 0, 0, 0.55);
   display: flex;
   align-items: center;
@@ -11,25 +13,30 @@
 }
 
 .modal {
-  background: #161b22;
-  border-radius: 14px;
+  background: var(--surface-raised);
+  border-radius: var(--radius-lg);
   padding: 24px 28px;
   width: 360px;
   max-width: 90vw;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+  /* Never taller than the visible viewport (375px window, 200% zoom): the
+     Save/Cancel row scrolls instead of being clipped. */
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  box-shadow: var(--shadow-1);
 }
 
 .modal h3 {
   margin-bottom: 18px;
   font-size: 16px;
   font-weight: 600;
-  color: #e6edf3;
+  color: var(--text);
 }
 
 .modal h4 {
   font-size: 13px;
   font-weight: 600;
-  color: #8b949e;
+  color: var(--text-muted);
   margin-bottom: 10px;
 }
 
@@ -37,7 +44,7 @@
   display: block;
   margin-bottom: 12px;
   font-size: 12px;
-  color: #8b949e;
+  color: var(--text-muted);
   font-weight: 500;
 }
 
@@ -53,7 +60,7 @@
 .favicon-source-options legend {
   margin-bottom: 7px;
   font-size: 12px;
-  color: #8b949e;
+  color: var(--text-muted);
   font-weight: 500;
 }
 
@@ -65,15 +72,15 @@
   gap: 6px;
   margin: 0;
   padding: 9px 10px;
-  border: 1px solid #30363d;
+  border: 1px solid var(--border);
   border-radius: 8px;
-  background: #0d1117;
-  color: #c9d1d9;
+  background: var(--surface);
+  color: var(--text);
   cursor: pointer;
 }
 
 .favicon-source-option:has(input:checked) {
-  border-color: #388bfd;
+  border-color: var(--accent);
   background: rgba(31, 111, 235, 0.12);
 }
 
@@ -83,8 +90,9 @@
   pointer-events: none;
 }
 
+/* The radio itself is invisible, so the ring has to be drawn on its label. */
 .favicon-source-option:has(input:focus-visible) {
-  outline: 2px solid #58a6ff;
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
@@ -109,7 +117,7 @@
 .settings-slider-label {
   font-size: 12px;
   font-weight: 500;
-  color: #8b949e;
+  color: var(--text-muted);
 }
 
 .modal input[type='url'],
@@ -122,19 +130,12 @@
   padding: 9px 12px;
   border: none;
   border-radius: 8px;
-  background: #0d1117;
-  color: #e6edf3;
+  background: var(--surface);
+  color: var(--text);
   font-size: 14px;
-  outline: none;
 }
 
-.modal input[type='url']:focus,
-.modal input[type='text']:focus,
-.modal input[type='password']:focus,
-.modal select:focus {
-  box-shadow: 0 0 0 1px #388bfd;
-}
-
+/* No local focus rule here: base.css draws the one :focus-visible ring. */
 .modal input[type='range'] {
   display: block;
   width: 100%;
@@ -142,14 +143,13 @@
   -webkit-appearance: none;
   appearance: none;
   background: transparent;
-  outline: none;
   border: none;
-  accent-color: #388bfd;
+  accent-color: var(--accent);
 }
 
 .modal input[type='range']::-webkit-slider-runnable-track {
   height: 6px;
-  background: #1f6feb;
+  background: var(--accent-strong);
   border-radius: 999px;
   border: none;
 }
@@ -167,7 +167,7 @@
 
 .modal input[type='range']::-moz-range-track {
   height: 6px;
-  background: linear-gradient(90deg, #1f6feb 0%, #58a6ff 100%);
+  background: linear-gradient(90deg, var(--accent-strong) 0%, var(--accent) 100%);
   border-radius: 999px;
   border: none;
 }
@@ -200,7 +200,7 @@
 
 #modal-cancel {
   background: rgba(255, 255, 255, 0.06);
-  color: #8b949e;
+  color: var(--text-muted);
 }
 
 #modal-cancel:hover {
@@ -208,19 +208,19 @@
 }
 
 #modal-save {
-  background: #1f6feb;
+  background: var(--accent-strong);
   color: #fff;
 }
 
 #modal-delete {
   margin-right: auto;
   background: rgba(248, 81, 73, 0.14);
-  color: #f85149;
+  color: var(--danger);
 }
 
 #modal-pin {
   background: rgba(31, 111, 235, 0.14);
-  color: #9ecbff;
+  color: var(--accent);
 }
 
 #modal-pin:hover {
@@ -232,19 +232,15 @@
 }
 
 #modal-save:hover {
-  background: #388bfd;
+  background: var(--accent);
 }
 
 .modal .settings-field-label {
   display: block;
   margin-bottom: 12px;
   font-size: 12px;
-  color: #8b949e;
+  color: var(--text-muted);
   font-weight: 500;
-}
-
-.modal:focus {
-  outline: none;
 }
 
 /* ===== Android: modals fit small screens and scroll on their own ===== */

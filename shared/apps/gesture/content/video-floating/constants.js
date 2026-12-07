@@ -3,6 +3,9 @@
     const videoFloating = (ext.videoFloating = ext.videoFloating || {});
 
     videoFloating.FVP_IFRAME_BRIDGE = 'fvp-page-bridge';
+    // One z-index scale for the floating UI: player < menu < icon. Keep the tiers close so the
+    // whole feature stays inside the top of the page's stacking order.
+    videoFloating.Z_INDEX = Object.freeze({ player: 2147483000, menu: 2147483001, icon: 2147483002 });
     videoFloating.FIT_MODES = Object.freeze(['contain', 'cover', 'fill']);
     videoFloating.FIT_ICONS = Object.freeze(['⤢', '🔍', '↔']);
     videoFloating.ZOOM_LEVELS = Object.freeze([1, 1.5, 2, 3]);

@@ -13,6 +13,11 @@ Reel.initUi = function () {
     "M8 5v14l11-7z",
     "tenzaa-mpv-btn",
   );
+  // Real click handlers: the mouse path is intercepted in index.js (the
+  // buttons are click-through), but a keyboard Enter/Space activates the
+  // focused <button> directly.
+  Reel.downloadBtn.addEventListener("click", () => Reel.triggerDownload());
+  Reel.mpvBtn.addEventListener("click", () => Reel.triggerPlayMpv());
   Reel.svgIcon = Reel.downloadBtn.querySelector("svg");
   Reel.mpvIcon = Reel.mpvBtn.querySelector("svg");
   Reel.container.appendChild(Reel.downloadBtn);
@@ -21,9 +26,11 @@ Reel.initUi = function () {
 };
 
 Reel.createActionButton = function (title, pathData, className) {
-  const button = document.createElement("div");
+  const button = document.createElement("button");
+  button.type = "button";
   button.className = `tenzaa-action-btn ${className}`;
   button.title = title;
+  button.setAttribute("aria-label", title);
 
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("viewBox", "0 0 24 24");
@@ -44,17 +51,38 @@ Reel.updateBtnPos = function () {
   const rect = Reel.getActionAnchorRect(Reel.activeVideo);
   const containerWidth = Reel.container.offsetWidth || 56;
 
+  let top;
+  let left;
   if (globalThis.BrowsezMedia?.calculateAnchorPosition) {
     const pos = globalThis.BrowsezMedia.calculateAnchorPosition(rect, containerWidth, 32, { offsetY: 8 });
-    Reel.container.style.top = pos.top + "px";
-    Reel.container.style.left = pos.left + "px";
-    return;
+    top = pos.top;
+    left = pos.left;
+  } else {
+    top = rect.top + 8 + window.scrollY;
+    left = rect.left + rect.width / 2 - containerWidth / 2 + window.scrollX;
   }
 
-  const top = rect.top + 8 + window.scrollY;
-  const left = rect.left + rect.width / 2 - containerWidth / 2 + window.scrollX;
-  Reel.container.style.top = top + "px";
-  Reel.container.style.left = left + "px";
+  const clamped = Reel.clampActionPosition(top, left);
+  Reel.container.style.top = clamped.top + "px";
+  Reel.container.style.left = clamped.left + "px";
+};
+
+// A full-screen video can have rect.top < 0 (or sit above the viewport), which
+// put the buttons off-screen. Keep them inside the visible viewport, with an
+// 8px margin, in document coordinates.
+Reel.clampActionPosition = function (top, left) {
+  const width = Reel.container?.offsetWidth || 56;
+  const height = Reel.container?.offsetHeight || 24;
+  const margin = 8;
+  const scrollX = globalThis.scrollX || 0;
+  const scrollY = globalThis.scrollY || 0;
+  const viewportWidth = globalThis.innerWidth || 0;
+  const viewportHeight = globalThis.innerHeight || 0;
+
+  return {
+    top: Math.max(scrollY + margin, Math.min(top, scrollY + viewportHeight - height - margin)),
+    left: Math.max(scrollX + margin, Math.min(left, scrollX + viewportWidth - width - margin)),
+  };
 };
 
 Reel.hideActions = function () {

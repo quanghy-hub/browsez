@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { showToast, ensureToastStyles } from '../toast-kit/index.js';
 
 function createMockDocument() {
@@ -26,6 +27,13 @@ function createMockDocument() {
         tagName: tag.toUpperCase(),
         className: '',
         style: {},
+        attributes: {},
+        setAttribute(name, value) {
+          el.attributes[name] = String(value);
+        },
+        getAttribute(name) {
+          return el.attributes[name] ?? null;
+        },
         classList: {
           add: (cls) => { el.className = `${el.className} ${cls}`.trim(); },
           remove: (cls) => {
@@ -102,4 +110,34 @@ test('toast-kit: showToast in cursor mode creates cursor toast', () => {
   assert.ok(el.className.includes('cursor-mode'));
   assert.equal(el.style.left, '90px');
   assert.equal(el.style.top, '156px');
+});
+
+test('toast-kit: toast is announced and the close control is a real button', () => {
+  const mockDoc = createMockDocument();
+  const { el } = showToast('Saved', { doc: mockDoc, duration: 0 });
+
+  assert.equal(el.getAttribute('role'), 'status');
+  assert.equal(el.getAttribute('aria-live'), 'polite');
+
+  const close = el.children.find((child) => child.className === 'browsez-toast-close');
+  assert.ok(close);
+  assert.equal(close.tagName, 'BUTTON');
+  assert.equal(close.type, 'button');
+  assert.equal(close.getAttribute('aria-label'), 'Close');
+});
+
+test('toast-kit: toast width is capped to the viewport', () => {
+  const mockDoc = createMockDocument();
+  ensureToastStyles(mockDoc);
+  const css = mockDoc.getElementById('browsez-toast-stylesheet').textContent;
+  assert.match(css, /max-width:\s*min\(380px,\s*calc\(100vw - 16px\)\)/);
+});
+
+test('toast-kit: global twin keeps the same a11y and width fixes', () => {
+  const source = fs.readFileSync(new URL('../toast-kit/index.global.js', import.meta.url), 'utf8');
+  assert.match(source, /setAttribute\('role', 'status'\)/);
+  assert.match(source, /setAttribute\('aria-live', 'polite'\)/);
+  assert.match(source, /createElement\('button'\)/);
+  assert.match(source, /setAttribute\('aria-label', 'Close'\)/);
+  assert.match(source, /max-width: min\(380px, calc\(100vw - 16px\)\)/);
 });

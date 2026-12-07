@@ -1,0 +1,112 @@
+/**
+ * browsez UI kit — layer 1: tokens.
+ *
+ * The single semantic token source. Every value here was measured in the CSS
+ * that ships today (shared/popup-kit/popup-base.css, shared/apps/session/src/
+ * shared.css, shared/apps/homepage/src/newtab/index.css) — this file does not
+ * introduce a new look, it names the one already in use.
+ *
+ * Only semantic tokens live here. Raw system colours, spacings and font sizes
+ * stay in the layers below (base / primitives / patterns) as `var(--token)`.
+ *
+ * Dark is the default (every existing kit defaults dark); light is the override.
+ * Load this file before any other ui-kit layer.
+ */
+
+:root {
+  color-scheme: light dark;
+
+  /* ── Colour ──────────────────────────────────────────────────────────────
+   * Each colour token reads an optional per-app override hook, --app-<token>,
+   * so an app can re-point a colour without forking the kit:
+   *
+   *   :root { --app-accent: #1769e0; --app-accent-strong: #0f55ba; }
+   *
+   * The hook wins in both schemes (it is re-read inside the light block too).
+   */
+  --surface: var(--app-surface, #1c1c1e);
+  --surface-raised: var(--app-surface-raised, #2c2c2e);
+  --surface-hover: var(--app-surface-hover, rgba(255, 255, 255, 0.08));
+
+  --border: var(--app-border, rgba(255, 255, 255, 0.12));
+  --border-strong: var(--app-border-strong, rgba(255, 255, 255, 0.22));
+
+  --text: var(--app-text, #ffffff);
+  --text-muted: var(--app-text-muted, rgba(235, 235, 245, 0.65));
+  --text-faint: var(--app-text-faint, rgba(235, 235, 245, 0.35));
+
+  --accent: var(--app-accent, #0a84ff);
+  --accent-strong: var(--app-accent-strong, #0071e3);
+
+  --success: var(--app-success, #30d158);
+  --warning: var(--app-warning, #ff9f0a);
+  --danger: var(--app-danger, #ff453a);
+
+  /* One elevation level only: cards, dialogs and the popup shell share it. */
+  --shadow-1: var(--app-shadow-1, 0 4px 16px rgba(0, 0, 0, 0.35));
+
+  /* ── Spacing ─────────────────────────────────────────────────────────────
+   * The de-facto scale of the existing apps (gap/padding counts: 8px and 6px
+   * dominate, 10px and 12px follow, 16px and 24px are page level).
+   */
+  --space-1: 4px;
+  --space-2: 6px;
+  --space-3: 8px;
+  --space-4: 10px;
+  --space-5: 12px;
+  --space-6: 16px;
+  --space-7: 24px;
+
+  /* ── Radius ──────────────────────────────────────────────────────────────
+   * 6/10/14 from the Apple HIG kits; 999 for pills and badges.
+   */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-full: 999px;
+
+  /* ── Typography ──────────────────────────────────────────────────────────
+   * Font sizes: the real distribution across the apps is 11px, 12px and 13px,
+   * with 10px only for micro labels (uppercase card titles, badge counters).
+   */
+  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, "Helvetica Neue", Helvetica, Arial,
+    sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+  --text-xs: 10px;
+  --text-sm: 11px;
+  --text-md: 12px;
+  --text-lg: 13px;
+  --leading: 1.45;
+
+  /* ── Motion ──────────────────────────────────────────────────────────────
+   * 0.15s for hover/border, 0.25s for the switch thumb and panel reveals.
+   */
+  --ease: cubic-bezier(0.4, 0, 0.2, 1);
+  --duration-fast: 0.15s;
+  --duration-base: 0.25s;
+}
+
+/**
+ * Light scheme. Only the tokens that actually differ are re-declared; the
+ * status colours (--success/--warning/--danger) are the system colours and stay
+ * identical in both schemes, exactly like shared/popup-kit/popup-base.css.
+ */
+@media (prefers-color-scheme: light) {
+  :root {
+    --surface: var(--app-surface, #f2f2f7);
+    --surface-raised: var(--app-surface-raised, #ffffff);
+    --surface-hover: var(--app-surface-hover, rgba(0, 0, 0, 0.06));
+
+    --border: var(--app-border, rgba(0, 0, 0, 0.1));
+    --border-strong: var(--app-border-strong, rgba(0, 0, 0, 0.18));
+
+    --text: var(--app-text, #1c1c1e);
+    --text-muted: var(--app-text-muted, rgba(60, 60, 67, 0.65));
+    --text-faint: var(--app-text-faint, rgba(60, 60, 67, 0.35));
+
+    --accent: var(--app-accent, #007aff);
+    --accent-strong: var(--app-accent-strong, #0062cc);
+
+    --shadow-1: var(--app-shadow-1, 0 4px 14px rgba(0, 0, 0, 0.1));
+  }
+}

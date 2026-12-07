@@ -12,6 +12,23 @@ body {
   width: 400px;
 }
 
+/* 375px phones: the 400px shell would clip. Same narrow layout as the session
+   popup, expressed as a media query because pacs has no Android flag. */
+@media (max-width: 400px) {
+  html,
+  body {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .popup {
+    min-width: 0;
+    width: 100%;
+    max-width: 100vw;
+    overflow-x: hidden;
+  }
+}
+
 header {
   align-items: flex-start;
   display: flex;
@@ -266,7 +283,8 @@ h2 {
 .token-row {
   display: grid;
   gap: 6px;
-  grid-template-columns: minmax(0, 1fr) auto;
+  /* input + one or two actions (Test, Save + Rotate) on one line */
+  grid-template-columns: minmax(0, 1fr) auto auto;
 }
 
 .segmented-control {
@@ -312,6 +330,12 @@ h2 {
   background: var(--panel);
   color: var(--accent);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+}
+
+/* The radio itself is 0x0: the visible ring has to land on its segment. */
+.segment-option input[type="radio"]:focus-visible + span {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .sync-status {

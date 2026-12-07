@@ -29,11 +29,16 @@
                 hidden: true
             });
             ctx.iconRef.element.id = 'fvp-master-icon';
+            ctx.iconRef.element.setAttribute('aria-label', 'Floating video menu');
+            ctx.iconRef.element.title = 'Floating video menu';
+            ctx.iconRef.element.style.zIndex = String(videoFloating.Z_INDEX.icon);
             config.iconPosStorage.load().then((pos) => ctx.iconRef.setPosition(pos.left, pos.top));
             config.ensureLayoutReady();
 
             ctx.menuRef = floating.createPanelRoot({ className: 'fvp-menu', hidden: true });
             ctx.menuRef.element.id = 'fvp-menu';
+            // The shared panel root sets a legacy inline z-index; the player scale owns this layer.
+            ctx.menuRef.element.style.zIndex = String(videoFloating.Z_INDEX.menu);
 
             ctx.box = elHtml(
                 'div',
@@ -72,6 +77,7 @@
             `
             );
             ctx.box.id = 'fvp-container';
+            ctx.box.style.zIndex = String(videoFloating.Z_INDEX.player);
             ctx.box.style.display = 'none';
             document.body.appendChild(ctx.box);
         };

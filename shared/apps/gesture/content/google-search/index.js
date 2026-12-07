@@ -108,6 +108,7 @@
             const updateUI = () => {
                 triggerRef.setPosition(config.left, config.top);
                 triggerRef.element.classList.toggle('is-active', config.open);
+                triggerRef.element.setAttribute('aria-expanded', String(config.open));
 
                 if (config.open) {
                     panelRef.show('block');
@@ -161,6 +162,16 @@
                 }
             });
 
+            // Escape closes the panel and returns focus to its trigger (outside click stays as is).
+            const onKeydown = (event) => {
+                if (event.key !== 'Escape' || !config.open) return;
+                event.stopPropagation();
+                config.open = false;
+                updateUI();
+                triggerRef.element.focus?.();
+            };
+            document.addEventListener('keydown', onKeydown);
+
             posStorage.load().then((pos) => {
                 const initial = floating.clampFixedPosition({
                     left: pos.left,
@@ -180,6 +191,7 @@
                 destroy() {
                     unbindDrag();
                     unbindOutside();
+                    document.removeEventListener('keydown', onKeydown);
                     triggerRef.destroy();
                     panelRef.destroy();
                 }

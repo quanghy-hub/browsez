@@ -47,3 +47,16 @@ async function removeSite(siteId) {
   state.sites = state.sites.filter((site) => site.id !== siteId);
   return setState(state);
 }
+
+// Undo for removeSite: puts the removed site back where it was.
+async function restoreSite(site, index) {
+  const state = await getState();
+  if (!site?.host || state.sites.some((item) => item.id === site.id || item.host === site.host)) {
+    return state;
+  }
+  const insertAt = Number.isInteger(index)
+    ? Math.min(Math.max(index, 0), state.sites.length)
+    : state.sites.length;
+  state.sites.splice(insertAt, 0, site);
+  return setState(state);
+}

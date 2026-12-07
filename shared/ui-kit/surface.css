@@ -1,0 +1,108 @@
+/**
+ * browsez UI kit — layer 3: surface primitive.
+ *
+ * One elevation level (`--shadow-1`) for cards/panels, plus the two row shapes
+ * every app repeats: a settings row (<label> + control + hint) and a list row.
+ *
+ * Requires tokens.css + base.css.
+ */
+
+/* Card / panel. */
+[data-surface] {
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: var(--space-4) var(--space-5);
+  box-shadow: var(--shadow-1);
+  transition: border-color var(--duration-fast) var(--ease);
+}
+
+[data-surface]:hover {
+  border-color: var(--border-strong);
+}
+
+/* Nested panel: same skin, no second elevation level. */
+[data-surface='plain'] {
+  background: transparent;
+  box-shadow: none;
+}
+
+[data-surface='plain']:hover {
+  border-color: var(--border);
+}
+
+/* Row: <label data-row> <span data-row-label>…<span data-hint></span></span> <control> */
+[data-row] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-5);
+  min-height: 36px;
+  padding: var(--space-3) 0;
+  cursor: pointer;
+}
+
+[data-row] + [data-row] {
+  border-top: 1px solid var(--border);
+}
+
+[data-row-label] {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: var(--text-md);
+  font-weight: 500;
+  color: var(--text);
+}
+
+[data-hint] {
+  display: block;
+  font-size: var(--text-sm);
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+/* List row: a link or button inside <ul data-list>. */
+[data-list] {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+[data-list-row] {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 34px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-size: var(--text-md);
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease),
+    color var(--duration-fast) var(--ease);
+}
+
+[data-list-row]:hover,
+[data-list-row][aria-selected='true'] {
+  background: var(--surface-hover);
+}
+
+[data-list-row][aria-current='page'],
+[data-list-row][data-selected] {
+  color: var(--accent);
+}
+
+/* Section divider inside a surface, replacing per-app border-top hacks. */
+[data-divider] {
+  height: 1px;
+  margin: var(--space-5) 0;
+  border: 0;
+  background: var(--border);
+}

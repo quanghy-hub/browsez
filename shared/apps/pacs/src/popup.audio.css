@@ -49,9 +49,14 @@
   cursor: pointer;
   height: 4px;
   min-height: 4px;
-  outline: 0;
   padding: 0;
   width: 100%;
+}
+
+/* outline: 0 used to hide keyboard focus on the slider entirely. */
+.audio-volume-control input[type="range"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
 }
 
 .audio-volume-control input[type="range"]::-webkit-slider-runnable-track {

@@ -9,6 +9,7 @@ const extensionSources = [
   "src/background.constants.js",
   "src/background.audio-state.js",
   "src/shared/sync-core/crypto.global.js",
+  "src/shared/sync-core/sync-orchestration.global.js",
   "src/background.sync.js",
 ].map((path) => fs.readFileSync(path, "utf8"));
 

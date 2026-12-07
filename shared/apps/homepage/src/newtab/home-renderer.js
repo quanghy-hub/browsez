@@ -96,16 +96,10 @@ export function createHomeRenderer({
       }
 
       dom.pinnedGrid.appendChild(grid);
-
-      if (groupName === groups.pinned[0]) {
-        const firstPinnedRow = document.createElement('div');
-        firstPinnedRow.className = 'pinned-group-row';
-        firstPinnedRow.appendChild(header);
-        firstPinnedRow.appendChild(dom.quickActions);
-        dom.pinnedGrid.appendChild(firstPinnedRow);
-      } else {
-        dom.pinnedGrid.appendChild(header);
-      }
+      // #quick-actions stays outside the rendered grids: a pinned grid is
+      // cleared on every render, and moving the "+" button (with the save-error
+      // line inside it) into it removed both when the last group was unpinned.
+      dom.pinnedGrid.appendChild(header);
     });
 
     dom.groupTabs.innerHTML = '';

@@ -1,77 +1,51 @@
 /**
- * Apple Human Interface Guidelines (HIG) Popup Design System
- * Unified styling for Chromium and Firefox extension popups on macOS.
+ * Popup shell.
+ *
+ * The look comes from shared/ui-kit/: load tokens.css then base.css before this
+ * file. What stays here is only what is specific to an extension popup: the
+ * --popup-* compatibility aliases older popups read, the scroll container, the
+ * header layout and the popup-core toast/badge.
  */
 
 :root {
-  /* Dimensions */
-  --popup-width: 390px;
+  /* Height of an extension popup. The width belongs to the app: session and
+     pacs want 400px, gesture sets 400px, reel caps at 400px but fills a narrow
+     screen. */
   --popup-max-height: 580px;
 
-  /* Typography */
-  --popup-font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display",
-    "Helvetica Neue", Helvetica, Arial, sans-serif;
-  --popup-font-mono: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
-
-  /* Dark Theme Palette (Default for macOS Extensions) */
-  --popup-bg: #1c1c1e;
-  --popup-card-bg: rgba(44, 44, 46, 0.75);
-  --popup-card-hover: rgba(58, 58, 60, 0.85);
-  --popup-border: rgba(255, 255, 255, 0.12);
-  --popup-border-strong: rgba(255, 255, 255, 0.22);
-
-  /* Colors */
-  --popup-accent: #0a84ff;
-  --popup-accent-hover: #0071e3;
-  --popup-success: #30d158;
-  --popup-warning: #ff9f0a;
-  --popup-danger: #ff453a;
-
-  /* Text */
-  --popup-text-primary: #ffffff;
-  --popup-text-secondary: rgba(235, 235, 245, 0.65);
-  --popup-text-tertiary: rgba(235, 235, 245, 0.35);
-
-  /* Elevation */
-  --popup-radius-sm: 6px;
-  --popup-radius-md: 10px;
-  --popup-radius-lg: 14px;
-  --popup-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+  /* Compatibility aliases: same names the popup consumers already read, all
+     backed by the one ui-kit token source. */
+  --popup-font-family: var(--font-ui);
+  --popup-font-mono: var(--font-mono);
+  --popup-bg: var(--surface);
+  --popup-card-bg: var(--surface-raised);
+  --popup-card-hover: color-mix(in srgb, var(--surface-raised) 92%, var(--surface-hover));
+  --popup-border: var(--border);
+  --popup-border-strong: var(--border-strong);
+  --popup-accent: var(--accent);
+  --popup-accent-hover: var(--accent-strong);
+  --popup-success: var(--success);
+  --popup-warning: var(--warning);
+  --popup-danger: var(--danger);
+  --popup-text-primary: var(--text);
+  --popup-text-secondary: var(--text-muted);
+  --popup-text-tertiary: var(--text-faint);
+  --popup-radius-sm: var(--radius-sm);
+  --popup-radius-md: var(--radius-md);
+  --popup-radius-lg: var(--radius-lg);
+  --popup-shadow: var(--shadow-1);
 }
 
-@media (prefers-color-scheme: light) {
-  :root {
-    --popup-bg: #f2f2f7;
-    --popup-card-bg: rgba(255, 255, 255, 0.85);
-    --popup-card-hover: rgba(255, 255, 255, 0.98);
-    --popup-border: rgba(0, 0, 0, 0.1);
-    --popup-border-strong: rgba(0, 0, 0, 0.18);
-    --popup-accent: #007aff;
-    --popup-accent-hover: #0062cc;
-    --popup-text-primary: #1c1c1e;
-    --popup-text-secondary: rgba(60, 60, 67, 0.65);
-    --popup-text-tertiary: rgba(60, 60, 67, 0.35);
-    --popup-shadow: 0 4px 14px rgba(0, 0, 0, 0.1);
-  }
-}
-
-/* Base Reset & Container */
-*, *::before, *::after {
-  box-sizing: border-box;
-}
-
+/* The body is the scroll container of an extension popup. */
 body {
   margin: 0;
   padding: 0;
-  width: var(--popup-width);
   max-height: var(--popup-max-height);
   background: var(--popup-bg);
   color: var(--popup-text-primary);
   font-family: var(--popup-font-family);
-  font-size: 13px;
-  line-height: 1.45;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+  font-size: var(--text-lg);
+  line-height: var(--leading);
   overflow-x: hidden;
   overflow-y: auto;
 }
@@ -79,8 +53,8 @@ body {
 .popup-container {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px;
+  gap: var(--space-4);
+  padding: var(--space-5);
 }
 
 /* Header */
@@ -88,7 +62,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding-bottom: 8px;
+  padding-bottom: var(--space-3);
   border-bottom: 1px solid var(--popup-border);
 }
 
@@ -101,204 +75,21 @@ body {
 
 .popup-header-host {
   margin: 2px 0 0 0;
-  font-size: 11px;
+  font-size: var(--text-sm);
   color: var(--popup-text-secondary);
 }
 
 .popup-header-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
-}
-
-/* Card / Panel */
-.popup-card {
-  background: var(--popup-card-bg);
-  border: 1px solid var(--popup-border);
-  border-radius: var(--popup-radius-md);
-  padding: 10px 12px;
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  transition: border-color 0.15s ease, background 0.15s ease;
-}
-
-.popup-card:hover {
-  border-color: var(--popup-border-strong);
-}
-
-.popup-card-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 8px;
-}
-
-.popup-card-title {
-  margin: 0;
-  font-size: 12px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--popup-text-secondary);
-}
-
-/* Buttons */
-.btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 6px 12px;
-  border-radius: var(--popup-radius-sm);
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  border: 1px solid transparent;
-  transition: all 0.15s ease;
-  user-select: none;
-}
-
-.btn-primary {
-  background: var(--popup-accent);
-  color: #ffffff;
-}
-
-.btn-primary:hover {
-  background: var(--popup-accent-hover);
-}
-
-.btn-secondary {
-  background: rgba(255, 255, 255, 0.08);
-  border-color: var(--popup-border);
-  color: var(--popup-text-primary);
-}
-
-.btn-secondary:hover {
-  background: rgba(255, 255, 255, 0.14);
-}
-
-.btn-sm {
-  padding: 4px 8px;
-  font-size: 11px;
-}
-
-.icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  padding: 0;
-  border: none;
-  background: transparent;
-  color: var(--popup-text-secondary);
-  border-radius: var(--popup-radius-sm);
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.icon-btn:hover {
-  color: var(--popup-text-primary);
-  background: rgba(255, 255, 255, 0.08);
-}
-
-/* Apple iOS/macOS Style Toggle Switch */
-.mac-switch {
-  position: relative;
-  display: inline-block;
-  width: 38px;
-  height: 22px;
-  flex-shrink: 0;
-}
-
-.mac-switch input {
-  opacity: 0;
-  width: 0;
-  height: 0;
-}
-
-.mac-switch-slider {
-  position: absolute;
-  cursor: pointer;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background-color: rgba(255, 255, 255, 0.18);
-  transition: 0.25s cubic-bezier(0.4, 0, 0.2, 1);
-  border-radius: 22px;
-}
-
-.mac-switch-slider::before {
-  position: absolute;
-  content: "";
-  height: 18px;
-  width: 18px;
-  left: 2px;
-  bottom: 2px;
-  background-color: #ffffff;
-  transition: 0.25s cubic-bezier(0.4, 0, 0.2, 1);
-  border-radius: 50%;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
-}
-
-.mac-switch input:checked + .mac-switch-slider {
-  background-color: var(--popup-success);
-}
-
-.mac-switch input:checked + .mac-switch-slider::before {
-  transform: translateX(16px);
-}
-
-/* Inputs & Form Groups */
-.input-text, .input-select {
-  width: 100%;
-  padding: 6px 10px;
-  background: rgba(0, 0, 0, 0.25);
-  border: 1px solid var(--popup-border);
-  border-radius: var(--popup-radius-sm);
-  color: var(--popup-text-primary);
-  font-family: inherit;
-  font-size: 12px;
-  outline: none;
-  transition: border-color 0.15s ease;
-}
-
-.input-text:focus, .input-select:focus {
-  border-color: var(--popup-accent);
-}
-
-/* Range Slider */
-.mac-slider {
-  -webkit-appearance: none;
-  width: 100%;
-  height: 4px;
-  border-radius: 2px;
-  background: rgba(255, 255, 255, 0.18);
-  outline: none;
-}
-
-.mac-slider::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: #ffffff;
-  cursor: pointer;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
-  transition: transform 0.1s ease;
-}
-
-.mac-slider::-webkit-slider-thumb:hover {
-  transform: scale(1.15);
+  gap: var(--space-2);
 }
 
 /* Toast Status Notice */
 .popup-toast {
-  padding: 6px 10px;
+  padding: var(--space-2) var(--space-4);
   border-radius: var(--popup-radius-sm);
-  font-size: 11px;
+  font-size: var(--text-sm);
   font-weight: 500;
   text-align: center;
   transition: opacity 0.2s ease, transform 0.2s ease;
@@ -313,15 +104,15 @@ body {
 }
 
 .popup-toast.success {
-  background: rgba(48, 209, 88, 0.15);
+  background: color-mix(in srgb, var(--popup-success) 15%, transparent);
   color: var(--popup-success);
-  border: 1px solid rgba(48, 209, 88, 0.25);
+  border: 1px solid color-mix(in srgb, var(--popup-success) 25%, transparent);
 }
 
 .popup-toast.danger {
-  background: rgba(255, 69, 58, 0.15);
+  background: color-mix(in srgb, var(--popup-danger) 15%, transparent);
   color: var(--popup-danger);
-  border: 1px solid rgba(255, 69, 58, 0.25);
+  border: 1px solid color-mix(in srgb, var(--popup-danger) 25%, transparent);
 }
 
 /* Status Badge */
@@ -329,9 +120,9 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 2px 8px;
-  border-radius: 12px;
-  font-size: 11px;
+  padding: 2px var(--space-3);
+  border-radius: var(--radius-full);
+  font-size: var(--text-sm);
   font-weight: 500;
   line-height: 1.4;
   user-select: none;
@@ -346,7 +137,7 @@ body {
 }
 
 .status-badge.status-idle {
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--surface-hover);
   color: var(--popup-text-secondary);
 }
 .status-badge.status-idle::before {
@@ -354,7 +145,7 @@ body {
 }
 
 .status-badge.status-syncing {
-  background: rgba(10, 132, 255, 0.15);
+  background: color-mix(in srgb, var(--popup-accent) 15%, transparent);
   color: var(--popup-accent);
 }
 .status-badge.status-syncing::before {
@@ -364,7 +155,7 @@ body {
 }
 
 .status-badge.status-success {
-  background: rgba(48, 209, 88, 0.15);
+  background: color-mix(in srgb, var(--popup-success) 15%, transparent);
   color: var(--popup-success);
 }
 .status-badge.status-success::before {
@@ -372,7 +163,7 @@ body {
 }
 
 .status-badge.status-error {
-  background: rgba(255, 69, 58, 0.15);
+  background: color-mix(in srgb, var(--popup-danger) 15%, transparent);
   color: var(--popup-danger);
 }
 .status-badge.status-error::before {

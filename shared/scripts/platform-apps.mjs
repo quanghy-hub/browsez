@@ -21,6 +21,7 @@ export const KIT_NAMES = [
   'storage-kit',
   'test-kit',
   'toast-kit',
+  'ui-kit',
   'url-kit',
 ];
 
@@ -30,6 +31,10 @@ export const KIT_NAMES = [
  * target paths are the ones the (now deleted) vendored copies used, so every
  * manifest, script tag and import statement keeps working unchanged.
  *
+ * ui-kit (shared/ui-kit/) is the UI foundation: CSS only, tokens -> base ->
+ * primitives. No app consumes it yet (Wave 1 ships the kit), so its target is
+ * the app's usual shared-code directory and every app receives it now.
+ *
  * @type {Record<string, Record<string, string>>}
  */
 export const KIT_TARGETS = {
@@ -37,15 +42,18 @@ export const KIT_TARGETS = {
     'foundation-kit': 'shared/foundation-kit',
     'popup-kit': 'shared/popup-kit',
     'toast-kit': 'shared/toast-kit',
+    'ui-kit': 'shared/ui-kit',
     'url-kit': 'shared/url-kit',
   },
   homepage: {
     'foundation-kit': 'src/shared/foundation-kit',
+    'ui-kit': 'src/shared/ui-kit',
     'url-kit': 'src/shared/url-kit',
   },
   session: {
     'foundation-kit': 'src/shared/foundation-kit',
     'popup-kit': 'src/shared/popup-kit',
+    'ui-kit': 'src/shared/ui-kit',
     'url-kit': 'src/shared/url-kit',
   },
   pacs: {
@@ -54,11 +62,13 @@ export const KIT_TARGETS = {
     'storage-kit': 'src/shared/storage-kit',
     'test-kit': 'src/shared/test-kit',
     'toast-kit': 'src/shared/toast-kit',
+    'ui-kit': 'src/shared/ui-kit',
     'url-kit': 'src/shared/url-kit',
   },
   reel: {
     'foundation-kit': 'popup/foundation-kit',
     'popup-kit': 'popup/popup-kit',
+    'ui-kit': 'popup/ui-kit',
     'url-kit': 'popup/url-kit',
     'toast-kit': 'shared/toast-kit',
   },
@@ -67,11 +77,14 @@ export const KIT_TARGETS = {
 /**
  * Non-kit shared directories that live once, in shared/<dir>/: sync-core (cloud
  * sync client plus the classic-script crypto module), browser-compat (browser ||
- * chrome wrapper), platform-mac (⌘/⌥ keys, trackpad inertia, HIG tokens),
+ * chrome wrapper), platform-mac (⌘/⌥ keys, trackpad inertia),
  * offscreen-runtime (offscreen document lifecycle) and media-detector (media
  * classification/scoring). They are copied with copySharedDirsForApp() next to
  * the kits; none of the names ends in "-kit", so KIT_NAMES/KIT_TARGETS do not
- * cover them.
+ * cover them. platform-mac no longer ships CSS (its dead `tokens.css` was removed
+ * when shared/ui-kit/tokens.css became the single token source) and no app imports
+ * it, so it is no longer vendored into pacs; the directory stays for its keys and
+ * trackpad modules.
  */
 export const SHARED_DIR_NAMES = ['browser-compat', 'media-detector', 'offscreen-runtime', 'platform-mac', 'sync-core'];
 
@@ -92,7 +105,6 @@ export const SHARED_DIR_TARGETS = {
   pacs: {
     'browser-compat': 'src/shared/browser-compat',
     'offscreen-runtime': 'src/shared/offscreen-runtime',
-    'platform-mac': 'src/shared/platform-mac',
     'sync-core': 'src/shared/sync-core',
   },
   reel: { 'media-detector': 'popup/media-detector' },

@@ -2,6 +2,7 @@ function render() {
   mainView.hidden = settingsOpen;
   settingsView.hidden = !settingsOpen;
   toggleSettings.classList.toggle("active", settingsOpen);
+  toggleSettings.setAttribute("aria-expanded", String(settingsOpen));
   renderMainView();
   renderSettingsView();
 }
@@ -58,8 +59,9 @@ function createSiteCard(site) {
         "button",
         {
           className: "danger",
-          onclick: () => {
-            removeSite(site.id);
+          title: "Remove this site and every session saved for it",
+          onclick: (e) => {
+            removeSite(site.id, e.currentTarget);
           },
         },
         "Remove",

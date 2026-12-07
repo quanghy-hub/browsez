@@ -1,0 +1,149 @@
+/**
+ * browsez UI kit — layer 3: feedback primitives.
+ *
+ * Status line ([role="status"]), badge, and the segmented control built from a
+ * native <fieldset> of <input type="radio"> — the radios stay in the DOM and
+ * keep arrow-key navigation, the label carries the paint.
+ *
+ * Requires tokens.css + base.css.
+ */
+
+/* Status line: one muted line under a control; takes no space while empty. */
+[role='status'] {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--space-6);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+[role='status']:empty {
+  display: none;
+}
+
+[role='status'][data-tone='accent'] {
+  color: var(--accent);
+}
+
+[role='status'][data-tone='success'] {
+  color: var(--success);
+}
+
+[role='status'][data-tone='warning'] {
+  color: var(--warning);
+}
+
+[role='status'][data-tone='danger'] {
+  color: var(--danger);
+}
+
+/* Badge / pill. */
+[data-badge] {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 2px var(--space-3);
+  border-radius: var(--radius-full);
+  background: var(--surface-hover);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+  user-select: none;
+}
+
+[data-badge][data-tone='accent'] {
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  color: var(--accent);
+}
+
+[data-badge][data-tone='success'] {
+  background: color-mix(in srgb, var(--success) 15%, transparent);
+  color: var(--success);
+}
+
+[data-badge][data-tone='warning'] {
+  background: color-mix(in srgb, var(--warning) 15%, transparent);
+  color: var(--warning);
+}
+
+[data-badge][data-tone='danger'] {
+  background: color-mix(in srgb, var(--danger) 15%, transparent);
+  color: var(--danger);
+}
+
+/* Optional status dot inside a badge. */
+[data-badge] > [data-dot] {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: currentColor;
+}
+
+/**
+ * Segmented control:
+ *   <fieldset data-segmented><legend data-visually-hidden>…</legend>
+ *     <label><input type="radio" name="x" checked><span>Tile</span></label>
+ *     …
+ *   </fieldset>
+ */
+fieldset[data-segmented] {
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+  margin: 0;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+fieldset[data-segmented] > label {
+  position: relative;
+  display: inline-flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  min-height: 26px;
+  padding: var(--space-1) var(--space-3);
+  border-radius: calc(var(--radius-sm) - 2px);
+  color: var(--text-muted);
+  font-size: var(--text-md);
+  font-weight: 500;
+  text-align: center;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background-color var(--duration-fast) var(--ease),
+    color var(--duration-fast) var(--ease);
+}
+
+fieldset[data-segmented] > label:hover {
+  color: var(--text);
+}
+
+/* Kept focusable and keyboard-navigable; the label shows the selection. */
+fieldset[data-segmented] input[type='radio'] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+fieldset[data-segmented] > label:has(input[type='radio']:checked) {
+  background: var(--surface-raised);
+  color: var(--accent);
+}
+
+/* Focus ring of base.css, moved from the hidden radio to its label. */
+fieldset[data-segmented] > label:has(input[type='radio']:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
