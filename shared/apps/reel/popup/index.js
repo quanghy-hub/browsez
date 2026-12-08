@@ -13,7 +13,7 @@ import {
   renderInfo,
 } from "./dom.js";
 import { getToolConfig } from "./toolConfig.js";
-import { refreshToolStatus, verifyTool } from "./toolStatus.js";
+import { availableToolLabels, refreshToolStatus, verifyTool } from "./toolStatus.js";
 import {
   getCurrentTabPlayableUrl,
   getPopupPageContext,
@@ -116,16 +116,27 @@ function getLoadedContext(url) {
 }
 
 async function refreshSelectedToolStatus(force = false) {
-  return refreshToolStatus(
+  const ready = await refreshToolStatus(
     selectedTool(),
     selectedToolNote(),
     setStatus,
     force,
   );
+  renderActiveHosts();
+  return ready;
 }
 
 async function verifySelectedTool(force = true) {
-  return verifyTool(selectedTool(), selectedToolNote(), setStatus, force);
+  const ready = await verifyTool(selectedTool(), selectedToolNote(), setStatus, force);
+  renderActiveHosts();
+  return ready;
+}
+
+function renderActiveHosts() {
+  const labels = availableToolLabels();
+  dom.activeHostDisplay.textContent = labels.length
+    ? labels.join(" · ")
+    : "No CLI tools detected";
 }
 
 async function fillCurrentTabUrl() {

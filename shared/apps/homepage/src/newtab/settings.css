@@ -202,7 +202,10 @@
   border-radius: 6px;
   font-size: 13px;
   color: var(--text-muted);
-  transition: all 0.15s ease;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease,
+    box-shadow 0.15s ease;
 }
 
 /* The radio is clipped, so its focus ring is drawn on the visible label. */

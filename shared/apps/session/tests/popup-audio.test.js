@@ -3,7 +3,10 @@ const fs = require("node:fs");
 const test = require("node:test");
 
 const popupHtml = fs.readFileSync("src/popup.html", "utf8");
-const popupAudioCss = fs.readFileSync("src/popup.audio.css", "utf8");
+const popupAudioCss = [
+  fs.readFileSync("src/shared/popup-kit/popup-audio.css", "utf8"),
+  fs.readFileSync("src/popup.audio.css", "utf8"),
+].join("\n");
 
 test("popup keeps compact volume controls outside session views", () => {
   const panelIndex = popupHtml.indexOf('id="audioVolumePanel"');

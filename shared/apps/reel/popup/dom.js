@@ -5,6 +5,7 @@ export const dom = {
   downloadBtn: document.getElementById("downloadBtn"),
   stopBtn: document.getElementById("stopBtn"),
   toolSelect: document.getElementById("toolSelect"),
+  activeHostDisplay: document.getElementById("activeHostDisplay"),
   formatWrapper: document.getElementById("formatWrapper"),
   formatSelect: document.getElementById("formatSelect"),
   saveSelect: document.getElementById("saveSelect"),

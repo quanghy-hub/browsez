@@ -4,7 +4,10 @@ const test = require("node:test");
 
 const popupHtml = fs.readFileSync("src/popup.html", "utf8");
 const popupCss = fs.readFileSync("src/popup.css", "utf8");
-const popupAudioCss = fs.readFileSync("src/popup.audio.css", "utf8");
+const popupAudioCss = [
+  fs.readFileSync("src/shared/popup-kit/popup-audio.css", "utf8"),
+  fs.readFileSync("src/popup.audio.css", "utf8"),
+].join("\n");
 const popupBase = fs.readFileSync("src/shared/popup-kit/popup-base.css", "utf8");
 const popupTokens = fs.readFileSync(
   "src/shared/popup-kit/popup-tokens.css",
@@ -25,6 +28,10 @@ test("the popup loads ui-kit tokens and base before the popup shell", () => {
   assert.ok(base > tokens, "base.css follows tokens.css");
   assert.ok(shell > base, "popup-base follows the ui-kit");
   assert.ok(palette > shell, "the popup palette follows popup-base");
+  const audio = popupHtml.indexOf('href="shared/popup-kit/popup-audio.css"');
+  const appAudio = popupHtml.indexOf('href="popup.audio.css"');
+  assert.ok(audio > palette, "the shared audio panel follows the palette");
+  assert.ok(appAudio > audio, "the app audio overrides follow the shared panel");
 });
 
 test("popup-base consumes ui-kit tokens instead of duplicating the palette", () => {

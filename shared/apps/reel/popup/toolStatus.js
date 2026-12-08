@@ -14,6 +14,13 @@ export function formatToolStatus(tool) {
   return `${label} is ready${data.version ? ` (${data.version})` : ""}.`;
 }
 
+export function availableToolLabels() {
+  const tools = toolStatus?.tools || {};
+  return Object.entries(tools)
+    .filter(([, data]) => data?.available)
+    .map(([tool]) => TOOL_LABELS[tool] || tool);
+}
+
 export async function refreshToolStatus(tool, note, setStatus, force = false) {
   if (!toolStatus) setStatus(note || "Checking CLI...");
   const data = await ensureToolStatus(force);

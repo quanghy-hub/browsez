@@ -462,7 +462,7 @@ button.secondary {
     font-size: 12px;
     font-weight: 500;
     cursor: pointer;
-    transition: all 0.15s ease;
+    transition: background-color 0.15s ease;
 }
 
 button.secondary:hover {
