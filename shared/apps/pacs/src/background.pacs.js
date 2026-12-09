@@ -1,5 +1,3 @@
-const PACS_VIEWER_PATH = "/ris/vrViewer";
-
 // Content scripts are injected programmatically (the manifest no longer
 // declares them), so re-inject whenever a page finishes loading on a site
 // that has the viewer-tabs feature enabled.

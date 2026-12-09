@@ -1,4 +1,3 @@
-const PACS_VIEWER_PATH = "/ris/vrViewer";
 // Hosts with viewer tabs enabled. Every page load in every tab checks this
 // short list instead of reading the whole session state.
 const PACS_VIEWER_HOSTS_KEY = "pacsViewerHosts";
