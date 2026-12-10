@@ -42,6 +42,11 @@ button.inline-button {
     min-height: 34px;
 }
 
+/* Compact cards: less vertical padding than desktop popup.css. */
+.card {
+    padding: var(--space-2) var(--space-4);
+}
+
 /* 44px tap floor from base.css [data-tap], re-asserted over the desktop reset in popup.css. */
 [data-tap] {
     min-width: 44px;
@@ -62,13 +67,13 @@ button.inline-button {
 .item,
 .host-blacklist-row,
 .offline-row {
-    min-height: 44px;
+    min-height: 36px;
 }
 
 .toggle,
 .checkbox-label,
 .radio-label {
-    min-height: 44px;
+    min-height: 36px;
 }
 
 .checkbox-label,
@@ -81,25 +86,25 @@ button[data-tap] {
     min-height: 44px;
 }
 
-/* popup.css pins the header checkbox at 15px; give it a 44px tap area in this build. */
+/* popup.css pins the header checkbox at 15px; give it a 36px tap area in this build. */
 .card-title-actions input[type='checkbox'],
 .host-blacklist-row input[type='checkbox'] {
-    width: 44px;
-    height: 44px;
-    min-width: 44px;
-    min-height: 44px;
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    min-height: 36px;
 }
 
 .card-title-actions {
-    width: 88px;
-    height: 44px;
-    flex: 0 0 88px;
+    width: 76px;
+    height: 36px;
+    flex: 0 0 76px;
 }
 
 .drag-handle {
-    width: 40px;
-    height: 40px;
-    min-width: 40px;
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
 }
 
 /* Tile is the tap target; its checkbox keeps a >=44px hit area via padding
@@ -122,11 +127,11 @@ button[data-tap] {
 
 /* Give the 40px row toggles their own column instead of overlapping the value field. */
 .table {
-    grid-template-columns: 88px 68px minmax(0, 1fr) minmax(0, 1fr) 40px;
+    grid-template-columns: 88px 68px minmax(0, 1fr) minmax(0, 1fr) 36px;
     column-gap: 6px;
 }
 
 .table-api-services {
-    grid-template-columns: 88px 68px minmax(0, 1.7fr) minmax(0, 0.3fr) 40px;
+    grid-template-columns: 88px 68px minmax(0, 1.7fr) minmax(0, 0.3fr) 36px;
     column-gap: 6px;
 }

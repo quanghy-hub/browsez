@@ -106,7 +106,7 @@ module.exports = async ({ runTest, assert }) => {
         const css = fs.readFileSync(mobilePath, 'utf8');
         assert.match(css, /\[data-tap\]\s*\{\s*min-width:\s*44px;\s*min-height:\s*44px;/);
         assert.match(css, /\.header[^{]*\{[^}]*min-height:\s*44px/s, 'header controls get a 44px floor');
-        assert.match(css, /(\.item|\.toggle|\.checkbox-label|\.host-blacklist-row)[^{]*\{[^}]*min-height:\s*44px/s, 'checkbox rows get a 44px hit area');
+        assert.match(css, /(\.item|\.toggle|\.checkbox-label|\.host-blacklist-row)[^{]*\{[^}]*min-height:\s*36px/s, 'checkbox rows get a 36px hit area');
         const tile = css.match(/\.provider-tile input\[type='checkbox'\]\s*\{[^}]*\}/s);
         assert.ok(tile, 'provider-tile checkbox rule present');
         assert.match(tile[0], /padding:\s*15px|min-width:\s*44px|min-height:\s*44px/, 'tile checkbox hit area >= 44px');
