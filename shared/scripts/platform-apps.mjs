@@ -9,6 +9,7 @@ export const APP_PLATFORMS = {
   session: ['chromez', 'mobile'],
   pacs: ['firefoxz'],
   reel: ['chromez', 'firefoxz'],
+  clipsync: ['chromez', 'firefoxz', 'mobile'],
 };
 
 /**
@@ -72,6 +73,10 @@ export const KIT_TARGETS = {
     'url-kit': 'popup/url-kit',
     'toast-kit': 'shared/toast-kit',
   },
+  clipsync: {
+    'foundation-kit': 'src/shared/foundation-kit',
+    'ui-kit': 'src/shared/ui-kit',
+  },
 };
 
 /**
@@ -108,6 +113,7 @@ export const SHARED_DIR_TARGETS = {
     'sync-core': 'src/shared/sync-core',
   },
   reel: { 'media-detector': 'popup/media-detector' },
+  clipsync: {},
 };
 
 export const TEST_COMMANDS = {
@@ -116,6 +122,7 @@ export const TEST_COMMANDS = {
   session: 'node scripts/run-tests.mjs',
   pacs: 'node scripts/run-tests.mjs',
   reel: "node --test tests/*.test.mjs && python3 -m unittest discover -s tests -p 'test_*.py'",
+  clipsync: 'node scripts/run-tests.mjs',
 };
 
 /**
@@ -130,6 +137,7 @@ export const REQUIRED_APP_SCRIPTS = {
   session: ['lint', 'test'],
   pacs: ['lint', 'test'],
   reel: ['lint', 'test'],
+  clipsync: ['lint', 'test'],
 };
 
 /**
@@ -153,4 +161,5 @@ export const FIREFOX_XPI_INCLUDES = {
     'icon128.png',
     'shared',
   ],
+  clipsync: ['manifest.json', 'src'],
 };
