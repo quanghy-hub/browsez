@@ -9,7 +9,11 @@
   const isFirefox =
     (typeof browser !== 'undefined' && typeof browser.runtime?.getBrowserInfo === 'function') ||
     /\bFirefox\//.test(ua);
-  const isAndroid = /Android/i.test(ua);
+  const isAndroid =
+    /Android/i.test(ua) ||
+    (typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(pointer: coarse)').matches);
   const root = document.documentElement;
   root.classList.toggle('is-firefox', isFirefox);
   root.classList.toggle('is-android', isAndroid);

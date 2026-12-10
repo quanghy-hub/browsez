@@ -53,6 +53,12 @@ button.inline-button {
     min-height: 44px;
 }
 
+/* Inside cards the 36px row controls win over the 44px tap floor. */
+.card [data-tap] {
+    min-width: 36px;
+    min-height: 36px;
+}
+
 /* Header controls get the same 44px floor as [data-tap]. */
 .header-actions {
     min-height: 44px;

@@ -107,6 +107,7 @@ module.exports = async ({ runTest, assert }) => {
         assert.match(css, /\[data-tap\]\s*\{\s*min-width:\s*44px;\s*min-height:\s*44px;/);
         assert.match(css, /\.header[^{]*\{[^}]*min-height:\s*44px/s, 'header controls get a 44px floor');
         assert.match(css, /(\.item|\.toggle|\.checkbox-label|\.host-blacklist-row)[^{]*\{[^}]*min-height:\s*36px/s, 'checkbox rows get a 36px hit area');
+        assert.match(css, /\.card \[data-tap\] \{[^}]*min-height:\s*36px/s, 'controls inside cards are capped at a 36px floor so rows stay compact');
         const tile = css.match(/\.provider-tile input\[type='checkbox'\]\s*\{[^}]*\}/s);
         assert.ok(tile, 'provider-tile checkbox rule present');
         assert.match(tile[0], /padding:\s*15px|min-width:\s*44px|min-height:\s*44px/, 'tile checkbox hit area >= 44px');
