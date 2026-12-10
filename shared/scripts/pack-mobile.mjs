@@ -149,7 +149,7 @@ export const MOBILE_EXTENSIONS = [
     zipFileName: 'mobile-homepage.zip',
     dir: path.join(ROOT_DIR, 'dist', 'mobile', 'homepage'),
     prebuild: 'node shared/scripts/build-platform.mjs --platform=mobile --app=homepage',
-    includes: ['manifest.json', 'src', 'assets', 'README.md'],
+    includes: ['manifest.json', 'src', 'assets'],
     excludes: new Set(['.DS_Store', 'Thumbs.db', 'node_modules']),
   },
   {

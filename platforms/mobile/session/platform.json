@@ -3,5 +3,11 @@
     "description": "Save and switch cookie-based login sessions optimized for mobile Chromium browsers (Quetta, Kiwi, Lemur)."
   },
   "deleteKeys": [],
-  "remove": []
+  "remove": [
+    "package-lock.json",
+    "CHROMEWEBSTORE.md",
+    "README.md",
+    "PRIVACY.md",
+    "eslint.config.mjs"
+  ]
 }

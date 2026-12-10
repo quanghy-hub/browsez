@@ -5,6 +5,11 @@
   "deleteKeys": [],
   "remove": [
     "AGENTS.md",
-    "docs/ARCHITECTURE.md"
+    "docs/ARCHITECTURE.md",
+    "package-lock.json",
+    "CHANGELOG.md",
+    "CHROMEWEBSTORE.md",
+    "README.md",
+    "eslint.config.js"
   ]
 }

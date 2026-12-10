@@ -20,5 +20,8 @@
     "build:all": "node shared/scripts/build-all.mjs",
     "e2e": "node shared/scripts/e2e.mjs",
     "install:firefox": "node shared/scripts/install-firefox.mjs"
+  },
+  "devDependencies": {
+    "terser": "^5.51.4"
   }
 }

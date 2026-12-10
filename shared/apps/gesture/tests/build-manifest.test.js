@@ -12,11 +12,11 @@ if (!fs.existsSync(contentBundle)) {
 }
 
 module.exports = async ({ runTest, assert }) => {
-    runTest('buildBundle: file dist/content-bundle.js phải tồn tại và > 400KB', () => {
+    runTest('buildBundle: file dist/content-bundle.js phải tồn tại và > 300KB (đã minify)', () => {
         const bundlePath = path.resolve(__dirname, '..', 'dist/content-bundle.js');
         assert.equal(fs.existsSync(bundlePath), true, 'dist/content-bundle.js does not exist');
         const stat = fs.statSync(bundlePath);
-        assert.ok(stat.size > 400000, `Bundle size ${stat.size} bytes is too small`);
+        assert.ok(stat.size > 300000, `Bundle size ${stat.size} bytes is too small`);
     });
 
     runTest('buildBundle: file dist/page-api-bundle.js phải tồn tại và > 5KB', () => {

@@ -3,5 +3,10 @@
     "description": "Custom new tab page with grouped quicklinks optimized for mobile Chromium browsers (Quetta, Kiwi, Lemur)"
   },
   "deleteKeys": [],
-  "remove": []
+  "remove": [
+    "package-lock.json",
+    "CHROMEWEBSTORE.md",
+    "README.md",
+    "eslint.config.mjs"
+  ]
 }

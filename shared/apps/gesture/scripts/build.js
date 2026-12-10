@@ -202,7 +202,46 @@ function validateSwImports() {
     return swPaths.length;
 }
 
-function buildBundle(fileList, outputFileName) {
+// Optional minify: terser is a repo-root devDependency, so from inside the repo
+// the dynamic import below resolves upward to <repo>/node_modules. Standalone
+// dist copies have no terser and silently keep the unminified bundle.
+let terserPromise = null;
+function loadTerser() {
+    if (!terserPromise) {
+        terserPromise = import('terser').catch(() => null);
+    }
+    return terserPromise;
+}
+
+async function minifyJsBundle(outputPath) {
+    try {
+        const terser = await loadTerser();
+        if (!terser || typeof terser.minify !== 'function') return;
+        const code = fs.readFileSync(outputPath, 'utf8');
+        // Preserve the generated banner as a preamble; strip it before minifying.
+        let banner = '';
+        let body = code;
+        if (code.startsWith('/**')) {
+            const bannerEnd = code.indexOf('*/');
+            if (bannerEnd > 0) {
+                banner = code.slice(0, bannerEnd + 2);
+                body = code.slice(bannerEnd + 2);
+            }
+        }
+        const result = await terser.minify(body, {
+            compress: true,
+            mangle: false,
+            format: { comments: false },
+        });
+        if (result.error) throw result.error;
+        if (!result.code) return;
+        fs.writeFileSync(outputPath, banner ? `${banner}\n${result.code}\n` : `${result.code}\n`, 'utf8');
+    } catch (error) {
+        console.warn(`\x1b[33m⚠ Minify skipped for ${path.basename(outputPath)}: ${error.message} (keeping original)\x1b[0m`);
+    }
+}
+
+async function buildBundle(fileList, outputFileName) {
     const startTime = Date.now();
     const contents = [];
 
@@ -227,9 +266,10 @@ function buildBundle(fileList, outputFileName) {
     const outputPath = path.join(DIST_DIR, outputFileName);
     const bundleContent = contents.join('\n');
     fs.writeFileSync(outputPath, bundleContent, 'utf8');
+    await minifyJsBundle(outputPath);
 
     const duration = Date.now() - startTime;
-    const sizeKb = (Buffer.byteLength(bundleContent, 'utf8') / 1024).toFixed(1);
+    const sizeKb = (fs.statSync(outputPath).size / 1024).toFixed(1);
     console.log(`\x1b[32m✔ Built ${outputFileName}\x1b[0m (${sizeKb} KB) in ${duration}ms`);
 }
 
@@ -268,23 +308,28 @@ function buildCssBundle(fileList, outputFileName) {
     console.log(`\x1b[32m✔ Built ${outputFileName}\x1b[0m (${sizeKb} KB) in ${duration}ms`);
 }
 
-function build() {
+let buildRunning = false;
+async function build() {
+    if (buildRunning) return;
+    buildRunning = true;
     console.log('\x1b[36mBuilding Gesture Extension content bundles...\x1b[0m');
     try {
         const swImportCount = validateSwImports();
         console.log(`\x1b[36m✔ Service worker imports validated (${swImportCount} files).\x1b[0m`);
-        buildBundle(ISOLATED_FILES, 'content-bundle.js');
-        buildBundle(MAIN_FILES, 'page-api-bundle.js');
+        await buildBundle(ISOLATED_FILES, 'content-bundle.js');
+        await buildBundle(MAIN_FILES, 'page-api-bundle.js');
         buildCssBundle(CSS_FILES, 'content-bundle.css');
         console.log('\x1b[32m✔ All bundles built successfully.\x1b[0m');
     } catch (error) {
         console.error('\x1b[31m✘ Build failed:\x1b[0m', error.message);
         process.exit(1);
+    } finally {
+        buildRunning = false;
     }
 }
 
 if (process.argv.includes('--watch')) {
-    build();
+    void build();
     console.log('\x1b[35mWatching for changes in shared/ and content/...\x1b[0m');
     const watchDirs = ['shared', 'content'].map((d) => path.join(ROOT_DIR, d));
     let debounceTimer = null;
@@ -295,11 +340,11 @@ if (process.argv.includes('--watch')) {
                 clearTimeout(debounceTimer);
                 debounceTimer = setTimeout(() => {
                     console.log(`\x1b[33mFile changed: ${filename}. Rebuilding...\x1b[0m`);
-                    build();
+                    void build();
                 }, 100);
             });
         }
     });
 } else {
-    build();
+    void build();
 }

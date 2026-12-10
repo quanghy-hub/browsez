@@ -145,7 +145,8 @@ test('copySharedDirsForApp copies every shared dir an app lists, byte-identical 
         const dest = path.join(outDir, target);
         assert.ok(fs.existsSync(dest), `copySharedDirsForApp did not create ${app}/${target}`);
         const source = path.join(REPO_ROOT, 'shared', name);
-        assert.deepEqual(listFiles(dest), listFiles(source), `${app}/${target} file list differs from shared/${name}`);
+        // Kits/shared dirs ship without *.md (docs never ship in dist).
+        assert.deepEqual(listFiles(dest), listFiles(source).filter((f) => !f.endsWith('.md')), `${app}/${target} file list differs from shared/${name}`);
         for (const file of listFiles(dest)) {
           assert.equal(
             fs.readFileSync(path.join(dest, file), 'utf8'),
@@ -174,7 +175,7 @@ test('copyKitsForApp copies all six kits for pacs, byte-identical to shared/<kit
     for (const kit of KIT_NAMES) {
       const dest = path.join(outDir, 'src', 'shared', kit);
       assert.ok(fs.existsSync(dest), `copyKitsForApp did not create src/shared/${kit}`);
-      assert.deepEqual(listFiles(dest), listFiles(path.join(REPO_ROOT, 'shared', kit)));
+      assert.deepEqual(listFiles(dest), listFiles(path.join(REPO_ROOT, 'shared', kit)).filter((f) => !f.endsWith('.md')));
       for (const file of listFiles(dest)) {
         const actual = fs.readFileSync(path.join(dest, file), 'utf8');
         const expected = fs.readFileSync(path.join(REPO_ROOT, 'shared', kit, file), 'utf8');
@@ -204,7 +205,7 @@ test('copySharedDirsForApp copies sync-core for pacs, byte-identical to shared/s
     const dest = path.join(outDir, 'src', 'shared', 'sync-core');
     assert.ok(fs.existsSync(path.join(dest, 'crypto.global.js')), 'copySharedDirsForApp did not copy crypto.global.js');
     assert.ok(!fs.existsSync(path.join(dest, 'stale.js')), 'stale files must not survive the copy');
-    assert.deepEqual(listFiles(dest), listFiles(path.join(REPO_ROOT, 'shared', 'sync-core')));
+    assert.deepEqual(listFiles(dest), listFiles(path.join(REPO_ROOT, 'shared', 'sync-core')).filter((f) => !f.endsWith('.md')));
     for (const file of listFiles(dest)) {
       const actual = fs.readFileSync(path.join(dest, file), 'utf8');
       const expected = fs.readFileSync(path.join(REPO_ROOT, 'shared', 'sync-core', file), 'utf8');

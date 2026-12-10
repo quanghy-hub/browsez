@@ -300,7 +300,8 @@ test('copyKitsForApp hands every app a byte-identical ui-kit', () => {
       assert.equal(entry.target, KIT_TARGETS[app]['ui-kit']);
 
       const dest = path.join(outDir, entry.target);
-      assert.deepEqual(listFiles(dest), listFiles(KIT_DIR), `${app}/${entry.target} file list differs from shared/ui-kit`);
+      // The shipped copy excludes *.md docs by design (see kit-copy.mjs).
+      assert.deepEqual(listFiles(dest), listFiles(KIT_DIR).filter((f) => !f.endsWith('.md')), `${app}/${entry.target} file list differs from shared/ui-kit`);
       for (const file of listFiles(dest)) {
         assert.equal(
           fs.readFileSync(path.join(dest, file), 'utf8'),

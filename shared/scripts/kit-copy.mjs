@@ -85,7 +85,13 @@ function copySharedTargets(targets, outDir, repoRoot, kind) {
     const dest = path.join(outDir, relTarget);
     fs.rmSync(dest, { recursive: true, force: true });
     fs.mkdirSync(path.dirname(dest), { recursive: true });
-    fs.cpSync(source, dest, { recursive: true, dereference: true });
+    // Docs (*.md, e.g. ui-kit README.md) must not ship in dist; they are not
+    // needed at runtime and bloat every platform build.
+    fs.cpSync(source, dest, {
+      recursive: true,
+      dereference: true,
+      filter: (srcPath) => path.extname(srcPath).toLowerCase() !== '.md',
+    });
     copied.push({ name, target: relTarget, dest });
   }
   return copied;
