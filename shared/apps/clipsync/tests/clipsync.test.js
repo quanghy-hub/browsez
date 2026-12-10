@@ -268,6 +268,144 @@ test('sync roundtrip: push from device A, pull on device B, delete propagates ba
   );
 });
 
+function fakeEl(props = {}) {
+  return {
+    tagName: 'DIV',
+    type: undefined,
+    value: '',
+    selectionStart: 0,
+    selectionEnd: 0,
+    isContentEditable: false,
+    readOnly: false,
+    disabled: false,
+    style: {},
+    classList: { add() {}, remove() {}, contains() { return false; } },
+    children: [],
+    textContent: '',
+    className: '',
+    _events: [],
+    setRangeText(text, start, end) {
+      this.value = this.value.slice(0, start) + text + this.value.slice(end);
+      this.selectionStart = this.selectionEnd = start + text.length;
+    },
+    dispatchEvent(e) {
+      this._events.push(e.type);
+      return true;
+    },
+    addEventListener() {},
+    appendChild(c) {
+      this.children.push(c);
+    },
+    setAttribute() {},
+    getBoundingClientRect() {
+      return { left: 0, right: 100, top: 0, bottom: 20, width: 100, height: 20 };
+    },
+    closest() {
+      return null;
+    },
+    contains() {
+      return false;
+    },
+    focus() {},
+    remove() {},
+    ...props,
+  };
+}
+
+function loadContent(documentFake) {
+  const sandbox = {
+    console,
+    document: documentFake,
+    location: { href: 'https://example.test/page' },
+    chrome: {
+      runtime: {
+        sendMessage: async () => ({ ok: true }),
+        lastError: null,
+      },
+    },
+    window: {
+      getSelection: () => ({ toString: () => 'window-selection' }),
+      matchMedia: () => ({ matches: false }),
+      screen: { height: 900 },
+    },
+    Event: class {
+      constructor(type) {
+        this.type = type;
+      }
+    },
+    setTimeout,
+    clearTimeout,
+  };
+  sandbox.globalThis = sandbox;
+  sandbox.self = sandbox;
+  vm.createContext(sandbox);
+  const code = fs.readFileSync(path.join(__dirname, '..', 'src', 'content.js'), 'utf8');
+  vm.runInContext(code, sandbox, { filename: 'content.js' });
+  return sandbox.__clipsyncFloat;
+}
+
+function fakeDocument(activeElement) {
+  return {
+    activeElement: activeElement || null,
+    addEventListener() {},
+    createElement(tag) {
+      return fakeEl({ tagName: String(tag).toUpperCase() });
+    },
+    head: fakeEl({ tagName: 'HEAD' }),
+    body: fakeEl({ tagName: 'BODY' }),
+    documentElement: fakeEl({ tagName: 'HTML' }),
+    execCommand() {
+      this._execCalled = true;
+      return true;
+    },
+  };
+}
+
+test('floating icon helpers: editable target detection', () => {
+  const doc = fakeDocument();
+  const api = loadContent(doc);
+  assert.ok(api, 'content script exposes __clipsyncFloat helpers');
+  assert.equal(api.isEditableTarget(fakeEl({ tagName: 'INPUT', type: 'password' })), false);
+  assert.equal(api.isEditableTarget(fakeEl({ tagName: 'INPUT', type: 'text' })), true);
+  assert.equal(api.isEditableTarget(fakeEl({ tagName: 'INPUT', type: 'checkbox' })), false);
+  assert.equal(api.isEditableTarget(fakeEl({ tagName: 'TEXTAREA' })), true);
+  assert.equal(api.isEditableTarget(fakeEl({ tagName: 'TEXTAREA', readOnly: true })), false);
+  assert.equal(api.isEditableTarget(fakeEl({ tagName: 'DIV', isContentEditable: true })), true);
+  assert.equal(api.isEditableTarget(fakeEl({ tagName: 'DIV' })), false);
+  assert.equal(api.isEditableTarget(null), false);
+});
+
+test('floating helpers: field selection extraction for capture', () => {
+  const field = fakeEl({
+    tagName: 'TEXTAREA',
+    value: 'hello world',
+    selectionStart: 6,
+    selectionEnd: 11,
+  });
+  const api = loadContent(fakeDocument(field));
+  assert.equal(api.getCopyText(), 'world');
+
+  const pw = fakeEl({ tagName: 'INPUT', type: 'password', value: 'secret', selectionStart: 0, selectionEnd: 6 });
+  const api2 = loadContent(fakeDocument(pw));
+  assert.equal(api2.getCopyText(), '');
+
+  const api3 = loadContent(fakeDocument(fakeEl({ tagName: 'DIV' })));
+  assert.equal(api3.getCopyText(), 'window-selection');
+});
+
+test('floating helpers: insertTextAtActive inserts into a textarea', () => {
+  const field = fakeEl({
+    tagName: 'TEXTAREA',
+    value: 'ab',
+    selectionStart: 1,
+    selectionEnd: 1,
+  });
+  const api = loadContent(fakeDocument(field));
+  assert.equal(api.insertTextAtActive('X'), true);
+  assert.equal(field.value, 'aXb');
+  assert.ok(field._events.includes('input'));
+});
+
 test('popup pins a pixel height on touch devices so the mobile sheet cannot collapse', () => {
   const css = fs.readFileSync(path.join(__dirname, '..', 'src', 'popup.css'), 'utf8');
   assert.match(css, /html\.is-android \.popup-clip\s*\{[^}]*height:\s*var\(--popup-h,\s*100dvh\)/s);
@@ -275,4 +413,15 @@ test('popup pins a pixel height on touch devices so the mobile sheet cannot coll
   const js = fs.readFileSync(path.join(__dirname, '..', 'src', 'popup.js'), 'utf8');
   assert.match(js, /screen\.height/);
   assert.match(js, /--popup-h/);
+});
+
+test('elementInside identifies FAB/panel descendants so focus there does not steal the active field', () => {
+  const api = loadContent(fakeDocument(null));
+  const child = {};
+  const root = { contains: (el) => el === child };
+  assert.equal(api.elementInside(child, root), true);
+  assert.equal(api.elementInside(root, root), true);
+  assert.equal(api.elementInside({}, root), false);
+  assert.equal(api.elementInside(child, null), false);
+  assert.equal(api.elementInside(null, root), false);
 });
