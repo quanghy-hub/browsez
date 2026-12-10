@@ -299,8 +299,10 @@ test("auto-sync reports a missing API code instead of silently stopping", async 
   await device.autoSync();
   assert.match(device.status(), /Auto sync succeeded/);
 
-  // Session storage is cleared when the browser restarts.
+  // No API code in any store (the code now lives in local storage, so
+  // clearing session storage alone no longer loses it).
   delete device.sessionStore.syncApiCode;
+  delete device.localStore.syncApiCode;
   await device.setSites([site("two.example")]);
   await device.autoSync();
   assert.match(device.status(), /Auto sync paused: enter the API code in settings/);
