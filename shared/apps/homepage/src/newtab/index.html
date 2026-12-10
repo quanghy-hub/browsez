@@ -77,6 +77,7 @@
       <button
         id="edit-mode-btn"
         type="button"
+        aria-pressed="false"
         title="Toggle Edit Mode"
         aria-label="Toggle edit mode"
       >
@@ -168,7 +169,7 @@
 
         <div class="settings-slider-row">
           <span class="settings-slider-label">Icon Size</span>
-          <span id="setting-icon-size-val">56px</span>
+          <span id="setting-icon-size-val" aria-live="polite">56px</span>
           <input
             type="range"
             id="setting-icon-size"

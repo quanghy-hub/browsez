@@ -1,4 +1,9 @@
 function setBusy(isBusy) {
+  try {
+    document.querySelector?.(".popup")?.setAttribute("aria-busy", String(Boolean(isBusy)));
+  } catch {
+    // aria-busy is advisory; disabling the controls below is the contract.
+  }
   document.querySelectorAll("button, input").forEach((element) => {
     if (isBusy) {
       element.dataset.busyDisabled = element.disabled ? "true" : "false";

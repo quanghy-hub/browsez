@@ -21,6 +21,7 @@ async function runAllTests() {
     await require('./storage-sync-messages.test.js')({ runTest, assert });
     await require('./shared-kit.test.js')({ runTest, assert });
     await require('./ui-adoption.test.js')({ runTest, assert });
+    await require('./pacs-gesture-a11y.test.js')({ runTest, assert });
     await require('./quick-search-forum.test.js')({ runTest, assert });
     await require('./build-manifest.test.js')({ runTest, assert });
 

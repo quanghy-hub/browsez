@@ -15,7 +15,7 @@
 .modal {
   background: var(--surface-raised);
   border-radius: var(--radius-lg);
-  padding: 24px 28px;
+  padding: var(--space-5);
   width: 360px;
   max-width: 90vw;
   /* Never taller than the visible viewport (375px window, 200% zoom): the
@@ -28,7 +28,7 @@
 
 .modal h3 {
   margin-bottom: 18px;
-  font-size: 16px;
+  font-size: var(--text-lg);
   font-weight: 600;
   color: var(--text);
 }
@@ -126,19 +126,22 @@
 .modal select {
   display: block;
   width: 100%;
+  min-height: 44px;
   margin-top: 5px;
   padding: 9px 12px;
   border: none;
   border-radius: 8px;
   background: var(--surface);
   color: var(--text);
-  font-size: 14px;
+  font-size: var(--text-md);
 }
 
 /* No local focus rule here: base.css draws the one :focus-visible ring. */
 .modal input[type='range'] {
   display: block;
   width: 100%;
+  min-height: 28px;
+  height: 28px;
   margin-top: 0;
   -webkit-appearance: none;
   appearance: none;
@@ -156,12 +159,12 @@
 
 .modal input[type='range']::-webkit-slider-thumb {
   -webkit-appearance: none;
-  width: 18px;
-  height: 18px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
   background: #ffffff;
   border: none;
-  margin-top: -6px;
+  margin-top: -9px;
   cursor: pointer;
 }
 
@@ -173,8 +176,8 @@
 }
 
 .modal input[type='range']::-moz-range-thumb {
-  width: 18px;
-  height: 18px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
   background: #ffffff;
   border: none;
@@ -189,6 +192,8 @@
 }
 
 .modal-actions button {
+  min-height: 44px;
+  min-width: 44px;
   padding: 8px 20px;
   border-radius: 8px;
   border: none;
@@ -252,7 +257,7 @@ html.is-android .modal-overlay {
 }
 
 html.is-android .modal {
-  padding: 20px 24px;
+  padding: 16px 20px;
   width: min(360px, calc(100vw - 28px));
   max-width: calc(100vw - 28px);
   max-height: 88dvh;

@@ -16,7 +16,34 @@ html.is-android .audio-volume-control input[type="range"]::-moz-range-thumb {
 
 html.is-android .audio-icon-button {
   cursor: pointer;
-  min-height: 32px;
-  min-width: 32px;
+  min-height: 44px;
+  min-width: 44px;
   touch-action: manipulation;
+}
+
+/* 44px tap floor for every thumb-operated control on Android. Checkboxes,
+   radios and the range slider are excluded: their visible glyph/label is
+   the target (feature-toggle label, segment option, slider thumb), and a
+   44px min-height on the hidden 0x0 radio would break the segment ring. */
+html.is-android button,
+html.is-android input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+html.is-android select {
+  min-height: 44px;
+}
+
+/* Gear toggle (settings): .icon-btn zeroes its min size on desktop. */
+html.is-android #toggleSettings {
+  min-height: 44px;
+  min-width: 44px;
+}
+
+/* Profile segment options: the label is the tap target. */
+html.is-android .segment-option {
+  min-height: 40px;
+}
+
+/* Inline rename confirm/cancel (✓/✕): 36px floor in both dimensions. */
+html.is-android .session-name-editor button {
+  min-width: 36px;
+  min-height: 36px;
 }

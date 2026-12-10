@@ -1,4 +1,8 @@
 function setBusy(isBusy) {
+  const container = document.querySelector(".popup");
+  if (container) {
+    container.setAttribute("aria-busy", String(isBusy));
+  }
   document.querySelectorAll("button, input").forEach((element) => {
     if (isBusy) {
       element.dataset.busyDisabled = element.disabled ? "true" : "false";

@@ -85,6 +85,7 @@ function createSessionRow(session, index) {
         "button",
         {
           className: "primary",
+          "aria-label": `Switch to session ${session.name}`,
           title: "Switch to this session in the current tab",
           disabled: !hasData,
           onclick: () => runSessionAction("applySession", index, "current"),
@@ -94,6 +95,7 @@ function createSessionRow(session, index) {
       h(
         "button",
         {
+          "aria-label": `Open session ${session.name} in a new tab`,
           title:
             "Open this session in a new tab. Normal tabs share cookies, so other tabs of this site switch too.",
           disabled: !hasData,
@@ -104,6 +106,7 @@ function createSessionRow(session, index) {
       h(
         "button",
         {
+          "aria-label": `Open session ${session.name} in a private window`,
           title: "Open this session in an incognito window",
           disabled: !hasData,
           onclick: () => runSessionAction("applySession", index, "incognito"),
@@ -163,25 +166,32 @@ function createSiteCard(site) {
     { className: "site-card collapsed" },
     h(
       "div",
-      {
-        className: "site-header",
-        style: { cursor: "pointer", userSelect: "none" },
-        onclick: () => {
-          const isHidden = sessionsContainer.classList.toggle("hidden");
-          arrow.textContent = isHidden ? "▸ " : "▾ ";
-          card.classList.toggle("collapsed", isHidden);
-        },
-      },
+      { className: "site-header-row" },
       h(
-        "div",
-        {},
-        h("div", { className: "site-host" }, arrow, site.host),
+        "button",
+        {
+          type: "button",
+          className: "site-header",
+          "aria-expanded": "false",
+          style: { cursor: "pointer", userSelect: "none" },
+          onclick: (e) => {
+            const isHidden = sessionsContainer.classList.toggle("hidden");
+            arrow.textContent = isHidden ? "▸ " : "▾ ";
+            card.classList.toggle("collapsed", isHidden);
+            e.currentTarget.setAttribute("aria-expanded", String(!isHidden));
+          },
+        },
         h(
           "div",
-          { className: "muted" },
-          site.activeSlot === null
-            ? "No active session marker."
-            : `Active: ${site.sessions[site.activeSlot]?.name || `Session ${site.activeSlot + 1}`}`,
+          {},
+          h("div", { className: "site-host" }, arrow, site.host),
+          h(
+            "div",
+            { className: "muted" },
+            site.activeSlot === null
+              ? "No active session marker."
+              : `Active: ${site.sessions[site.activeSlot]?.name || `Session ${site.activeSlot + 1}`}`,
+          ),
         ),
       ),
       h(

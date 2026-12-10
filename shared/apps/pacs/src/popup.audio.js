@@ -165,7 +165,11 @@ function setAudioVolumeDisabled(isDisabled) {
 }
 
 function renderAudioVolumeError(message) {
-  setAudioVolumeDisabled(false);
+  // Mirror renderAudioVolume's enabled contract: controls are usable only
+  // when the last known state says the page is supported. A failed initial
+  // load (no state yet) or an unsupported page keeps them disabled instead
+  // of blanket re-enabling every control.
+  setAudioVolumeDisabled(!audioVolumeState?.supported);
   audioVolumeStatus.textContent = message || "Audio controls are unavailable.";
   audioVolumeStatus.className = "audio-volume-status error";
 }

@@ -54,8 +54,6 @@
                     aria-controls="panel-unblock-copy"
                     aria-expanded="false"
                     aria-label="Open Unblock Copy settings"
-                    role="button"
-                    tabindex="0"
                 >
                     <span>Unblock Copy</span
                     ><span class="card-title-actions"
@@ -83,8 +81,6 @@
                     aria-controls="panel-gestures"
                     aria-expanded="false"
                     aria-label="Open Gestures settings"
-                    role="button"
-                    tabindex="0"
                 >
                     <span>Gestures</span
                     ><span class="card-title-actions"
@@ -95,13 +91,13 @@
                 <div id="panel-gestures" class="panel-body is-collapsed">
                     <div class="table">
                         <div class="item host-scope-toggle">
-                            <span class="label-main">Gestures</span>
+                            <label class="label-main" for="gesture-block-host-toggle">Gestures</label>
                             <span class="label-sub">Block site</span>
                             <span class="param"><span id="gesture-block-host-label" class="host-chip">No host</span></span>
                             <span class="toggle"><input id="gesture-block-host-toggle" type="checkbox" data-tap /></span>
                         </div>
                         <div class="item">
-                            <span class="label-main">Settings for</span>
+                            <label class="label-main" for="g-platform">Settings for</label>
                             <span class="label-sub">Platform</span>
                             <span class="param"
                                 ><select data-tap id="g-platform" aria-label="Gesture settings platform">
@@ -134,7 +130,7 @@
                         </div>
 
                         <div class="item g-desktop-only">
-                            <span class="label-main">Right click link</span>
+                            <label class="label-main" for="g-rc-enabled">Right click link</label>
                             <span class="label-sub">Mode</span>
                             <span class="param"
                                 ><span class="param-name">Open</span
@@ -147,7 +143,7 @@
                         </div>
 
                         <div class="item">
-                            <span class="label-main">Double click/tap</span>
+                            <label class="label-main" for="g-close-tab-enabled">Double click/tap</label>
                             <span class="label-sub">Close tab</span>
                             <span class="param"
                                 ><span class="param-name">Ms</span
@@ -157,7 +153,7 @@
                         </div>
 
                         <div class="item g-desktop-only">
-                            <span class="label-main">Pager</span>
+                            <label class="label-main" for="g-pager-enabled">Pager</label>
                             <span class="label-sub">Hops</span>
                             <span class="param"
                                 ><span class="param-name">Max</span><input id="g-pager-hops" class="num xs" type="number" data-tap min="1" max="5"
@@ -169,7 +165,7 @@
                         </div>
 
                         <div class="item g-mobile-only">
-                            <span class="label-main">Edge scroll</span>
+                            <label class="label-main" for="g-edge-enabled">Edge scroll</label>
                             <span class="label-sub">Side</span>
                             <span class="param"
                                 ><span class="param-name">Side</span
@@ -209,8 +205,6 @@
                     aria-controls="panel-video-floating"
                     aria-expanded="false"
                     aria-label="Open Floating Video settings"
-                    role="button"
-                    tabindex="0"
                 >
                     <span>Floating Video</span
                     ><span class="card-title-actions"
@@ -221,7 +215,7 @@
                 <div id="panel-video-floating" class="panel-body is-collapsed">
                     <div class="table">
                         <div class="item">
-                            <span class="label-main">Swipe</span>
+                            <label class="label-main" for="video-floating-min-distance">Swipe</label>
                             <span class="label-sub">Min</span>
                             <span class="param"
                                 ><span class="param-name">Px</span
@@ -257,7 +251,7 @@
                             <span class="toggle toggle-empty"></span>
                         </div>
                         <div class="item">
-                            <span class="label-main">Gesture</span>
+                            <label class="label-main" for="video-floating-vertical-tolerance">Gesture</label>
                             <span class="label-sub">Vertical</span>
                             <span class="param"
                                 ><span class="param-name">Px</span
@@ -284,7 +278,7 @@
                             <span class="toggle toggle-empty"></span>
                         </div>
                         <div class="item">
-                            <span class="label-main">Notice</span>
+                            <label class="label-main" for="video-floating-notice-font-size">Notice</label>
                             <span class="label-sub">Font</span>
                             <span class="param"
                                 ><span class="param-name">Px</span
@@ -293,7 +287,7 @@
                             <span class="toggle toggle-empty"></span>
                         </div>
                         <div class="item host-scope-toggle">
-                            <span class="label-main">Background seek</span>
+                            <label class="label-main" for="video-floating-background-seek-blocked">Background seek</label>
                             <span class="label-sub">Block site</span>
                             <span class="param"><span id="video-floating-background-seek-host" class="host-chip">No host</span></span>
                             <span class="toggle"><input id="video-floating-background-seek-blocked" type="checkbox" data-tap /></span>
@@ -321,8 +315,6 @@
                     aria-controls="panel-quick-search"
                     aria-expanded="false"
                     aria-label="Open Quick Search settings"
-                    role="button"
-                    tabindex="0"
                 >
                     <span>Quick Search</span
                     ><span class="card-title-actions"
@@ -333,7 +325,7 @@
                 <div id="panel-quick-search" class="panel-body is-collapsed">
                     <div class="table">
                         <div class="item">
-                            <span class="label-main">Bubble</span>
+                            <label class="label-main" for="quick-search-columns">Bubble</label>
                             <span class="label-sub">Columns</span>
                             <span class="param"
                                 ><span class="param-name">Cols</span
@@ -342,7 +334,7 @@
                             <span class="toggle toggle-empty"></span>
                         </div>
                         <div class="item">
-                            <span class="label-main">Image search</span>
+                            <label class="label-main" for="quick-search-image-search-enabled">Image search</label>
                             <span class="label-sub"></span>
                             <span class="param"></span>
                             <span class="toggle"><input id="quick-search-image-search-enabled" type="checkbox" data-tap /></span>
@@ -421,8 +413,6 @@
                     aria-controls="panel-inline-translate"
                     aria-expanded="false"
                     aria-label="Open Inline Translate settings"
-                    role="button"
-                    tabindex="0"
                 >
                     <span>Inline Translate</span
                     ><span class="card-title-actions"
@@ -433,7 +423,7 @@
                 <div id="panel-inline-translate" class="panel-body is-collapsed">
                     <div class="table">
                         <div class="item">
-                            <span class="label-main">Hotkey</span>
+                            <label class="label-main" for="inline-translate-hotkey-enabled">Hotkey</label>
                             <span class="label-sub">Key</span>
                             <span class="param"
                                 ><span class="param-name">Key</span
@@ -445,13 +435,13 @@
                             <span class="toggle"><input id="inline-translate-hotkey-enabled" type="checkbox" data-tap /></span>
                         </div>
                         <div class="item">
-                            <span class="label-main">Selection</span>
+                            <label class="label-main" for="inline-translate-selection-translate-enabled">Selection</label>
                             <span class="label-sub">Translate</span>
                             <span class="param"></span>
                             <span class="toggle"><input id="inline-translate-selection-translate-enabled" type="checkbox" data-tap /></span>
                         </div>
                         <div class="item">
-                            <span class="label-main">Swipe</span>
+                            <label class="label-main" for="inline-translate-swipe-enabled">Swipe</label>
                             <span class="label-sub"></span>
                             <span class="param"></span>
                             <span class="toggle"><input id="inline-translate-swipe-enabled" type="checkbox" data-tap /></span>
@@ -494,7 +484,7 @@
                             <span class="toggle toggle-empty"></span>
                         </div>
                         <div class="item">
-                            <span class="label-main">Font</span>
+                            <label class="label-main" for="inline-translate-font-scale">Font</label>
                             <span class="label-sub">Scale</span>
                             <span class="param"
                                 ><span class="param-name">Scale</span
@@ -503,7 +493,7 @@
                             <span class="toggle toggle-empty"></span>
                         </div>
                         <div class="item">
-                            <span class="label-main">Color</span>
+                            <label class="label-main" for="inline-translate-muted-color">Color</label>
                             <span class="label-sub">Muted</span>
                             <span class="param"
                                 ><span class="param-name">Muted</span><input id="inline-translate-muted-color" type="color" data-tap
@@ -522,8 +512,6 @@
                     aria-controls="panel-youtube-subtitles"
                     aria-expanded="false"
                     aria-label="Open YouTube Subtitles settings"
-                    role="button"
-                    tabindex="0"
                 >
                     <span>YouTube Subtitles</span
                     ><span class="card-title-actions"
@@ -534,7 +522,7 @@
                 <div id="panel-youtube-subtitles" class="panel-body is-collapsed">
                     <div class="table">
                         <div class="item">
-                            <span class="label-main">Target</span>
+                            <label class="label-main" for="youtube-subtitles-target-lang">Target</label>
                             <span class="label-sub">Lang</span>
                             <span class="param"
                                 ><span class="param-name">Lang</span
@@ -543,7 +531,7 @@
                             <span class="toggle toggle-empty"></span>
                         </div>
                         <div class="item">
-                            <span class="label-main">Original</span>
+                            <label class="label-main" for="youtube-subtitles-show-original">Original</label>
                             <span class="label-sub">Font</span>
                             <span class="param"
                                 ><span class="param-name">Font</span
@@ -552,7 +540,7 @@
                             <span class="toggle"><input id="youtube-subtitles-show-original" type="checkbox" data-tap /></span>
                         </div>
                         <div class="item">
-                            <span class="label-main">Translated</span>
+                            <label class="label-main" for="youtube-subtitles-translated-font-size">Translated</label>
                             <span class="label-sub">Font</span>
                             <span class="param"
                                 ><span class="param-name">Font</span
@@ -561,7 +549,7 @@
                             <span class="toggle toggle-empty"></span>
                         </div>
                         <div class="item">
-                            <span class="label-main">Original</span>
+                            <label class="label-main" for="youtube-subtitles-original-color">Original</label>
                             <span class="label-sub">Color</span>
                             <span class="param"
                                 ><span class="param-name">Color</span><input id="youtube-subtitles-original-color" type="color" data-tap
@@ -569,7 +557,7 @@
                             <span class="toggle toggle-empty"></span>
                         </div>
                         <div class="item">
-                            <span class="label-main">Translated</span>
+                            <label class="label-main" for="youtube-subtitles-translated-color">Translated</label>
                             <span class="label-sub">Color</span>
                             <span class="param"
                                 ><span class="param-name">Color</span><input id="youtube-subtitles-translated-color" type="color" data-tap
@@ -578,7 +566,7 @@
                         </div>
                         <!--@if tts-->
                         <div class="item">
-                            <span class="label-main">Read aloud</span>
+                            <label class="label-main" for="youtube-subtitles-tts-enabled">Read aloud</label>
                             <span class="label-sub">Voice</span>
                             <span class="param"
                                 ><span class="param-name">Voice</span
@@ -587,7 +575,7 @@
                             <span class="toggle"><input id="youtube-subtitles-tts-enabled" type="checkbox" data-tap aria-label="Read translated subtitles aloud" /></span>
                         </div>
                         <div class="item">
-                            <span class="label-main">Read aloud</span>
+                            <label class="label-main" for="youtube-subtitles-tts-rate">Read aloud</label>
                             <span class="label-sub">Speed</span>
                             <span class="param"
                                 ><span class="param-name">Speed</span
@@ -596,7 +584,7 @@
                             <span class="toggle toggle-empty"></span>
                         </div>
                         <div class="item">
-                            <span class="label-main">Read aloud</span>
+                            <label class="label-main" for="youtube-subtitles-tts-duck">Read aloud</label>
                             <span class="label-sub">Video %</span>
                             <span class="param"
                                 ><span class="param-name">Video %</span
@@ -617,8 +605,6 @@
                     aria-controls="panel-api-services"
                     aria-expanded="false"
                     aria-label="Open API Services settings"
-                    role="button"
-                    tabindex="0"
                 >
                     <span>API Services</span
                     ><span class="card-title-actions"
@@ -628,7 +614,7 @@
                 <div id="panel-api-services" class="panel-body is-collapsed">
                     <div class="table table-api-services">
                         <div class="item">
-                            <span class="label-main">Translate</span>
+                            <label class="label-main" for="api-translate-provider">Translate</label>
                             <span class="label-sub">Provider</span>
                             <span class="param"><select data-tap id="api-translate-provider"></select></span>
                             <span class="toggle toggle-empty"></span>
@@ -653,7 +639,7 @@
                         </div>
 
                         <div class="item">
-                            <span class="label-main">OCR</span>
+                            <label class="label-main" for="api-ocr-provider">OCR</label>
                             <span class="label-sub">Provider</span>
                             <span class="param"><select data-tap id="api-ocr-provider"></select></span>
                             <span class="toggle toggle-empty"></span>
@@ -680,12 +666,12 @@
                         <!-- Offline translation (Bergamot en→vi) — tách khỏi grid table -->
                         <div id="card-offline-translate" class="offline-block">
                             <div class="offline-row">
-                                <span class="label-main">Dịch offline</span>
+                                <label class="label-main" for="feature-offline-translate-enabled">Dịch offline</label>
                                 <span class="toggle"
                                     ><input id="feature-offline-translate-enabled" type="checkbox" data-tap aria-label="Enable offline translation"
                                 /></span>
                             </div>
-                            <div id="offline-translate-status" class="offline-status-line">—</div>
+                            <div id="offline-translate-status" class="offline-status-line" aria-live="polite">—</div>
                             <div class="offline-actions">
                                 <button data-tap id="offline-download-btn" class="secondary inline-button" type="button">Tải model (~40MB)</button>
                                 <button data-tap id="offline-remove-btn" class="secondary inline-button" type="button">Xoá</button>
@@ -703,8 +689,6 @@
                     aria-controls="panel-backup"
                     aria-expanded="false"
                     aria-label="Open Cloudflare Sync settings"
-                    role="button"
-                    tabindex="0"
                 >
                     <span>Cloudflare Sync</span
                     ><span class="card-title-actions"
@@ -719,10 +703,10 @@
                         <div class="sync-profile-selection">
                             <span class="sync-label">Active Profile:</span>
                             <label class="radio-label"
-                                ><input type="radio" name="sync-profile" id="profile-macbook" value="macbook"{{MACBOOK_CHECKED}} /> MacBook</label
+                                ><input data-tap type="radio" name="sync-profile" id="profile-macbook" value="macbook"{{MACBOOK_CHECKED}} /> MacBook</label
                             >
                             <label class="radio-label"
-                                ><input type="radio" name="sync-profile" id="profile-mobile" value="mobile"{{MOBILE_CHECKED}} /> Mobile</label
+                                ><input data-tap type="radio" name="sync-profile" id="profile-mobile" value="mobile"{{MOBILE_CHECKED}} /> Mobile</label
                             >
                         </div>
 
@@ -730,7 +714,7 @@
                         <button data-tap id="backup-push" class="secondary inline-button" type="button">Push</button>
                         <button data-tap id="backup-pull" class="secondary inline-button" type="button">Pull</button>
                     </div>
-                    <p id="backup-status" class="section-note backup-status"></p>
+                    <p id="backup-status" class="section-note backup-status" aria-live="polite"></p>
                 </div>
             </section>
 
@@ -743,8 +727,6 @@
                     aria-controls="panel-forum"
                     aria-expanded="false"
                     aria-label="Open Forum settings"
-                    role="button"
-                    tabindex="0"
                 >
                     <span>Forum</span
                     ><span class="card-title-actions"
@@ -756,14 +738,14 @@
                     <p id="forum-scope" class="section-note"></p>
                     <div class="table">
                         <div class="item">
-                            <span class="label-main">Wide</span>
+                            <label class="label-main" for="forum-wide">Wide</label>
                             <span class="label-sub"></span>
                             <span class="param"></span>
                             <span class="toggle"><input id="forum-wide" type="checkbox" data-tap /></span>
                         </div>
 
                         <div class="item host-only">
-                            <span class="label-main">Min width</span>
+                            <label class="label-main" for="forum-min-width">Min width</label>
                             <span class="label-sub">Px</span>
                             <span class="param"
                                 ><span class="param-name">Px</span

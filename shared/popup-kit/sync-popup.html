@@ -27,7 +27,14 @@
           aria-expanded="false"
           aria-controls="settingsView"
         >
-          <svg width="16" height="16" viewBox="0 0 20 20" fill="none">
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 20 20"
+            fill="none"
+            aria-hidden="true"
+            focusable="false"
+          >
             <path
               d="M10 12.5a2.5 2.5 0 100-5 2.5 2.5 0 000 5z"
               stroke="currentColor"
@@ -235,6 +242,7 @@
         <section class="panel">
           <h2>Add site</h2>
           <div class="add-row">
+            <label for="siteInput" data-visually-hidden>Site URL or host</label>
             <input
               id="siteInput"
               placeholder="https://example.com"
@@ -286,10 +294,14 @@
                 Rotate
               </button>
             </div>
-            <div id="syncPassphraseStatus" class="muted"></div>
+            <div
+              id="syncPassphraseStatus"
+              class="muted"
+              aria-live="polite"
+            ></div>
           </div>
-          <div class="sync-input-row">
-            <label>Profile</label>
+          <fieldset class="sync-input-row">
+            <legend>Profile</legend>
             <div class="segmented-control">
               <label class="segment-option">
                 <input type="radio" name="syncProfile" value="window" />
@@ -304,7 +316,7 @@
                 <span>Mobile</span>
               </label>
             </div>
-          </div>
+          </fieldset>
           <div class="sync-actions-row">
             <button id="syncPull" title="Pull from Cloud">↓ Pull</button>
             <button id="syncPush" title="Push to Cloud">↑ Push</button>

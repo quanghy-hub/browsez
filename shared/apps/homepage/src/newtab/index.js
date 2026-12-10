@@ -69,6 +69,7 @@ import { createUndoBar } from './undo-bar.js';
     getSelectedGroup: () => store.selectedGroup,
     getSettings: () => store.settings,
     isEditMode: () => store.isEditMode,
+    onAddGroup: () => openAddGroupModal(),
     persistFaviconCache: (key) => store.persistFaviconCache(key),
     queueIdleTask
   });
@@ -149,6 +150,7 @@ import { createUndoBar } from './undo-bar.js';
   }
 
   function setEditMode(nextValue) {
+    editModeBtn?.setAttribute('aria-pressed', String(nextValue));
     store.setEditMode(nextValue);
   }
 
@@ -199,6 +201,12 @@ import { createUndoBar } from './undo-bar.js';
     if (!groupName) return;
     pushBackEntry('modal');
     modalController.openModal('edit-group', groupName);
+  }
+
+  function openAddGroupModal() {
+    enterEditMode();
+    pushBackEntry('modal');
+    modalController.openModal('add-group');
   }
 
   function openAddLinkModal(url, title, group) {
@@ -303,9 +311,7 @@ import { createUndoBar } from './undo-bar.js';
       if (tab) {
         if (tab.dataset.action === 'add-group') {
           e.preventDefault();
-          enterEditMode();
-          pushBackEntry('modal');
-          modalController.openModal('add-group');
+          openAddGroupModal();
           return;
         }
 
@@ -462,7 +468,17 @@ import { createUndoBar } from './undo-bar.js';
 
   function showStartupError(err) {
     console.error('Homepage failed to load saved data', err);
-    setQuickActionStatus('Could not load your saved links. Reload the tab to try again.', 'err');
+    quickActionStatus?.setAttribute('role', 'alert');
+    setQuickActionStatus('Could not load your saved links.', 'err');
+    const actions = quickActionStatus?.parentNode;
+    if (actions && !actions.querySelector('.startup-retry-btn')) {
+      const retryButton = document.createElement('button');
+      retryButton.type = 'button';
+      retryButton.className = 'startup-retry-btn';
+      retryButton.textContent = 'Retry';
+      retryButton.addEventListener('click', () => location.reload());
+      actions.appendChild(retryButton);
+    }
   }
 
   /* ========== INIT ========== */

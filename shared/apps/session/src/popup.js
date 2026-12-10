@@ -1,6 +1,7 @@
 document.addEventListener("DOMContentLoaded", init);
 
 async function init() {
+  setStatus("Loading…");
   bindPopupEvents();
   bindAudioVolumeEvents();
 
@@ -37,6 +38,7 @@ async function init() {
       savedSync[SYNC_KEYS.profile] || (await send("getActiveProfileId")),
     );
     render();
+    setStatus("");
     syncOnOpen();
   } catch (error) {
     setStatus(error.message, "error");

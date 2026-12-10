@@ -9,6 +9,7 @@ export function createHomeRenderer({
   getSelectedGroup,
   getSettings,
   isEditMode,
+  onAddGroup,
   persistFaviconCache,
   queueIdleTask
 }) {
@@ -129,9 +130,37 @@ export function createHomeRenderer({
 
     dom.selectedGrid.innerHTML = '';
     dom.selectedGrid.dataset.group = selectedGroup || '';
-    getLinksForGroup(selectedGroup).forEach((link) => {
+    const selectedLinks = getLinksForGroup(selectedGroup);
+    selectedLinks.forEach((link) => {
       dom.selectedGrid.appendChild(createLinkEl(link));
     });
+
+    if (selectedLinks.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'empty-group';
+
+      const text = document.createElement('span');
+      text.className = 'empty-group-text';
+      text.textContent = 'This group is empty.';
+
+      const addButton = document.createElement('button');
+      addButton.type = 'button';
+      addButton.className = 'empty-group-add-btn';
+      addButton.dataset.action = 'add-group';
+      addButton.textContent = 'Add group';
+      // Reuse the existing add-group flow (edit mode + add-group modal) wired
+      // by the caller; do not duplicate that logic here.
+      const handleAddGroup = () => onAddGroup?.();
+      if (typeof addButton.addEventListener === 'function') {
+        addButton.addEventListener('click', handleAddGroup);
+      } else {
+        addButton.onclick = handleAddGroup;
+      }
+
+      empty.appendChild(text);
+      empty.appendChild(addButton);
+      dom.selectedGrid.appendChild(empty);
+    }
   }
 
   return {

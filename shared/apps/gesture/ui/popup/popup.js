@@ -88,6 +88,16 @@
             chrome.tabs.query({ active: true, lastFocusedWindow: true }, (tabs) => resolve(tabs?.[0] || null));
         });
 
+    const setPopupBusy = (busy) => {
+        try {
+            if (busy) els.popupRoot?.setAttribute('aria-busy', 'true');
+            else els.popupRoot?.removeAttribute('aria-busy');
+        } catch {
+            // Popup root missing (partial DOM): busy state is best-effort.
+        }
+    };
+
+    setPopupBusy(true);
     Promise.all([storage.getConfig(), getActiveTab()])
         .then(([loadedConfig, activeTab]) => {
             appState.config = loadedConfig;
@@ -102,6 +112,9 @@
         })
         .catch((error) => {
             console.error('[GestureExtension][popup] init failed', error);
+        })
+        .finally(() => {
+            setPopupBusy(false);
         });
 
     eventsEngine.registerAll(els, appState, storage);

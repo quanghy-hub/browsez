@@ -1,1 +1,24 @@
-/* The audio panel lives in shared/popup-kit/popup-audio.css. */
+/* The audio panel lives in shared/popup-kit/popup-audio.css.
+   App overrides: 36px tap targets and a 20px slider thumb. */
+
+.audio-volume-control {
+  grid-template-columns: 82px minmax(0, 1fr) 40px 36px 36px;
+}
+
+.audio-volume-control input[type="range"]::-webkit-slider-thumb {
+  width: 20px;
+  height: 20px;
+  margin-top: -8px;
+}
+
+.audio-volume-control input[type="range"]::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+}
+
+.audio-icon-button {
+  cursor: pointer;
+  min-width: 36px;
+  min-height: 36px;
+  padding: var(--space-1);
+}

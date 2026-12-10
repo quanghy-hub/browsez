@@ -20,7 +20,7 @@ input[type='text'],
 input[type='url'],
 input[type='password'],
 input[type='color'] {
-    height: 34px;
+    height: 30px;
     padding: 6px 10px;
     touch-action: manipulation;
 }
@@ -33,7 +33,7 @@ input[type='checkbox'] {
 }
 
 button {
-    padding: 10px 14px;
+    padding: 8px 12px;
     touch-action: manipulation;
 }
 
@@ -48,45 +48,85 @@ button.inline-button {
     min-height: 44px;
 }
 
+/* Header controls get the same 44px floor as [data-tap]. */
+.header-actions {
+    min-height: 44px;
+    align-items: center;
+}
+
+.header button {
+    min-height: 44px;
+}
+
+/* Checkbox rows: the whole row is the hit area, not just the 18px box. */
+.item,
+.host-blacklist-row,
+.offline-row {
+    min-height: 44px;
+}
+
+.toggle,
+.checkbox-label,
+.radio-label {
+    min-height: 44px;
+}
+
+.checkbox-label,
+.radio-label {
+    padding: var(--space-2) 0;
+}
+
 /* Same specificity as button.inline-button, later file wins. */
 button[data-tap] {
     min-height: 44px;
 }
 
-/* popup.css pins the header checkbox at 15px; the tap floor must win in this build. */
+/* popup.css pins the header checkbox at 15px; give it a 44px tap area in this build. */
 .card-title-actions input[type='checkbox'],
 .host-blacklist-row input[type='checkbox'] {
     width: 44px;
     height: 44px;
+    min-width: 44px;
+    min-height: 44px;
 }
 
 .card-title-actions {
-    width: 96px;
+    width: 88px;
     height: 44px;
-    flex: 0 0 96px;
+    flex: 0 0 88px;
 }
 
 .drag-handle {
-    width: 44px;
-    height: 44px;
-    min-width: 44px;
+    width: 40px;
+    height: 40px;
+    min-width: 40px;
 }
 
-/* The provider tile itself is the tap target; keep its checkbox a corner glyph. */
+/* Tile is the tap target; its checkbox keeps a >=44px hit area via padding
+   (14px glyph + 15px padding each side) without growing the glyph. */
+.provider-tile {
+    min-height: 48px;
+    padding: var(--space-5) var(--space-2) var(--space-4);
+}
+
 .provider-tile input[type='checkbox'] {
+    position: static;
     width: 14px;
     height: 14px;
     min-width: 14px;
     min-height: 14px;
+    padding: 15px;
+    margin: -15px -15px 0;
+    box-sizing: content-box;
 }
 
-/* Give the 44px row toggles their own column instead of overlapping the value field. */
+/* Give the 40px row toggles their own column instead of overlapping the value field. */
 .table {
-    grid-template-columns: 88px 68px minmax(0, 1fr) minmax(0, 1fr) 44px;
+    grid-template-columns: 88px 68px minmax(0, 1fr) minmax(0, 1fr) 40px;
     column-gap: 6px;
 }
 
 .table-api-services {
-    grid-template-columns: 88px 68px minmax(0, 1.7fr) minmax(0, 0.3fr) 44px;
+    grid-template-columns: 88px 68px minmax(0, 1.7fr) minmax(0, 0.3fr) 40px;
     column-gap: 6px;
 }
