@@ -7,11 +7,17 @@ body {
   margin: 0;
 }
 
-@media (max-width: 400px) {
-  html,
-  body {
-    width: 100vw;
-  }
+/* Mobile sheet: Chromium mobile sizes the popup window by content, so pin
+   the height in pixels from JS (screen.height) like Session Switcher —
+   viewport units and availHeight resolve circularly to the sheet size. */
+html.is-android body {
+  width: 100%;
+  min-width: 320px;
+}
+
+html.is-android .popup-clip {
+  height: 100vh;
+  height: var(--popup-h, 100dvh);
 }
 
 .popup-clip {

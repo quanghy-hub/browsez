@@ -1,5 +1,20 @@
 'use strict';
 
+try {
+  if (
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(pointer: coarse)').matches
+  ) {
+    document.documentElement.classList.add('is-android');
+    const h = window.screen && window.screen.height;
+    if (typeof h === 'number' && h > 0) {
+      document.documentElement.style.setProperty('--popup-h', `${h}px`);
+    }
+  }
+} catch (_e) {
+  /* Sizing is progressive enhancement; CSS fallbacks still apply. */
+}
+
 const $ = (id) => document.getElementById(id);
 
 let items = [];
