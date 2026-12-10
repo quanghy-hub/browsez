@@ -271,6 +271,7 @@ test('sync roundtrip: push from device A, pull on device B, delete propagates ba
 test('popup pins a pixel height on touch devices so the mobile sheet cannot collapse', () => {
   const css = fs.readFileSync(path.join(__dirname, '..', 'src', 'popup.css'), 'utf8');
   assert.match(css, /html\.is-android \.popup-clip\s*\{[^}]*height:\s*var\(--popup-h,\s*100dvh\)/s);
+  assert.match(css, /\.popup-clip\s*\{[^}]*width:\s*360px;/s, 'popup width is a definite 360px, not a 100vw-relative value');
   const js = fs.readFileSync(path.join(__dirname, '..', 'src', 'popup.js'), 'utf8');
   assert.match(js, /screen\.height/);
   assert.match(js, /--popup-h/);
