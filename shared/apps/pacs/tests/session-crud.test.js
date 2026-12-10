@@ -101,8 +101,7 @@ test("switchProfile switches profiles and isolates site states", async () => {
   assert.equal(state.sites[0].host, "mac-site.com");
 });
 
-test("getSyncApiCode retrieves from session storage and migrates legacy local storage token", async () => {
-  // Test local storage migration
+test("getSyncApiCode prefers local storage and never reverse-migrates", async () => {
   const harness = createSessionHarness({
     localStore: { syncApiCode: "my-secret-token-123" },
     sessionStore: {},
@@ -110,12 +109,20 @@ test("getSyncApiCode retrieves from session storage and migrates legacy local st
 
   const token = await harness.call("getSyncApiCode()");
   assert.equal(token, "my-secret-token-123");
-  assert.equal(harness.sessionStore.syncApiCode, "my-secret-token-123");
-  assert.equal(harness.localStore.syncApiCode, undefined);
+  assert.equal(harness.localStore.syncApiCode, "my-secret-token-123");
+  assert.equal(harness.sessionStore.syncApiCode, undefined);
+});
 
-  // Test already migrated in session storage
-  const token2 = await harness.call("getSyncApiCode()");
-  assert.equal(token2, "my-secret-token-123");
+test("getSyncApiCode migrates legacy session storage token to local", async () => {
+  const harness = createSessionHarness({
+    localStore: {},
+    sessionStore: { syncApiCode: "legacy-session-token" },
+  });
+
+  const token = await harness.call("getSyncApiCode()");
+  assert.equal(token, "legacy-session-token");
+  assert.equal(harness.localStore.syncApiCode, "legacy-session-token");
+  assert.equal(harness.sessionStore.syncApiCode, undefined);
 });
 
 function createSessionHarness(options = {}) {

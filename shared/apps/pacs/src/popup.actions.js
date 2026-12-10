@@ -379,11 +379,9 @@ async function refreshCryptoStatus() {
 
 function saveSyncConfigDraft() {
   const apiCodeValue = syncApiCode.value.trim();
-  chrome.storage.session.set({
-    [SYNC_KEYS.apiCode]: apiCodeValue,
-  });
-  chrome.storage.local.remove(SYNC_KEYS.apiCode);
+  chrome.storage.session.remove(SYNC_KEYS.apiCode);
   chrome.storage.local.set({
+    [SYNC_KEYS.apiCode]: apiCodeValue,
     [SYNC_KEYS.workerUrl]: syncWorkerUrl.value.trim(),
     [SYNC_KEYS.ready]: false,
     [SYNC_KEYS.readyProfiles]: {},

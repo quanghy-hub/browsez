@@ -21,11 +21,10 @@ async function init() {
       refreshCryptoStatus(),
     ]);
 
-    let apiCode = savedSession[SYNC_KEYS.apiCode] || "";
-    if (!apiCode && savedSync[SYNC_KEYS.apiCode]) {
-      apiCode = savedSync[SYNC_KEYS.apiCode];
-      await chrome.storage.session.set({ [SYNC_KEYS.apiCode]: apiCode });
-      await chrome.storage.local.remove(SYNC_KEYS.apiCode);
+    let apiCode = savedSync[SYNC_KEYS.apiCode] || savedSession[SYNC_KEYS.apiCode] || "";
+    if (!savedSync[SYNC_KEYS.apiCode] && savedSession[SYNC_KEYS.apiCode]) {
+      await chrome.storage.local.set({ [SYNC_KEYS.apiCode]: apiCode });
+      await chrome.storage.session.remove(SYNC_KEYS.apiCode);
     }
 
     syncWorkerUrl.value = savedSync[SYNC_KEYS.workerUrl] || DEFAULT_WORKER_URL;

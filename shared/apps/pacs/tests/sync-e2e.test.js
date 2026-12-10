@@ -303,7 +303,7 @@ test("auto-sync reports a missing API code instead of silently stopping", async 
   delete device.sessionStore.syncApiCode;
   await device.setSites([site("two.example")]);
   await device.autoSync();
-  assert.match(device.status(), /Auto sync paused/);
+  assert.match(device.status(), /Auto sync paused: enter the API code in settings/);
 });
 
 test("auto-sync waits for queued state mutations", async () => {
