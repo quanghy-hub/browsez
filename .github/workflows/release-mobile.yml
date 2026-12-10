@@ -125,6 +125,8 @@ jobs:
             dist-mobile/mobile-homepage.crx
             dist-mobile/mobile-session.zip
             dist-mobile/mobile-session.crx
+            dist-mobile/mobile-clipsync.zip
+            dist-mobile/mobile-clipsync.crx
             dist-mobile/SHA256SUMS.txt
             dist-mobile/release.json
           retention-days: 90
@@ -144,6 +146,8 @@ jobs:
             dist-mobile/mobile-homepage.crx
             dist-mobile/mobile-session.zip
             dist-mobile/mobile-session.crx
+            dist-mobile/mobile-clipsync.zip
+            dist-mobile/mobile-clipsync.crx
             dist-mobile/SHA256SUMS.txt
             dist-mobile/release.json
           body_path: dist-mobile/RELEASE_NOTES.md
