@@ -118,7 +118,7 @@ test('manifest paths are derived from APP_PLATFORMS, not hardcoded', () => {
     platforms.map((platform) => `dist/${platform}/${app}/manifest.json`)
   );
   assert.deepEqual(MANIFEST_PATHS, expected.sort());
-  assert.equal(MANIFEST_PATHS.length, 11);
+  assert.equal(MANIFEST_PATHS.length, 14);
 
   // A new app or platform shows up without editing the checker.
   assert.deepEqual(manifestPathsFrom({ demo: ['chromez', 'mobile'] }), [
