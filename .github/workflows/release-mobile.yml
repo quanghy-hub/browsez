@@ -81,6 +81,7 @@ jobs:
           BROWSEZ_CRX_KEY_MOBILE_GESTURE: ${{ secrets.BROWSEZ_CRX_KEY_MOBILE_GESTURE }}
           BROWSEZ_CRX_KEY_MOBILE_HOMEPAGE: ${{ secrets.BROWSEZ_CRX_KEY_MOBILE_HOMEPAGE }}
           BROWSEZ_CRX_KEY_MOBILE_SESSION: ${{ secrets.BROWSEZ_CRX_KEY_MOBILE_SESSION }}
+          BROWSEZ_CRX_KEY_MOBILE_CLIPSYNC: ${{ secrets.BROWSEZ_CRX_KEY_MOBILE_CLIPSYNC }}
         run: npm run build:mobile
 
       - name: Determine Release Tag
