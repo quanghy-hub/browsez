@@ -130,4 +130,7 @@ $('clipSaveSettings').addEventListener('click', async () => {
 
 $('clipSyncNow').addEventListener('click', doSync);
 
-init().catch(() => {});
+init().catch(() => {
+  setStatus('Không kết nối được với nền ClipSync. Hãy đóng và mở lại popup.');
+  render();
+});
