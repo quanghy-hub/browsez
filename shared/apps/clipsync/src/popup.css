@@ -1,5 +1,19 @@
 /* ClipSync popup: compact list on top of ui-kit tokens/base. */
 
+html,
+body {
+  width: 360px;
+  max-width: 100vw;
+  margin: 0;
+}
+
+@media (max-width: 400px) {
+  html,
+  body {
+    width: 100vw;
+  }
+}
+
 .popup-clip {
   width: min(360px, 100vw);
   max-height: 100vh;

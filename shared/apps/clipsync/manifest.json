@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ClipSync",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Lịch sử clipboard đồng bộ qua Cloudflare Worker giữa các thiết bị.",
   "permissions": ["storage"],
   "host_permissions": ["https://*.workers.dev/*"],
