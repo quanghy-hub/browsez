@@ -172,6 +172,10 @@ test("Android popup has a definite full height so the sheet does not shrink", ()
     popupCss,
     /html\.is-android \.popup\s*\{[^}]*height:\s*100vh;[^}]*height:\s*var\(--popup-h,\s*100dvh\)/s,
   );
+  assert.match(
+    popupCss,
+    /html\.is-android \.popup\s*\{[^}]*min-height:\s*600px/s,
+  );
 });
 
 // --- popup.render.js behaviour ---------------------------------------------
