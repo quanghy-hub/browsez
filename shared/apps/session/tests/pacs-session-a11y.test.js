@@ -170,7 +170,7 @@ test("Android rename confirm/cancel are at least 36px in both dimensions", () =>
 test("Android popup has a definite full height so the sheet does not shrink", () => {
   assert.match(
     popupCss,
-    /html\.is-android \.popup\s*\{[^}]*height:\s*100vh;[^}]*height:\s*100dvh/s,
+    /html\.is-android \.popup\s*\{[^}]*height:\s*100vh;[^}]*height:\s*var\(--popup-h,\s*100dvh\)/s,
   );
 });
 

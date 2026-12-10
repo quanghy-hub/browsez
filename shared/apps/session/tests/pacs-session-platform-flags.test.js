@@ -5,15 +5,20 @@ const vm = require("node:vm");
 
 const code = fs.readFileSync("src/platform-flags.js", "utf8");
 
-function hasAndroidClass(userAgent, coarsePointer) {
+function runPlatformFlags(userAgent, coarsePointer, availHeight) {
   const classes = new Set();
+  const vars = {};
   const sandbox = {
     navigator: { userAgent },
+    screen: { availHeight: availHeight || 0 },
     document: {
       documentElement: {
         classList: {
           add: (c) => classes.add(c),
           contains: (c) => classes.has(c),
+        },
+        style: {
+          setProperty: (name, value) => { vars[name] = value; },
         },
       },
     },
@@ -23,7 +28,11 @@ function hasAndroidClass(userAgent, coarsePointer) {
   };
   sandbox.window = sandbox;
   vm.runInNewContext(code, sandbox);
-  return classes.has("is-android");
+  return { has: classes.has("is-android"), vars };
+}
+
+function hasAndroidClass(userAgent, coarsePointer) {
+  return runPlatformFlags(userAgent, coarsePointer).has;
 }
 
 test("platform-flags: Android UA gets is-android", () => {
@@ -39,4 +48,10 @@ test("platform-flags: coarse pointer gets is-android even without Android in UA 
 test("platform-flags: desktop UA with fine pointer does not get is-android", () => {
   const ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/120 Safari/537.36";
   assert.equal(hasAndroidClass(ua, false), false);
+});
+
+test("platform-flags: touch device sets --popup-h from screen availHeight", () => {
+  const ua = "Mozilla/5.0 (Linux; U; en-US) AppleWebKit/534.30 Chrome/120 Safari/534.30";
+  const { vars } = runPlatformFlags(ua, true, 800);
+  assert.equal(vars["--popup-h"], "800px");
 });

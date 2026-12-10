@@ -33,7 +33,7 @@ html.is-android body {
 html.is-android .popup {
   max-height: 100vh;
   height: 100vh;
-  height: 100dvh;
+  height: var(--popup-h, 100dvh);
   overflow-x: hidden;
   overflow-y: auto;
   min-width: 320px;
