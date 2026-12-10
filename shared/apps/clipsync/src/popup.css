@@ -18,11 +18,13 @@ html.is-android body {
 html.is-android .popup-clip {
   height: 100vh;
   height: var(--popup-h, 100dvh);
+  max-height: none;
 }
 
 .popup-clip {
   width: min(360px, 100vw);
-  max-height: 100vh;
+  height: 600px;
+  max-height: 600px;
   overflow-y: auto;
   padding: var(--space-4, 10px);
   font-size: var(--text-md, 12px);
