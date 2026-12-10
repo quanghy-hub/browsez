@@ -16,7 +16,8 @@ if (/Android/i.test(ua) || coarsePointer) {
   // the small rendered height and the sheet never expands. Pin an explicit
   // pixel height from the screen so popup.css can fill the display.
   try {
-    const h = window.screen && window.screen.availHeight;
+    const s = window.screen || {};
+        const h = (typeof s.height === 'number' && s.height > 0) ? s.height : s.availHeight;
     if (typeof h === "number" && h > 0) {
       document.documentElement.style.setProperty("--popup-h", h + "px");
     }

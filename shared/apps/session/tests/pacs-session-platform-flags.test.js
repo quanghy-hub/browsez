@@ -10,7 +10,7 @@ function runPlatformFlags(userAgent, coarsePointer, availHeight) {
   const vars = {};
   const sandbox = {
     navigator: { userAgent },
-    screen: { availHeight: availHeight || 0 },
+    screen: { height: availHeight || 0, availHeight: 600 },
     document: {
       documentElement: {
         classList: {
@@ -50,8 +50,8 @@ test("platform-flags: desktop UA with fine pointer does not get is-android", () 
   assert.equal(hasAndroidClass(ua, false), false);
 });
 
-test("platform-flags: touch device sets --popup-h from screen availHeight", () => {
+test("platform-flags: touch device sets --popup-h from physical screen height over availHeight", () => {
   const ua = "Mozilla/5.0 (Linux; U; en-US) AppleWebKit/534.30 Chrome/120 Safari/534.30";
-  const { vars } = runPlatformFlags(ua, true, 800);
-  assert.equal(vars["--popup-h"], "800px");
+  const { vars } = runPlatformFlags(ua, true, 900);
+  assert.equal(vars["--popup-h"], "900px");
 });
