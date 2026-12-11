@@ -2,8 +2,8 @@
  * Guards the single-source rule for the shared code directories.
  *
  * Kits (foundation-kit, popup-kit, url-kit, toast-kit, storage-kit, test-kit) and
- * the other shared dirs (browser-compat, media-detector, offscreen-runtime,
- * platform-mac, sync-core) live once in shared/<name>/. Apps must not vendor
+ * the other shared dirs (media-detector, offscreen-runtime, pacs-core, sync-core)
+ * live once in shared/<name>/. Apps must not vendor
  * copies again: build-platform.mjs copies them in via KIT_TARGETS and
  * SHARED_DIR_TARGETS (shared/scripts/platform-apps.mjs). A vendored copy
  * silently forks shared code, which is what this file prevents.
@@ -120,7 +120,7 @@ test('SHARED_DIR_TARGETS covers every app and only lists real shared dirs', () =
   // importScripts(), manifest entries and test loaders need no edits.
   const EXPECTED_TARGETS = {
     'offscreen-runtime': { gesture: 'shared/offscreen-runtime', session: 'src/shared/offscreen-runtime', pacs: 'src/shared/offscreen-runtime' },
-    'browser-compat': { pacs: 'src/shared/browser-compat' },
+    'pacs-core': { pacs: 'src/shared/pacs-core', session: 'src/shared/pacs-core' },
     'media-detector': { reel: 'popup/media-detector' },
   };
   for (const [name, byApp] of Object.entries(EXPECTED_TARGETS)) {
@@ -161,18 +161,19 @@ test('copySharedDirsForApp copies every shared dir an app lists, byte-identical 
   }
 });
 
-test('copyKitsForApp copies all six kits for pacs, byte-identical to shared/<kit>/', () => {
+test('copyKitsForApp copies the four kits pacs actually uses, byte-identical to shared/<kit>/', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'browsez-kit-vendor-'));
   try {
     const outDir = path.join(tmp, 'dist', 'firefoxz', 'pacs');
     fs.mkdirSync(outDir, { recursive: true });
     fs.writeFileSync(path.join(outDir, 'manifest.json'), '{}\n');
 
+    const pacsKits = ['foundation-kit', 'popup-kit', 'ui-kit', 'url-kit'];
     const copied = copyKitsForApp('pacs', outDir);
-    assert.equal(copied.length, KIT_NAMES.length);
-    assert.deepEqual(copied.map((entry) => entry.kit).sort(), [...KIT_NAMES].sort());
+    assert.equal(copied.length, pacsKits.length);
+    assert.deepEqual(copied.map((entry) => entry.kit).sort(), [...pacsKits].sort());
 
-    for (const kit of KIT_NAMES) {
+    for (const kit of pacsKits) {
       const dest = path.join(outDir, 'src', 'shared', kit);
       assert.ok(fs.existsSync(dest), `copyKitsForApp did not create src/shared/${kit}`);
       assert.deepEqual(listFiles(dest), listFiles(path.join(REPO_ROOT, 'shared', kit)).filter((f) => !f.endsWith('.md')));

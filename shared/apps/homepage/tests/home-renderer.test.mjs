@@ -117,3 +117,52 @@ test('render keeps #quick-actions outside the grids, even with no pinned group',
   assert.ok(!pinnedGrid.children.includes(quickActions));
   assert.equal(pinnedGrid.children.length, 0);
 });
+
+test('the "+" is the last site tile of the selected group and hides in edit mode', (t) => {
+  createDocumentMock(t);
+
+  const pinnedGrid = createElement('div');
+  const quickActions = createElement('div');
+  const selectedGrid = createElement('div');
+  const groupTabs = createElement('nav');
+
+  const links = [
+    {
+      _id: 'l1',
+      parent: 'A',
+      url: 'https://example.com/',
+      title: 'Example',
+      faviconSource: 'chrome'
+    }
+  ];
+  let editMode = false;
+  let added = 0;
+
+  const renderer = createHomeRenderer({
+    dom: { pinnedGrid, quickActions, selectedGrid, groupTabs },
+    getFaviconCache: () => ({}),
+    getGroups: () => ({ list: ['A'], pinned: [], selected: 'A' }),
+    getLinksForGroup: (groupName) => links.filter((link) => link.parent === groupName),
+    getSelectedGroup: () => 'A',
+    getSettings: () => ({ iconSize: 56 }),
+    isEditMode: () => editMode,
+    onAddCurrent: () => {
+      added += 1;
+    },
+    persistFaviconCache: () => {},
+    queueIdleTask: () => {}
+  });
+
+  const isAddTile = (child) => child.className.includes('add-site-tile');
+
+  renderer.render();
+  const tile = selectedGrid.children.find(isAddTile);
+  assert.ok(tile, 'the add tile is rendered inside the selected grid');
+  assert.equal(selectedGrid.children.at(-1), tile, 'it comes after every site icon');
+  tile.onclick();
+  assert.equal(added, 1, 'the tile runs the add-current-page flow');
+
+  editMode = true;
+  renderer.render();
+  assert.ok(!selectedGrid.children.some(isAddTile), 'edit mode does not render the add tile');
+});

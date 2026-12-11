@@ -2,6 +2,7 @@
     const ext = globalThis.GestureExtension;
     const youtubeSubtitles = (ext.youtubeSubtitles = ext.youtubeSubtitles || {});
     const { createMemoryCache, translateDetailed } = ext.shared.translateCore;
+    const { isMostlyVietnamese } = ext.shared.langDetect;
 
     // Cache lớn để chứa bản dịch prefetch của cả đoạn phía trước (phụ đề thủ
     // công của video dài có thể tới hàng trăm cue trong cửa sổ lookahead).
@@ -35,16 +36,6 @@
         String(lang || '')
             .toLowerCase()
             .split(/[-_]/)[0];
-
-    // Chữ riêng của tiếng Việt (fr/es/pt cũng có é, à, â… nên không tính các chữ đó).
-    const VI_ACCENTED_WORD = /[àáảãạăằắẳẵặâầấẩẫậđèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵ]/iu;
-    const VI_DISTINCT_WORD = /[đăơưạảặẳẵằắậẩẫầấẹẻẽệểễềếịỉĩọỏộổỗồốợởỡờớụủũựửữừứỳỵỷỹ]/iu;
-    const isMostlyVietnamese = (text) => {
-        const words = text.match(/\p{L}+/gu) || [];
-        if (!words.length) return false;
-        const accented = words.filter((word) => VI_ACCENTED_WORD.test(word)).length;
-        return accented / words.length >= 0.3 && words.some((word) => VI_DISTINCT_WORD.test(word));
-    };
 
     // Ngôn ngữ của track phụ đề đang xem (controller đăng ký); rỗng nếu chưa biết.
     let sourceLanguageProvider = () => '';

@@ -22,6 +22,9 @@ const load = () => {
     sandbox.globalThis = sandbox;
     sandbox.window = sandbox;
     vm.createContext(sandbox);
+    ['shared/namespace.js', 'shared/viewport-core.js'].forEach((filename) => {
+        vm.runInContext(fs.readFileSync(path.join(ROOT, filename), 'utf8'), sandbox, { filename });
+    });
     ['constants.js', 'tts-speaker.js', 'tts-scheduler.js'].forEach((file) => {
         const filename = `content/youtube-subtitles/${file}`;
         vm.runInContext(fs.readFileSync(path.join(ROOT, filename), 'utf8'), sandbox, { filename });

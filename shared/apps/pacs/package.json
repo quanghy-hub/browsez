@@ -10,7 +10,7 @@
     "dev:firefox": "npx web-ext run --source-dir .",
     "lint": "eslint .",
     "build:zip": "node scripts/zip.mjs",
-    "build:firefox": "npx web-ext build --filename \"{name}-{version}.xpi\" --overwrite-dest --ignore-files \"tests\" \"scripts\" \"worker\" \"*.md\" \"eslint.config.mjs\" \"package*.json\"",
+    "build:firefox": "npx web-ext build --filename \"{name}-{version}.xpi\" --overwrite-dest --ignore-files \"tests\" \"scripts\" \"*.md\" \"eslint.config.mjs\" \"package*.json\"",
     "install:dev": "node scripts/install-dev.mjs"
   },
   "devDependencies": {

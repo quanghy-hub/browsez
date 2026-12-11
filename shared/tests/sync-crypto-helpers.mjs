@@ -24,6 +24,9 @@ const REPO_ROOT = path.resolve(
 
 const extensionSources = [
   path.join(REPO_ROOT, "shared", "sync-core", "crypto.global.js"),
+  path.join(REPO_ROOT, "shared", "sync-core", "crypto-keys.global.js"),
+  path.join(REPO_ROOT, "shared", "sync-core", "crypto-envelope.global.js"),
+  path.join(REPO_ROOT, "shared", "sync-core", "crypto-adopt.global.js"),
 ].map((file) => fs.readFileSync(file, "utf8"));
 
 // Envelope fields: enc:v4:p.<iterations>.<salt>.<syncSeq>.<iv>.<ciphertext>

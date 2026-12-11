@@ -61,7 +61,7 @@ module.exports = async ({ runTest, assert }) => {
     // ============================================================================
     // 1. Nhận diện ngôn ngữ (translate-utils)
     // ============================================================================
-    const { ext: utilsExt } = loadScripts(['background/api-services/translate-utils.js']);
+    const { ext: utilsExt } = loadScripts(['shared/lang-detect.js', 'background/api-services/translate-utils.js']);
     const utils = utilsExt.background.translateUtils;
 
     await runTest('detectTargetLanguage: câu tiếng Anh có tên riêng tiếng Việt vẫn dịch sang tiếng Việt', () => {
@@ -105,6 +105,7 @@ module.exports = async ({ runTest, assert }) => {
     // 2. Provider: DeepL và MyMemory với nguồn 'auto'
     // ============================================================================
     const { ext: providersExt, sandbox: providersSandbox } = loadScripts([
+        'shared/lang-detect.js',
         'background/api-services/translate-utils.js',
         'background/api-services/translate-providers.js'
     ]);

@@ -22,6 +22,7 @@ module.exports = async ({ runTest, assert }) => {
             }
         };
         vm.runInNewContext(translateCoreSource, ctx);
+        vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, '..', 'shared/lang-detect.js'), 'utf8'), ctx);
         vm.runInNewContext(translatorSource, ctx);
         const translator = ctx.GestureExtension.youtubeSubtitles.translator;
         assert.equal((await translator.translateCaption('Hello', { targetLang: 'vi' })).text, 'vi:Hello');
@@ -45,6 +46,7 @@ module.exports = async ({ runTest, assert }) => {
             }
         };
         vm.runInNewContext(translateCoreSource, ctx);
+        vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, '..', 'shared/lang-detect.js'), 'utf8'), ctx);
         vm.runInNewContext(translatorSource, ctx);
         const translator = ctx.GestureExtension.youtubeSubtitles.translator;
         assert.equal(translator.isOffline(), false);
@@ -76,6 +78,7 @@ module.exports = async ({ runTest, assert }) => {
             }
         };
         vm.runInNewContext(translateCoreSource, ctx);
+        vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, '..', 'shared/lang-detect.js'), 'utf8'), ctx);
         vm.runInNewContext(translatorSource, ctx);
         const translator = ctx.GestureExtension.youtubeSubtitles.translator;
         await translator.translateCaption('Hello there', { targetLang: 'vi' });
@@ -106,7 +109,8 @@ module.exports = async ({ runTest, assert }) => {
                 }
             };
             vm.runInNewContext(translateCoreSource, ctx);
-            vm.runInNewContext(translatorSource, ctx);
+            vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, '..', 'shared/lang-detect.js'), 'utf8'), ctx);
+        vm.runInNewContext(translatorSource, ctx);
             const translator = ctx.GestureExtension.youtubeSubtitles.translator;
             const vietnamese = 'Cùng thiết kế, cùng cổng kết nối, cùng bàn phím, cùng thời lượng pin';
 

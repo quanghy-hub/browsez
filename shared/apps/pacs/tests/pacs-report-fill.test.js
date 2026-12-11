@@ -5,7 +5,7 @@ const test = require("node:test");
 const { URLSearchParams } = require("node:url");
 const vm = require("node:vm");
 
-const mainWorldSource = fs.readFileSync("src/content.pacs-main.js", "utf8");
+const mainWorldSource = fs.readFileSync("src/shared/pacs-core/content.pacs-main.js", "utf8");
 const REPORT_URL = "https://pacs.example.test/bvntp/Report.html";
 const COOKIE =
   'report={"accNo":"A1","iuid":"U1","patId":"P1","shortDate":"2024-01-01"}';

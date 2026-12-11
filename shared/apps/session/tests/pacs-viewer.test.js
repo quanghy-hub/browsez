@@ -6,8 +6,8 @@ const vm = require("node:vm");
 const backgroundSources = ["src/shared.js", "src/background.pacs.js"]
   .map((path) => fs.readFileSync(path, "utf8"))
   .join("\n");
-const contentSource = fs.readFileSync("src/content.pacs.js", "utf8");
-const mainWorldSource = fs.readFileSync("src/content.pacs-main.js", "utf8");
+const contentSource = fs.readFileSync("src/shared/pacs-core/content.pacs.js", "utf8");
+const mainWorldSource = fs.readFileSync("src/shared/pacs-core/content.pacs-main.js", "utf8");
 
 test("background enables PACS viewer tabs per configured site", async () => {
   const notifiedTabs = [];
@@ -72,12 +72,12 @@ test("background injects PACS scripts into already-open configured site tabs wit
   assert.deepEqual(toPlain(injected), [
     {
       target: { tabId: 9, allFrames: true },
-      files: ["src/content.pacs-main.js"],
+      files: ["src/shared/pacs-core/content.pacs-main.js"],
       world: "MAIN",
     },
     {
       target: { tabId: 9, allFrames: true },
-      files: ["src/content.pacs.js"],
+      files: ["src/shared/pacs-core/content.pacs.js"],
     },
   ]);
 });

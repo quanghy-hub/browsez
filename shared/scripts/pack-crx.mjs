@@ -14,7 +14,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-export const DEFAULT_CRX_KEY_DIR = path.join(os.homedir(), '.config', 'browsez');
+const DEFAULT_CRX_KEY_DIR = path.join(os.homedir(), '.config', 'browsez');
 
 const CRX_MAGIC = Buffer.from('Cr24');
 const CRX_VERSION = 3;

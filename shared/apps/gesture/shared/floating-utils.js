@@ -36,7 +36,6 @@
         hasStyleApi,
         isHtmlDocument,
         getFloatingRoot,
-        isExtensionContextInvalidated,
         appendHtmlFragment,
         clamp: (value, min, max) => {
             const vp = ext.shared?.viewportCore || viewport;

@@ -81,7 +81,6 @@ jobs:
           BROWSEZ_CRX_KEY_MOBILE_GESTURE: ${{ secrets.BROWSEZ_CRX_KEY_MOBILE_GESTURE }}
           BROWSEZ_CRX_KEY_MOBILE_HOMEPAGE: ${{ secrets.BROWSEZ_CRX_KEY_MOBILE_HOMEPAGE }}
           BROWSEZ_CRX_KEY_MOBILE_SESSION: ${{ secrets.BROWSEZ_CRX_KEY_MOBILE_SESSION }}
-          BROWSEZ_CRX_KEY_MOBILE_CLIPSYNC: ${{ secrets.BROWSEZ_CRX_KEY_MOBILE_CLIPSYNC }}
         run: npm run build:mobile
 
       - name: Determine Release Tag
@@ -125,8 +124,6 @@ jobs:
             dist-mobile/mobile-homepage.crx
             dist-mobile/mobile-session.zip
             dist-mobile/mobile-session.crx
-            dist-mobile/mobile-clipsync.zip
-            dist-mobile/mobile-clipsync.crx
             dist-mobile/SHA256SUMS.txt
             dist-mobile/release.json
           retention-days: 90
@@ -146,8 +143,6 @@ jobs:
             dist-mobile/mobile-homepage.crx
             dist-mobile/mobile-session.zip
             dist-mobile/mobile-session.crx
-            dist-mobile/mobile-clipsync.zip
-            dist-mobile/mobile-clipsync.crx
             dist-mobile/SHA256SUMS.txt
             dist-mobile/release.json
           body_path: dist-mobile/RELEASE_NOTES.md

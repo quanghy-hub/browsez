@@ -132,7 +132,7 @@ export async function loadPublishedVersions(file = VERSIONS_FILE) {
 }
 
 
-export const MOBILE_EXTENSIONS = [
+const MOBILE_EXTENSIONS = [
   {
     id: 'gesture',
     name: 'mobile-gesture',
@@ -161,15 +161,6 @@ export const MOBILE_EXTENSIONS = [
     includes: ['manifest.json', 'src', 'assets'],
     excludes: new Set(['.DS_Store', 'Thumbs.db', 'node_modules']),
   },
-  {
-    id: 'clipsync',
-    name: 'mobile-clipsync',
-    zipFileName: 'mobile-clipsync.zip',
-    dir: path.join(ROOT_DIR, 'dist', 'mobile', 'clipsync'),
-    prebuild: 'node shared/scripts/build-platform.mjs --platform=mobile --app=clipsync',
-    includes: ['manifest.json', 'src'],
-    excludes: new Set(['.DS_Store', 'Thumbs.db', 'node_modules']),
-  },
 ];
 
 // CI không bao giờ tự tạo khoá: khoá mới sẽ đổi ID. Máy local chỉ tạo khi extension chưa ghim ID.
@@ -182,7 +173,7 @@ async function resolveSigningKey(name, pins) {
   return { ...(await loadSigningKey(name, { allowCreate })), ephemeral: false };
 }
 
-export async function buildMobilePackages(outDir = DEFAULT_OUT_DIR) {
+async function buildMobilePackages(outDir = DEFAULT_OUT_DIR) {
   console.log('================================================================');
   console.log('📦 BROWSEZ MOBILE EXTENSIONS PACKAGER (ANDROID CHROMIUM)');
   console.log('================================================================');

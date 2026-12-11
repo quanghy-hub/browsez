@@ -6,7 +6,7 @@ export const TOOL_LABELS = {
   subliminal: "subliminal",
 };
 
-export const TOOL_CONFIG = {
+const TOOL_CONFIG = {
   ytdlp: {
     sourceLabel: "Video URL",
     sourcePlaceholder:

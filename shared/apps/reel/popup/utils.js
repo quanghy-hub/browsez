@@ -6,7 +6,6 @@ import { scoreMediaCandidate, pickBestMediaCandidate } from "./media-detector/in
 export {
   getActiveTab,
   clampNumber,
-  normalizeUrl,
   scoreMediaCandidate,
   pickBestMediaCandidate,
 };

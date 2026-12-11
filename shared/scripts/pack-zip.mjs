@@ -14,7 +14,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 let crcTable;
-export function getCrcTable() {
+function getCrcTable() {
   if (!crcTable) {
     crcTable = new Uint32Array(256);
     for (let n = 0; n < 256; n += 1) {
@@ -63,7 +63,7 @@ export class MissingIncludeError extends Error {
   }
 }
 
-export function dosDateTime(date = new Date()) {
+function dosDateTime(date = new Date()) {
   // UTC fields keep entry timestamps identical regardless of the build machine's timezone.
   const dosTime =
     ((date.getUTCHours() << 11) |
@@ -114,7 +114,7 @@ export function resolveBuildDate(cwd = process.cwd()) {
  * would then hash differently on a dev machine and on a runner). RELEASE_EXCLUDES
  * drops the local-only files that live inside an included folder.
  */
-export const DEFAULT_EXCLUDES = Object.freeze(['.DS_Store', 'Thumbs.db', 'node_modules', '.git', 'test-kit']);
+const DEFAULT_EXCLUDES = Object.freeze(['.DS_Store', 'Thumbs.db', 'node_modules', '.git', 'test-kit']);
 
 /**
  * Names never shipped in a published artifact (zip, crx, xpi), on top of

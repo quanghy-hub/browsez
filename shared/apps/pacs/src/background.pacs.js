@@ -76,12 +76,12 @@ async function injectPacsContentScripts(tabId) {
   try {
     await chrome.scripting.executeScript({
       target: { tabId, allFrames: true },
-      files: ["src/content.pacs-main.js"],
+      files: ["src/shared/pacs-core/content.pacs-main.js"],
       world: "MAIN",
     });
     await chrome.scripting.executeScript({
       target: { tabId, allFrames: true },
-      files: ["src/content.pacs.js"],
+      files: ["src/shared/pacs-core/content.pacs.js"],
     });
   } catch {
     // Non-web frames or pages without script access can be ignored.

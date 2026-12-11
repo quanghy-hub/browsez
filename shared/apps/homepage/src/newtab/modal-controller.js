@@ -13,7 +13,7 @@ import { createFaviconSourcePicker } from './favicon-source-picker.js';
 
 // Typing a URL used to fetch a favicon per keystroke (and, for the Google preview, send
 // every partial host name to Google). Wait until typing pauses.
-export const FAVICON_PREVIEW_DEBOUNCE_MS = 300;
+const FAVICON_PREVIEW_DEBOUNCE_MS = 300;
 
 /**
  * Keys inside the modal fields. Enter saves; Escape is deliberately not

@@ -194,7 +194,7 @@ test('tap targets and kit token scale in the newtab CSS', () => {
   const modal = readSrc('modal.css');
   const settings = readSrc('settings.css');
 
-  assert.match(index, /\.quick-action-btn\s*\{[^}]*min-height:\s*44px/s);
+  assert.match(index, /\.add-site-tile\s*\{[^}]*min-height:\s*44px/s);
   assert.match(index, /\.link-edit-badge\s*\{[^}]*min-width:\s*36px[^}]*min-height:\s*36px/s);
   assert.match(index, /#group-tabs \.tab\s*\{[^}]*min-height:\s*40px/s);
   assert.match(modal, /\.modal-actions button\s*\{[^}]*min-height:\s*44px/s);

@@ -5,70 +5,50 @@
     const { STORAGE_KEY, DEFAULT_CONFIG, DEFAULT_POPUP_PANEL_ORDER } = ext.shared.configSchema;
     const { normalizeConfig } = ext.shared.configNormalize;
 
-    const isHostExcluded = (configOrHosts, host) => {
-        const normalizedHost = normalizeHost(host);
-        if (!normalizedHost) return false;
-        const excludedHosts = Array.isArray(configOrHosts)
-            ? normalizeExcludedHosts(configOrHosts)
-            : normalizeExcludedHosts(configOrHosts?.runtime?.excludedHosts);
-        return excludedHosts.some((entry) => normalizedHost === entry || normalizedHost.endsWith(`.${entry}`));
+    const makeHostExclusion = (getHosts, setHosts) => {
+        const isExcluded = (configOrHosts, host) => {
+            const normalizedHost = normalizeHost(host);
+            if (!normalizedHost) return false;
+            return getHosts(configOrHosts).some((entry) => normalizedHost === entry || normalizedHost.endsWith(`.${entry}`));
+        };
+        const setExcluded = (config, host, excluded) => {
+            const next = normalizeConfig(config);
+            const normalizedHost = normalizeHost(host);
+            if (!normalizedHost) return next;
+            const current = new Set(getHosts(next));
+            if (excluded) {
+                current.add(normalizedHost);
+            } else {
+                current.delete(normalizedHost);
+            }
+            setHosts(next, [...current]);
+            return normalizeConfig(next);
+        };
+        return { isExcluded, setExcluded };
     };
-    const setHostExcluded = (config, host, excluded) => {
-        const next = normalizeConfig(config);
-        const normalizedHost = normalizeHost(host);
-        if (!normalizedHost) return next;
-        const current = new Set(normalizeExcludedHosts(next.runtime?.excludedHosts));
-        if (excluded) {
-            current.add(normalizedHost);
-        } else {
-            current.delete(normalizedHost);
+
+    const { isExcluded: isHostExcluded, setExcluded: setHostExcluded } = makeHostExclusion(
+        (configOrHosts) =>
+            normalizeExcludedHosts(Array.isArray(configOrHosts) ? configOrHosts : configOrHosts?.runtime?.excludedHosts),
+        (next, excludedHosts) => {
+            next.runtime.excludedHosts = excludedHosts;
         }
-        next.runtime.excludedHosts = [...current];
-        return normalizeConfig(next);
-    };
-    const getVideoFloatingBackgroundSeekExcludedHosts = (config) =>
-        normalizeExcludedHosts(config?.videoFloating?.backgroundSeekExcludedHosts);
-    const isVideoFloatingBackgroundSeekExcluded = (config, host) => {
-        const normalizedHost = normalizeHost(host);
-        if (!normalizedHost) return false;
-        return getVideoFloatingBackgroundSeekExcludedHosts(config).some(
-            (entry) => normalizedHost === entry || normalizedHost.endsWith(`.${entry}`)
+    );
+    const { isExcluded: isVideoFloatingBackgroundSeekExcluded, setExcluded: setVideoFloatingBackgroundSeekExcluded } =
+        makeHostExclusion(
+            (config) => normalizeExcludedHosts(config?.videoFloating?.backgroundSeekExcludedHosts),
+            (next, excludedHosts) => {
+                next.videoFloating = next.videoFloating && typeof next.videoFloating === 'object' ? next.videoFloating : {};
+                next.videoFloating.backgroundSeekExcludedHosts = excludedHosts;
+            }
         );
-    };
-    const setVideoFloatingBackgroundSeekExcluded = (config, host, excluded) => {
-        const next = normalizeConfig(config);
-        const normalizedHost = normalizeHost(host);
-        if (!normalizedHost) return next;
-        next.videoFloating = next.videoFloating && typeof next.videoFloating === 'object' ? next.videoFloating : {};
-        const current = new Set(getVideoFloatingBackgroundSeekExcludedHosts(next));
-        if (excluded) {
-            current.add(normalizedHost);
-        } else {
-            current.delete(normalizedHost);
+    const { isExcluded: isGestureHostExcluded, setExcluded: setGestureHostExcluded } = makeHostExclusion(
+        (config) => normalizeExcludedHosts(config?.gestures?.excludedHosts),
+        (next, excludedHosts) => {
+            next.gestures = next.gestures && typeof next.gestures === 'object' ? next.gestures : {};
+            next.gestures.excludedHosts = excludedHosts;
         }
-        next.videoFloating.backgroundSeekExcludedHosts = [...current];
-        return normalizeConfig(next);
-    };
-    const getGestureExcludedHosts = (config) => normalizeExcludedHosts(config?.gestures?.excludedHosts);
-    const isGestureHostExcluded = (config, host) => {
-        const normalizedHost = normalizeHost(host);
-        if (!normalizedHost) return false;
-        return getGestureExcludedHosts(config).some((entry) => normalizedHost === entry || normalizedHost.endsWith(`.${entry}`));
-    };
-    const setGestureHostExcluded = (config, host, excluded) => {
-        const next = normalizeConfig(config);
-        const normalizedHost = normalizeHost(host);
-        if (!normalizedHost) return next;
-        next.gestures = next.gestures && typeof next.gestures === 'object' ? next.gestures : {};
-        const current = new Set(getGestureExcludedHosts(next));
-        if (excluded) {
-            current.add(normalizedHost);
-        } else {
-            current.delete(normalizedHost);
-        }
-        next.gestures.excludedHosts = [...current];
-        return normalizeConfig(next);
-    };
+    );
     const getForumConfig = (config, host) => {
         const normalized = normalizeConfig(config);
         return {

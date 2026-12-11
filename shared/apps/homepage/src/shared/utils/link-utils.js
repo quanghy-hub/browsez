@@ -9,7 +9,7 @@ export const FAVICON_SOURCES = Object.freeze({
 
 // 128px stays sharp at the largest icon size on 2x screens while keeping the
 // cached data URLs a fraction of the old 256px ones.
-export const FAVICON_SIZE = 128;
+const FAVICON_SIZE = 128;
 
 export function normalizeFaviconSource(source) {
   return source === FAVICON_SOURCES.chrome ? FAVICON_SOURCES.chrome : FAVICON_SOURCES.google;
@@ -20,14 +20,14 @@ export function normalizeFaviconSource(source) {
  * `getFaviconUrl` falls back to the site's `/favicon.ico` where the endpoint does
  * not exist, so a saved link never sends its host name to a third party.
  */
-export const DEFAULT_FAVICON_SOURCE = FAVICON_SOURCES.chrome;
+const DEFAULT_FAVICON_SOURCE = FAVICON_SOURCES.chrome;
 
 export function getDefaultFaviconSource() {
   return DEFAULT_FAVICON_SOURCE;
 }
 
 /** The site's own icon: the fallback when the browser has no icon cache to read. */
-export function getSiteFaviconUrl(url) {
+function getSiteFaviconUrl(url) {
   if (!isHttpUrl(url)) return '';
   try {
     return `${new URL(url).origin}/favicon.ico`;

@@ -10,6 +10,17 @@ module.exports = [
             'dist/**',
             'node_modules/**',
             'offscreen/bergamot-translator-worker.js',
+            // Các mảnh của một IIFE duy nhất (page-api, youtube-subtitles dom): chỉ hợp lệ khi
+            // bundle nối chúng lại thành một script, không parse/lint được từng mảnh riêng lẻ.
+            'content/video-floating/page-api-meter.js',
+            'content/video-floating/page-api-quality.js',
+            'content/video-floating/page-api-guards.js',
+            'content/video-floating/page-api-seek.js',
+            'content/video-floating/page-api.js',
+            'content/youtube-subtitles/dom-positioning.js',
+            'content/youtube-subtitles/dom-controls.js',
+            'content/youtube-subtitles/dom.js',
+            'content/youtube-subtitles/dom-drag.js'
         ]
     },
     js.configs.recommended,

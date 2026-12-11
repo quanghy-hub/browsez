@@ -4,7 +4,7 @@ import { TOOL_LABELS } from "./toolConfig.js";
 let toolStatus = null;
 let toolStatusPromise = null;
 
-export function formatToolStatus(tool) {
+function formatToolStatus(tool) {
   const label = TOOL_LABELS[tool] || tool;
   const data = toolStatus?.tools?.[tool];
   if (!data) return "";

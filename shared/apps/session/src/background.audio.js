@@ -1,5 +1,5 @@
-const AUDIO_OFFSCREEN_PATH = "src/audio.offscreen.html";
-const AUDIO_CONTENT_SCRIPT_PATH = "src/content.audio.js";
+const AUDIO_OFFSCREEN_PATH = "src/shared/pacs-core/audio.offscreen.html";
+const AUDIO_CONTENT_SCRIPT_PATH = "src/shared/pacs-core/content.audio.js";
 
 let audioOffscreenCreation = null;
 let audioMutationQueue = Promise.resolve();

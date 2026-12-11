@@ -5,8 +5,8 @@ import { normalizeWorkerUrl } from './sync-api.js';
 // Personal defaults live in an optional git-ignored file so they never leak
 // into a published build. Copy worker-config.local.example.js to enable them.
 export const DEFAULT_WORKER_URL = '';
-export const PROFILE_IDS = ['macbook', 'mobile'];
-export const DEFAULT_SYNC_DELAY_SECONDS = 5;
+const PROFILE_IDS = ['macbook', 'mobile'];
+const DEFAULT_SYNC_DELAY_SECONDS = 5;
 const MIN_SYNC_DELAY_SECONDS = 1;
 const MAX_SYNC_DELAY_SECONDS = 3600;
 

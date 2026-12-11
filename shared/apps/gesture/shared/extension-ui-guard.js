@@ -27,8 +27,6 @@
     };
 
     ext.shared.extensionUiGuard = {
-        BASE_EXTENSION_UI_SELECTORS,
-        getSelectorList,
         isExtensionUiTarget
     };
 })();

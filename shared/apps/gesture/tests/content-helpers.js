@@ -292,8 +292,28 @@ const createSandbox = (extra = {}) => {
     return sandbox;
 };
 
+// Các file tách từ một IIFE duy nhất (page-api/dom): bundle nối chúng thành một script
+// chung scope, nên test cũng phải nối lại rồi chạy một lần thay vì chạy từng mảnh.
+const SPLIT_BUNDLES = {
+    'content/video-floating/page-api.js': [
+        'content/video-floating/page-api-meter.js',
+        'content/video-floating/page-api-quality.js',
+        'content/video-floating/page-api-guards.js',
+        'content/video-floating/page-api-seek.js',
+        'content/video-floating/page-api.js'
+    ],
+    'content/youtube-subtitles/dom.js': [
+        'content/youtube-subtitles/dom-positioning.js',
+        'content/youtube-subtitles/dom-controls.js',
+        'content/youtube-subtitles/dom.js',
+        'content/youtube-subtitles/dom-drag.js'
+    ]
+};
+
 const load = (sandbox, relativePath) => {
-    vm.runInContext(fs.readFileSync(path.join(ROOT, relativePath), 'utf8'), sandbox, { filename: relativePath });
+    const files = SPLIT_BUNDLES[relativePath] || [relativePath];
+    const code = files.map((file) => fs.readFileSync(path.join(ROOT, file), 'utf8')).join('\n');
+    vm.runInContext(code, sandbox, { filename: relativePath });
 };
 
 // Modules compare `event.source` with the global `window`, which inside a vm context is the

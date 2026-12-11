@@ -115,7 +115,6 @@
     };
 
     ext.background.translateGoogle = {
-        isGoogleRateLimitError,
         getFriendlyTranslateError,
         translateWithGoogleChunk
     };

@@ -17,7 +17,7 @@ export const MEDIA_URL_PATTERNS = [
   "videoplayback", "mime=video", "mime_type=video", "video_mp4", "playwm", "play_addr",
 ].map((part) => `*://*/*${part}*`);
 
-export const mediaCandidatesByTab = new Map();
+const mediaCandidatesByTab = new Map();
 
 // The worker sleeps after ~30s without events and loses this map, so each
 // tab's list is also kept in session storage (memory only, per browser run).
@@ -75,7 +75,7 @@ export function getMediaKind(url = "", type = "") {
   return detectMediaKind(url, type);
 }
 
-export function scoreCandidate(candidate) {
+function scoreCandidate(candidate) {
   return scoreMediaCandidate(candidate);
 }
 

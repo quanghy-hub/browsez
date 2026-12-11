@@ -3,18 +3,25 @@
 // that honours conditional writes.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 const { pathToFileURL } = require("node:url");
 
 const extensionSources = [
   "src/shared.js",
-  "src/background.constants.js",
+  "src/pacs-core-config.js",
+  "src/shared/pacs-core/background.constants.js",
   "src/background.state.js",
-  "src/background.audio-state.js",
+  "src/shared/pacs-core/background.audio-state.js",
   "src/background.sync-api.js",
   "src/shared/sync-core/crypto.global.js",
+  "src/shared/sync-core/crypto-keys.global.js",
+  "src/shared/sync-core/crypto-envelope.global.js",
+  "src/shared/sync-core/crypto-adopt.global.js",
   "src/shared/sync-core/sync-orchestration.global.js",
+  "src/shared/sync-core/orchestration-bootstrap.global.js",
+  "src/shared/sync-core/orchestration-apply.global.js",
   "src/background.sync.js",
 ].map((path) => fs.readFileSync(path, "utf8"));
 
@@ -22,8 +29,26 @@ const WORKER_URL = "https://worker.example";
 const API_CODE = "secret";
 const STATE_KEY = "apps/session-switcher/state.v1.json";
 
+// Tests run inside dist/<platform>/<app>, where the Worker is the canonical
+// shared/worker up the repo tree (same walk-up as sync-convergence).
+function sharedWorkerUrl() {
+  const local = path.join(process.cwd(), "worker", "src", "index.js");
+  if (fs.existsSync(local)) {
+    return pathToFileURL(local).href;
+  }
+  let dir = __dirname;
+  while (dir !== path.dirname(dir)) {
+    const candidate = path.join(dir, "shared", "worker", "src", "index.js");
+    if (fs.existsSync(candidate)) {
+      return pathToFileURL(candidate).href;
+    }
+    dir = path.dirname(dir);
+  }
+  throw new Error(`worker/src/index.js not found above ${__dirname}`);
+}
+
 async function loadWorker() {
-  const url = pathToFileURL(`${process.cwd()}/worker/src/index.js`).href;
+  const url = sharedWorkerUrl();
   return (await import(url)).default;
 }
 

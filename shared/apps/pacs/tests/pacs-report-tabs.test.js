@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const test = require("node:test");
 const vm = require("node:vm");
 
-const mainWorldSource = fs.readFileSync("src/content.pacs-main.js", "utf8");
+const mainWorldSource = fs.readFileSync("src/shared/pacs-core/content.pacs-main.js", "utf8");
 const SENTINEL = { sentinel: true };
 
 test("report icon popup becomes a tab when viewer tabs are enabled", () => {

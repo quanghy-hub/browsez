@@ -8,15 +8,15 @@ import {
 } from './utils.js';
 import {
   BACKUP_B_MIN_AGE_MS,
-  DELETED_MAP_TTL_MS,
   DEFAULT_BACKUP_A_HOUR,
   DEFAULT_BACKUP_A_TIME_ZONE,
-  normalizeDeletedMap,
-  normalizeDeletedNamesMap,
   normalizeProfile,
   normalizeStoredState,
   normalizeTimeZone,
 } from './models.js';
+import { isGroupAlive, mergeDeletedMaps } from '../../sync-core/tombstone.js';
+
+export { isGroupAlive } from '../../sync-core/tombstone.js';
 
 export function getStateKey(appId) {
   return `apps/${appId}/state.v1.json`;
@@ -24,45 +24,6 @@ export function getStateKey(appId) {
 
 export function getBackupKey(appId, slot) {
   return `apps/${appId}/backup-${slot}.v1.json`;
-}
-
-function mergeDeletedMap(existing, incoming) {
-  const out = normalizeDeletedMap(existing);
-  Object.entries(incoming).forEach(([id, ts]) => {
-    if (APP_ID_PATTERN.test(id) && Number.isSafeInteger(ts)) {
-      out[id] = Math.max(out[id] || 0, ts);
-    }
-  });
-  const pruneBefore = Date.now() - DELETED_MAP_TTL_MS;
-  Object.keys(out).forEach((id) => {
-    if (out[id] < pruneBefore) delete out[id];
-  });
-  return out;
-}
-
-// Merges name → timestamp maps (group tombstones and group creation
-// times), keeping the newest timestamp per name and pruning old entries.
-function mergeDeletedNamesMap(existing, incoming) {
-  const out = normalizeDeletedNamesMap(existing);
-  Object.entries(asObject(incoming)).forEach(([name, ts]) => {
-    if (typeof name === 'string' && name && Number.isSafeInteger(ts)) {
-      out[name] = Math.max(out[name] || 0, ts);
-    }
-  });
-  const pruneBefore = Date.now() - DELETED_MAP_TTL_MS;
-  Object.keys(out).forEach((name) => {
-    if (out[name] < pruneBefore) delete out[name];
-  });
-  return out;
-}
-
-// A group name stays alive unless its newest tombstone is at least as new as
-// its newest (re-)creation, so deleting or renaming a group away does not
-// block creating that name again later.
-export function isGroupAlive(name, deletedGroupsMap, groupsCreatedMap) {
-  const deletedAt = deletedGroupsMap[name];
-  if (!deletedAt) return true;
-  return (groupsCreatedMap[name] || 0) > deletedAt;
 }
 
 export async function readState(bucket, appId) {
@@ -135,7 +96,7 @@ export async function maybeRunScheduledBackupA(bucket, appId, snapshot, now = ne
 
 // Backup b holds the state from before a write and is refreshed at most once per BACKUP_B_MIN_AGE_MS,
 // so an accidental change (a deleted group) that was just pushed can still be undone from it.
-export async function maybeRotateBackupB(bucket, appId, previous, now = new Date()) {
+async function maybeRotateBackupB(bucket, appId, previous, now = new Date()) {
   if (!previous || !(previous.revision > 0)) return;
   const current = await readBackup(bucket, appId, 'b');
   const updatedAt = Date.parse(current?.backupUpdatedAt || '');
@@ -196,13 +157,13 @@ export async function writeState(bucket, appId, incoming) {
     throw httpError(409, 'Revision conflict');
   }
 
-  const nextDeletedMap = mergeDeletedMap(existing.deletedMap, asObject(payload.deletedMap));
-  const nextDeletedGroupsMap = mergeDeletedNamesMap(
+  const nextDeletedMap = mergeDeletedMaps(existing.deletedMap, asObject(payload.deletedMap));
+  const nextDeletedGroupsMap = mergeDeletedMaps(
     existing.deletedGroupsMap,
     asObject(payload.deletedGroupsMap)
   );
   // Clients that predate groupsCreatedMap simply do not send it.
-  const nextGroupsCreatedMap = mergeDeletedNamesMap(
+  const nextGroupsCreatedMap = mergeDeletedMaps(
     existing.groupsCreatedMap,
     asObject(payload.groupsCreatedMap)
   );

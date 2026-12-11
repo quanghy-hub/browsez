@@ -5,15 +5,18 @@ const vm = require("node:vm");
 
 const sessionSources = [
   "src/shared.js",
-  "src/background.constants.js",
+  "src/pacs-core-config.js",
+  "src/shared/pacs-core/background.constants.js",
   "src/background.state.js",
-  "src/background.audio-state.js",
-  "src/background.browser.js",
-  "src/background.tabs.js",
+  "src/shared/pacs-core/background.audio-state.js",
+  "src/shared/pacs-core/background.browser.js",
+  "src/shared/pacs-core/background.tabs.js",
   "src/background.cookies.js",
   "src/background.storage.js",
   "src/background.session.js",
   "src/shared/sync-core/sync-orchestration.global.js",
+  "src/shared/sync-core/orchestration-bootstrap.global.js",
+  "src/shared/sync-core/orchestration-apply.global.js",
   "src/background.sync.js",
 ]
   .map((path) => fs.readFileSync(path, "utf8"))

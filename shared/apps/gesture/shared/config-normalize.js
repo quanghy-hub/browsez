@@ -290,8 +290,6 @@
     };
 
     ext.shared.configNormalize = {
-        normalizePopupPanelOrder,
-        normalizeApiServiceConfig,
         normalizeConfig
     };
 })();

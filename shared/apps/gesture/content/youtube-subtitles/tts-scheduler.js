@@ -2,7 +2,8 @@
     const ext = globalThis.GestureExtension;
     const youtubeSubtitles = (ext.youtubeSubtitles = ext.youtubeSubtitles || {});
 
-    const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+    const viewport = ext?.shared?.viewportCore;
+    const clamp = (value, min, max) => viewport?.clamp?.(value, min, max) ?? Math.max(min, Math.min(max, value));
 
     // Cue cuối có startTime <= time (cues đã sắp theo startTime), -1 nếu chưa tới cue đầu.
     const findCueIndex = (cues, time) => {

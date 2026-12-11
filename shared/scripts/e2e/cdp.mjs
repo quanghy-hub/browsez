@@ -35,7 +35,7 @@ const DEFAULT_WAIT_MS = 15000;
 /** Browsers launched through this module, killed by killAllBrowsers() on a crash path. */
 const liveBrowsers = new Set();
 
-export function resolveHeliumBin() {
+function resolveHeliumBin() {
   const fromEnv = process.env.HELIUM_BIN?.trim();
   return fromEnv || DEFAULT_HELIUM_BIN;
 }
@@ -85,7 +85,7 @@ export async function waitFor(probe, { timeoutMs = DEFAULT_WAIT_MS, intervalMs =
  * directory: sha256(path) in hex, first 32 nibbles, each nibble mapped to a-p.
  * Verified against the ids Helium reports in /json/list on this machine.
  */
-export function extensionIdForDir(dir) {
+function extensionIdForDir(dir) {
   const hex = createHash('sha256').update(path.resolve(dir)).digest('hex').slice(0, 32);
   return [...hex].map((nibble) => 'abcdefghijklmnop'[Number.parseInt(nibble, 16)]).join('');
 }

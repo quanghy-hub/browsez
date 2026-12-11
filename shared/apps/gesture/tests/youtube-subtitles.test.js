@@ -150,7 +150,20 @@ const createSandbox = () => {
     sandbox.globalThis = sandbox;
     sandbox.window = sandbox;
     vm.createContext(sandbox);
-    const load = (file) => vm.runInContext(fs.readFileSync(path.join(ROOT, file), 'utf8'), sandbox, { filename: file });
+    // dom.js là mảnh giữa của IIFE đã tách (positioning/controls/drag bao quanh): nối lại như bundle.
+    const load = (file) => {
+        const files =
+            file === 'content/youtube-subtitles/dom.js'
+                ? [
+                      'content/youtube-subtitles/dom-positioning.js',
+                      'content/youtube-subtitles/dom-controls.js',
+                      'content/youtube-subtitles/dom.js',
+                      'content/youtube-subtitles/dom-drag.js'
+                  ]
+                : [file];
+        const code = files.map((f) => fs.readFileSync(path.join(ROOT, f), 'utf8')).join('\n');
+        vm.runInContext(code, sandbox, { filename: file });
+    };
     load('content/youtube-subtitles/constants.js');
     return { sandbox, document, load, ns: sandbox.GestureExtension.youtubeSubtitles };
 };

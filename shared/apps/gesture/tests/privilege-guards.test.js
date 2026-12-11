@@ -190,7 +190,16 @@ const createPageApiEnv = () => {
     sandbox.window = sandbox;
     sandbox.top = sandbox;
     vm.createContext(sandbox);
-    vm.runInContext(fs.readFileSync(path.join(ROOT, 'content/video-floating/page-api.js'), 'utf8'), sandbox, {
+    const pageApiCode = [
+        'content/video-floating/page-api-meter.js',
+        'content/video-floating/page-api-quality.js',
+        'content/video-floating/page-api-guards.js',
+        'content/video-floating/page-api-seek.js',
+        'content/video-floating/page-api.js'
+    ]
+        .map((file) => fs.readFileSync(path.join(ROOT, file), 'utf8'))
+        .join('\n');
+    vm.runInContext(pageApiCode, sandbox, {
         filename: 'content/video-floating/page-api.js'
     });
     return { sandbox, target, pageWindow: vm.runInContext('window', sandbox) };

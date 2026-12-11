@@ -5,7 +5,7 @@ Cookie-based login session manager and tab audio booster for Firefox.
 ## Entry Points
 - Popup UI: `src/popup.html`, `src/popup.js`
 - Background: `src/background.js`, `src/background.session.js`
-- Audio Offscreen/Content: `src/audio.offscreen.html`, `src/content.audio.js`
+- Audio Offscreen/Content: `src/shared/pacs-core/audio.offscreen.html`, `src/shared/pacs-core/content.audio.js` (source: `shared/pacs-core/`)
 - Manifest: `manifest.json` (MV3, ID: `session-switcher@quanghy.hub`)
 
 ## Key Directories

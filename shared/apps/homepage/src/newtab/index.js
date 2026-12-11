@@ -21,7 +21,7 @@ import { createUndoBar } from './undo-bar.js';
 
   /* ========== DOM REFS ========== */
   const dom = getDomRefs();
-  const { addCurrentBtn, editModeBtn, quickActionStatus, syncProfileSelect } = dom;
+  const { editModeBtn, quickActionStatus, syncProfileSelect } = dom;
   const IS_TOUCH_DEVICE =
     window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
 
@@ -69,6 +69,7 @@ import { createUndoBar } from './undo-bar.js';
     getSelectedGroup: () => store.selectedGroup,
     getSettings: () => store.settings,
     isEditMode: () => store.isEditMode,
+    onAddCurrent: () => addCurrentPage(),
     onAddGroup: () => openAddGroupModal(),
     persistFaviconCache: (key) => store.persistFaviconCache(key),
     queueIdleTask
@@ -141,7 +142,19 @@ import { createUndoBar } from './undo-bar.js';
     const focused = describeFocus(document.activeElement);
     homeRenderer.render();
     restoreFocus(focused);
+    syncScrollEndSpace();
   }
+
+  // A quarter screen of scroll room at the end, so the last row can rise a
+  // quarter of the screen. Measured without the class first: only a page that
+  // really overflows gets the extra padding, a short page never gets a bar.
+  function syncScrollEndSpace() {
+    document.body.classList.remove('has-scroll-overflow');
+    const overflows = document.documentElement.scrollHeight > window.innerHeight + 1;
+    document.body.classList.toggle('has-scroll-overflow', overflows);
+  }
+
+  window.addEventListener('resize', syncScrollEndSpace);
 
   function setQuickActionStatus(message, type = '') {
     if (!quickActionStatus) return;
@@ -343,7 +356,7 @@ import { createUndoBar } from './undo-bar.js';
     if (isFirefox()) return;
     document.addEventListener('contextmenu', (e) => {
       const groupTarget = e.target.closest('.group-context-target');
-      const linkTarget = e.target.closest('.link-item');
+      const linkTarget = e.target.closest('.link-item[data-id]');
       if (!groupTarget && !linkTarget) return;
 
       e.preventDefault();
@@ -359,7 +372,7 @@ import { createUndoBar } from './undo-bar.js';
     });
   }
 
-  addCurrentBtn.addEventListener('click', async () => {
+  async function addCurrentPage() {
     const recent = await resolveRecentPage();
     if (!recent || !isHttpUrl(recent.url)) {
       setQuickActionStatus(
@@ -372,7 +385,7 @@ import { createUndoBar } from './undo-bar.js';
 
     setQuickActionStatus(`Retrieved: ${recent.title || recent.url}`, 'ok');
     openAddLinkModal(recent.url, recent.title || autoTitle(recent.url), store.selectedGroup);
-  });
+  }
 
   const syncController = createSyncController({
     applyImportedState: (imported) => store.applyImportedState(imported),

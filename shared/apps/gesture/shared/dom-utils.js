@@ -24,10 +24,6 @@
             }
             return false;
         },
-        hasVisibleSize: (node, minW = 0, minH = 0) =>
-            foundation?.hasVisibleSize
-                ? foundation.hasVisibleSize(node, minW, minH)
-                : Boolean(node && (node.offsetWidth > minW || node.clientWidth > minW)),
         queryAllDeep: (selector, root = document) =>
             foundation?.queryAllDeep ? foundation.queryAllDeep(selector, root) : Array.from(root.querySelectorAll?.(selector) || []),
         queryDeep: (selector, root = document) =>

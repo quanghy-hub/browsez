@@ -9,6 +9,7 @@ export function createHomeRenderer({
   getSelectedGroup,
   getSettings,
   isEditMode,
+  onAddCurrent,
   onAddGroup,
   persistFaviconCache,
   queueIdleTask
@@ -57,6 +58,33 @@ export function createHomeRenderer({
     el.appendChild(label);
     el.appendChild(editBadge);
 
+    return el;
+  }
+
+  function createAddSiteEl() {
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = 'link-item add-site-tile';
+    el.title = 'Add the page you were just viewing';
+    el.setAttribute('aria-label', 'Add the page you were just viewing');
+
+    const icon = document.createElement('span');
+    icon.className = 'icon-wrap add-site-icon';
+    icon.setAttribute('aria-hidden', 'true');
+    icon.textContent = '+';
+
+    const label = document.createElement('span');
+    label.className = 'icon-label';
+    label.textContent = 'Add site';
+
+    const handleAddCurrent = () => onAddCurrent?.();
+    if (typeof el.addEventListener === 'function') {
+      el.addEventListener('click', handleAddCurrent);
+    } else {
+      el.onclick = handleAddCurrent;
+    }
+
+    el.append(icon, label);
     return el;
   }
 
@@ -160,6 +188,11 @@ export function createHomeRenderer({
       empty.appendChild(text);
       empty.appendChild(addButton);
       dom.selectedGrid.appendChild(empty);
+    }
+
+    // The "+" is the last site tile of the group, not a stray row above it.
+    if (!isEditMode()) {
+      dom.selectedGrid.appendChild(createAddSiteEl());
     }
   }
 

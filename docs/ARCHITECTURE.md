@@ -7,7 +7,7 @@ Tài liệu này là mốc kiến trúc ở cấp repo: hình thù tổng thể 
 - Mỗi app một nguồn code: `shared/apps/<app>/` (`gesture`, `homepage`, `pacs`, `reel`, `session`).
 - Khác biệt theo nền tảng chỉ nằm ở `platforms/<platform>/<app>/`: `platform.json`, `files/`, `tests/`.
 - `dist/<platform>/<app>/` là output build. Helium và Firefox nạp từ đây. Không sửa tay.
-- Kit dùng chung ở `shared/`: `sync-core/`, `storage-kit/`, `browser-compat/`, `popup-kit/`, `media-detector/`, `offscreen-runtime/`, …
+- Kit dùng chung ở `shared/`: `sync-core/`, `storage-kit/`, `popup-kit/`, `media-detector/`, `offscreen-runtime/`, …
 - Một Cloudflare Worker duy nhất ở `shared/worker/` phục vụ mọi app qua `appId` trong đường dẫn. Một bucket R2 (`extension-sync`).
 
 ## 2. Ranh giới bảo mật

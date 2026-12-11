@@ -22,9 +22,9 @@ test("the manifest grants no host permissions or content scripts upfront", () =>
 
 test("programmatically injected scripts exist as extension files", () => {
   [
-    "src/content.audio.js",
-    "src/content.pacs.js",
-    "src/content.pacs-main.js",
+    "src/shared/pacs-core/content.audio.js",
+    "src/shared/pacs-core/content.pacs.js",
+    "src/shared/pacs-core/content.pacs-main.js",
   ].forEach((file) => {
     assert.ok(fs.existsSync(file), `${file} should exist`);
   });

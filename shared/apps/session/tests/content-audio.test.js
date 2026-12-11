@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const test = require("node:test");
 const vm = require("node:vm");
 
-const contentSource = fs.readFileSync("src/content.audio.js", "utf8");
+const contentSource = fs.readFileSync("src/shared/pacs-core/content.audio.js", "utf8");
 
 test("saved domain volume applies to existing and newly added media", async () => {
   const firstMedia = createMediaElement();

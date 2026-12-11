@@ -6,9 +6,9 @@ import { cp, mkdir, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { crc32, collectFiles, writeZip, packZip } from '../../../../shared/scripts/pack-zip.mjs';
+import { collectFiles, writeZip, packZip } from '../../../../shared/scripts/pack-zip.mjs';
 
-export { crc32, collectFiles, writeZip, packZip };
+export { collectFiles, writeZip, packZip };
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = path.join(ROOT, 'dist');
@@ -17,7 +17,7 @@ const ITEMS = ['src', 'assets', 'manifest.json', 'README.md'];
 // Never ship personal git-ignored config (*.local.js) or test-only shared kits.
 const EXCLUDED_NAMES = new Set(['test-kit', 'tests', 'node_modules', '.DS_Store']);
 
-export function isPackagedPath(filePath) {
+function isPackagedPath(filePath) {
   const name = path.basename(filePath);
   return (
     !EXCLUDED_NAMES.has(name) && !/\.local\.[cm]?js$/.test(name) && !/\.test\.[cm]?js$/.test(name)

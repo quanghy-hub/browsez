@@ -7,9 +7,10 @@ import {
   MAX_STATE_LINKS,
   STATE_VERSION,
 } from './utils.js';
+import { DELETED_MAP_TTL_MS } from '../../sync-core/tombstone.js';
 
-// Tombstones must outlive the longest time a device can stay offline and still push its stale copy.
-export const DELETED_MAP_TTL_MS = 1000 * 60 * 60 * 24 * 90; // 90 days
+export { DELETED_MAP_TTL_MS };
+
 // Backup b is the state as it was before a write, refreshed at most this often, so it never holds the
 // latest (possibly accidental) change.
 export const BACKUP_B_MIN_AGE_MS = 1000 * 60 * 60;

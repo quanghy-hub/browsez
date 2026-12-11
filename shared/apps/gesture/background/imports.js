@@ -28,6 +28,7 @@
         '/shared/cloudflare-sync-api.js',
         '/shared/cloudflare-sync-auto.js',
         '/shared/cloudflare-sync.js',
+        '/shared/lang-detect.js',
         '/background/api-services/translate-utils.js',
         '/background/api-services/translate-google.js',
         '/background/api-services/translate-providers.js',

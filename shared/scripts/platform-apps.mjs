@@ -9,7 +9,6 @@ export const APP_PLATFORMS = {
   session: ['chromez', 'mobile'],
   pacs: ['firefoxz'],
   reel: ['chromez', 'firefoxz'],
-  clipsync: ['chromez', 'firefoxz', 'mobile'],
 };
 
 /**
@@ -33,8 +32,9 @@ export const KIT_NAMES = [
  * manifest, script tag and import statement keeps working unchanged.
  *
  * ui-kit (shared/ui-kit/) is the UI foundation: CSS only, tokens -> base ->
- * primitives. No app consumes it yet (Wave 1 ships the kit), so its target is
- * the app's usual shared-code directory and every app receives it now.
+ * primitives. It is consumed by gesture (ui/popup/popup-shell.html), homepage
+ * (src/popup/popup.html, src/newtab/index.html) and reel (popup.html), so
+ * every app that links it lists it below.
  *
  * @type {Record<string, Record<string, string>>}
  */
@@ -60,9 +60,6 @@ export const KIT_TARGETS = {
   pacs: {
     'foundation-kit': 'src/shared/foundation-kit',
     'popup-kit': 'src/shared/popup-kit',
-    'storage-kit': 'src/shared/storage-kit',
-    'test-kit': 'src/shared/test-kit',
-    'toast-kit': 'src/shared/toast-kit',
     'ui-kit': 'src/shared/ui-kit',
     'url-kit': 'src/shared/url-kit',
   },
@@ -73,25 +70,17 @@ export const KIT_TARGETS = {
     'url-kit': 'popup/url-kit',
     'toast-kit': 'shared/toast-kit',
   },
-  clipsync: {
-    'foundation-kit': 'src/shared/foundation-kit',
-    'ui-kit': 'src/shared/ui-kit',
-  },
 };
 
 /**
  * Non-kit shared directories that live once, in shared/<dir>/: sync-core (cloud
- * sync client plus the classic-script crypto module), browser-compat (browser ||
- * chrome wrapper), platform-mac (⌘/⌥ keys, trackpad inertia),
- * offscreen-runtime (offscreen document lifecycle) and media-detector (media
- * classification/scoring). They are copied with copySharedDirsForApp() next to
- * the kits; none of the names ends in "-kit", so KIT_NAMES/KIT_TARGETS do not
- * cover them. platform-mac no longer ships CSS (its dead `tokens.css` was removed
- * when shared/ui-kit/tokens.css became the single token source) and no app imports
- * it, so it is no longer vendored into pacs; the directory stays for its keys and
- * trackpad modules.
+ * sync client plus the classic-script crypto module), pacs-core (PACS viewer +
+ * audio files shared by pacs and session), offscreen-runtime (offscreen document
+ * lifecycle) and media-detector (media classification/scoring). They are copied
+ * with copySharedDirsForApp() next to the kits; none of the names ends in "-kit",
+ * so KIT_NAMES/KIT_TARGETS do not cover them.
  */
-export const SHARED_DIR_NAMES = ['browser-compat', 'media-detector', 'offscreen-runtime', 'platform-mac', 'sync-core'];
+export const SHARED_DIR_NAMES = ['media-detector', 'offscreen-runtime', 'pacs-core', 'sync-core'];
 
 /**
  * Where each app expects a shared directory inside its own folder (and
@@ -106,14 +95,13 @@ export const SHARED_DIR_NAMES = ['browser-compat', 'media-detector', 'offscreen-
 export const SHARED_DIR_TARGETS = {
   gesture: { 'offscreen-runtime': 'shared/offscreen-runtime', 'sync-core': 'shared/sync-core' },
   homepage: { 'sync-core': 'src/shared/sync-core' },
-  session: { 'offscreen-runtime': 'src/shared/offscreen-runtime', 'sync-core': 'src/shared/sync-core' },
+  session: { 'offscreen-runtime': 'src/shared/offscreen-runtime', 'pacs-core': 'src/shared/pacs-core', 'sync-core': 'src/shared/sync-core' },
   pacs: {
-    'browser-compat': 'src/shared/browser-compat',
     'offscreen-runtime': 'src/shared/offscreen-runtime',
+    'pacs-core': 'src/shared/pacs-core',
     'sync-core': 'src/shared/sync-core',
   },
   reel: { 'media-detector': 'popup/media-detector' },
-  clipsync: {},
 };
 
 export const TEST_COMMANDS = {
@@ -121,8 +109,7 @@ export const TEST_COMMANDS = {
   homepage: 'node --test tests/*.test.mjs',
   session: 'node scripts/run-tests.mjs',
   pacs: 'node scripts/run-tests.mjs',
-  reel: "node --test tests/*.test.mjs && python3 -m unittest discover -s tests -p 'test_*.py'",
-  clipsync: 'node scripts/run-tests.mjs',
+  reel: "node --test tests/*.test.mjs && python3 -m unittest discover -s tests -p 'test_*.py'"
 };
 
 /**
@@ -137,7 +124,6 @@ export const REQUIRED_APP_SCRIPTS = {
   session: ['lint', 'test'],
   pacs: ['lint', 'test'],
   reel: ['lint', 'test'],
-  clipsync: ['lint', 'test'],
 };
 
 /**
@@ -161,5 +147,4 @@ export const FIREFOX_XPI_INCLUDES = {
     'icon128.png',
     'shared',
   ],
-  clipsync: ['manifest.json', 'src'],
 };

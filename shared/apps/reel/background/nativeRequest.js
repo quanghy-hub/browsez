@@ -1,6 +1,6 @@
 // Allow-list of native host actions and the fields each may carry. Anything
 // else a (possibly compromised) content script sends never reaches the host.
-export const NATIVE_REQUEST_FIELDS = Object.freeze({
+const NATIVE_REQUEST_FIELDS = Object.freeze({
   check_tools: [],
   stop_downloads: [],
   play: ["url", "fallback_url"],

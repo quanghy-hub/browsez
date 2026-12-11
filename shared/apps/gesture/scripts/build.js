@@ -129,9 +129,13 @@ const ISOLATED_FILES = [
     'content/video-floating/core/controller.js',
     'content/video-floating/index.js',
     'content/youtube-subtitles/constants.js',
+    'content/youtube-subtitles/dom-positioning.js',
+    'content/youtube-subtitles/dom-controls.js',
     'content/youtube-subtitles/dom.js',
+    'content/youtube-subtitles/dom-drag.js',
     'content/youtube-subtitles/caption-source.js',
     'content/youtube-subtitles/timedtext-source.js',
+    'shared/lang-detect.js',
     'content/youtube-subtitles/translator.js',
     'content/youtube-subtitles/prefetch.js',
     'content/youtube-subtitles/tts-speaker.js',
@@ -144,7 +148,13 @@ const ISOLATED_FILES = [
     'content/bootstrap.js'
 ];
 
-const MAIN_FILES = ['content/video-floating/page-api.js'];
+const MAIN_FILES = [
+    'content/video-floating/page-api-meter.js',
+    'content/video-floating/page-api-quality.js',
+    'content/video-floating/page-api-guards.js',
+    'content/video-floating/page-api-seek.js',
+    'content/video-floating/page-api.js'
+];
 
 // Content CSS is injected into arbitrary pages, so the UI kit is scoped to our own overlay
 // roots instead of leaking :root tokens (and color-scheme) into the host page. base.css is

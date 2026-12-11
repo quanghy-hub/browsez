@@ -40,10 +40,14 @@ body {
   min-height: 100%;
   background: var(--surface);
   color: var(--text);
-  overflow-x: hidden;
-  overflow-y: auto;
   user-select: none;
   -webkit-user-select: none;
+}
+
+/* One scroller only: the page. Body must not open a second scrollbox. */
+html {
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 button,
@@ -60,6 +64,13 @@ body {
   justify-content: flex-start;
   min-height: 100dvh;
   padding: 24px 0;
+}
+
+/* Scroll-past-end room: at the very bottom the last row rises a quarter of
+   the screen instead of hugging the bottom edge. index.js adds the class
+   only when the page really overflows, so a short page never grows a bar. */
+body.has-scroll-overflow {
+  padding-bottom: 25dvh;
 }
 
 body.edit-mode {
@@ -172,33 +183,6 @@ body:not(.app-loading) #loading-shell {
   padding: 0 12px;
 }
 
-.quick-action-btn {
-  border: none;
-  border-radius: 999px;
-  min-width: 44px;
-  min-height: 44px;
-  height: 44px;
-  padding: 0 8px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: transparent;
-  color: var(--text-muted);
-  font-size: 18px;
-  font-weight: 600;
-  line-height: 1;
-  cursor: pointer;
-  transform: translateY(2px);
-}
-
-.quick-action-btn:hover {
-  color: var(--text);
-}
-
-body.edit-mode .quick-action-btn {
-  color: var(--accent);
-}
-
 .quick-action-status {
   display: none;
   text-align: left;
@@ -298,6 +282,30 @@ body.edit-mode .pinned-group-header {
   white-space: nowrap;
   line-height: 1.3;
   pointer-events: none;
+}
+
+/* Last tile of the group: the "+" reads as one more site, not a loose row. */
+.add-site-tile {
+  border: none;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  min-height: 44px;
+}
+
+.add-site-tile .add-site-icon {
+  border: 1px dashed var(--border-strong);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-muted);
+  font-size: 26px;
+  font-weight: 300;
+  line-height: 1;
+}
+
+.add-site-tile:hover .add-site-icon {
+  border-color: var(--accent);
+  background: rgba(88, 166, 255, 0.1);
+  color: var(--accent);
 }
 
 .link-edit-badge {
@@ -519,8 +527,11 @@ body.edit-mode #edit-mode-btn {
 }
 
 /* ===== Scrollbar ===== */
+/* Chromium/WebKit: a visible, grabbable bar for the page scroller. Styling
+ * these pseudo-elements also turns macOS overlay scrollbars into a real bar. */
 ::-webkit-scrollbar {
-  width: 5px;
+  width: 8px;
+  height: 8px;
 }
 
 ::-webkit-scrollbar-track {
@@ -528,8 +539,18 @@ body.edit-mode #edit-mode-btn {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.08);
-  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.18);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.32);
+}
+
+/* Firefox ignores ::-webkit-scrollbar and needs the standard properties. */
+html.is-firefox {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
 }
 
 /* Keyboard focus everywhere is base.css's single :focus-visible ring. */

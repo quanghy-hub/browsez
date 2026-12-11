@@ -5,7 +5,7 @@ const vm = require("node:vm");
 
 const offscreenSource = [
   "src/shared.js",
-  "src/audio.offscreen.js",
+  "src/shared/pacs-core/audio.offscreen.js",
 ]
   .map((path) => fs.readFileSync(path, "utf8"))
   .join("\n");

@@ -1,6 +1,6 @@
 /**
  * Copies the shared kits (shared/<kit>/) and the other shared directories
- * (shared/<dir>/: browser-compat, media-detector, offscreen-runtime, sync-core)
+ * (shared/<dir>/: media-detector, offscreen-runtime, pacs-core, sync-core)
  * into a built app.
  *
  * They exist once, in shared/. Each app consumes them from the path it has always
@@ -115,8 +115,8 @@ export function copyKitsForApp(app, outDir, options = {}) {
 }
 
 /**
- * Copies every non-kit shared directory the app uses (browser-compat,
- * media-detector, offscreen-runtime, sync-core) from shared/<dir>/ into outDir at
+ * Copies every non-kit shared directory the app uses (media-detector,
+ * offscreen-runtime, pacs-core, sync-core) from shared/<dir>/ into outDir at
  * the app's path.
  *
  * @param {string} app App name from APP_PLATFORMS.

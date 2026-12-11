@@ -243,10 +243,7 @@ declare global {
             getDefaultFallbackProviderId(serviceType: string): string;
         };
         offlineStore?: {
-            IDB_NAME: string;
-            IDB_STORE: string;
             MODEL_CONFIG: string;
-            openDb(): Promise<IDBDatabase>;
             idbGet(key: string): Promise<unknown>;
             idbPut(key: string, buffer: unknown): Promise<void>;
             idbDelete(key: string): Promise<void>;
@@ -254,7 +251,6 @@ declare global {
             gunzipIfNeeded(buffer: ArrayBuffer, isGz: boolean): Promise<ArrayBuffer>;
             fetchBuffer(url: string): Promise<ArrayBuffer>;
             prepareAligned(buffer: ArrayBuffer, ModuleRef: unknown, alignment: number): unknown;
-            hasOffscreen(): Promise<boolean>;
             ensureOffscreen(): Promise<void>;
             sendToEngine(type: string, payload: unknown, timeoutMs?: number): Promise<unknown>;
         };

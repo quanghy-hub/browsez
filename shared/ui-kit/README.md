@@ -132,7 +132,7 @@ Nothing is renamed in Wave 1 — this is the target for the adoption wave.
 | `.segmented-control`, `.segment-option`, `.segment-option span` (hidden radio + span, in homepage/pacs/session) | `<fieldset data-segmented>` + `<label><input type="radio"><span>` |
 | `.settings-modal` (div-based modal) | `<dialog data-size="modal">` + `showModal()` |
 | `.status-badge`, `.status-idle/-syncing/-success/-error`, `.sync-status`, `.status`, `.audio-volume-status`, `.backup-status`, `.quick-action-status` | `[role="status"]` + `data-tone` for a line, `[data-badge]` + `data-tone` for a pill |
-| `.mac-kbd-badge` (deleted with `shared/platform-mac/tokens.css`) | nothing — use `[data-badge]` if an app really needs a key hint |
+| `.mac-kbd-badge` (deleted with `shared/platform-mac/`) | nothing — use `[data-badge]` if an app really needs a key hint |
 
 ## Non-goals
 

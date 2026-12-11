@@ -10,5 +10,5 @@
     "strict": false,
     "skipLibCheck": true
   },
-  "include": ["src", "worker", "scripts", "tests", "types"]
+  "include": ["src", "scripts", "tests", "types"]
 }

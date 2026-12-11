@@ -178,10 +178,7 @@ gemm-precision: int8shiftAll
     }
 
     ext.shared.offlineStore = {
-        IDB_NAME,
-        IDB_STORE,
         MODEL_CONFIG,
-        openDb,
         idbGet,
         idbPut,
         idbDelete,
@@ -189,7 +186,6 @@ gemm-precision: int8shiftAll
         gunzipIfNeeded,
         fetchBuffer,
         prepareAligned,
-        hasOffscreen,
         ensureOffscreen,
         sendToEngine
     };

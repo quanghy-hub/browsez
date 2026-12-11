@@ -16,12 +16,18 @@ const { pathToFileURL } = require("node:url");
 
 const extensionSources = [
   "src/shared.js",
-  "src/background.constants.js",
+  "src/pacs-core-config.js",
+  "src/shared/pacs-core/background.constants.js",
   "src/background.state.js",
-  "src/background.audio-state.js",
+  "src/shared/pacs-core/background.audio-state.js",
   "src/background.sync-api.js",
   "src/shared/sync-core/crypto.global.js",
+  "src/shared/sync-core/crypto-keys.global.js",
+  "src/shared/sync-core/crypto-envelope.global.js",
+  "src/shared/sync-core/crypto-adopt.global.js",
   "src/shared/sync-core/sync-orchestration.global.js",
+  "src/shared/sync-core/orchestration-bootstrap.global.js",
+  "src/shared/sync-core/orchestration-apply.global.js",
   "src/background.sync.js",
 ].map((file) => fs.readFileSync(file, "utf8"));
 
@@ -216,7 +222,7 @@ function loadBackgroundWiring() {
     },
     console,
   });
-  ["src/shared.js", "src/background.constants.js", "src/background.js"].forEach(
+  ["src/shared.js", "src/pacs-core-config.js", "src/shared/pacs-core/background.constants.js", "src/background.js"].forEach(
     (file) => vm.runInContext(fs.readFileSync(file, "utf8"), context),
   );
   return {

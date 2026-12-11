@@ -1,5 +1,6 @@
 (() => {
     const ext = globalThis.GestureExtension;
+    const { isMostlyVietnamese } = ext.shared.langDetect;
 
     const parseGoogleTranslateResponse = (data) =>
         data?.[0]
@@ -55,9 +56,6 @@
         return chunks.length ? chunks : [normalized];
     };
 
-    // Chữ có dấu tiếng Việt (fr/es/pt cũng có é, à, â…) và chữ chỉ có trong tiếng Việt (đ, ơ, ư, ạ…)
-    const VI_ACCENTED_WORD = /[àáảãạăằắẳẵặâầấẩẫậđèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵ]/iu;
-    const VI_DISTINCT_WORD = /[đăơưạảặẳẵằắậẩẫầấẹẻẽệểễềếịỉĩọỏộổỗồốợởỡờớụủũựửữừứỳỵỷỹ]/iu;
     const ENGLISH_STOPWORDS = new Set(
         (
             'the and of to is in that it for with on are this you be was as at by from have not or an a ' +
@@ -67,16 +65,6 @@
             'new now out up one two'
         ).split(' ')
     );
-
-    // Tiếng Việt khi ≥30% từ có dấu và có ít nhất một từ mang dấu riêng của tiếng Việt
-    const isMostlyVietnamese = (text) => {
-        const words = String(text || '').match(/\p{L}+/gu) || [];
-        if (!words.length) {
-            return false;
-        }
-        const accentedCount = words.filter((word) => VI_ACCENTED_WORD.test(word)).length;
-        return accentedCount / words.length >= 0.3 && words.some((word) => VI_DISTINCT_WORD.test(word));
-    };
 
     const detectTargetLanguage = (text) => (isMostlyVietnamese(text) ? 'en' : 'vi');
 
@@ -185,13 +173,10 @@
         detectTargetLanguage,
         detectSourceLanguage,
         isMostlyVietnamese,
-        normalizeTranslateText,
         splitTranslateText,
         splitTranslateTextByBytes,
-        utf8ByteLength,
         MYMEMORY_CHUNK_LIMIT_BYTES,
         fetchWithTimeout,
-        GOOGLE_TRANSLATE_CHUNK_LIMIT,
         TRANSLATE_API_TIMEOUT_MS
     };
 })();

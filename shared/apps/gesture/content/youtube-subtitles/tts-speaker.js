@@ -6,7 +6,8 @@
         String(lang || '')
             .split(/[-_]/)[0]
             .toLowerCase();
-    const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+    const viewport = ext?.shared?.viewportCore;
+    const clamp = (value, min, max) => viewport?.clamp?.(value, min, max) ?? Math.max(min, Math.min(max, value));
 
     // Đọc bằng giọng hệ thống (speechSynthesis): không gửi nội dung ra ngoài, không cần quyền mới.
     // Tốc độ nói của giọng được đo lại sau mỗi câu (ký tự/giây) để ước tính câu sau dài bao lâu.

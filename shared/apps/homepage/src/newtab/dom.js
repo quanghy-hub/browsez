@@ -13,7 +13,6 @@ export function getDomRefs() {
 
   return {
     quickActions: document.getElementById('quick-actions'),
-    addCurrentBtn: document.getElementById('add-current-btn'),
     quickActionStatus: document.getElementById('quick-action-status'),
     pinnedGrid: document.getElementById('pinned-grid'),
     groupTabs: document.getElementById('group-tabs'),

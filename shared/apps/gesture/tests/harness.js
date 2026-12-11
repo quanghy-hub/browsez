@@ -138,6 +138,7 @@ try {
     loadScript('shared/selection-snapshot.js');
     loadScript('shared/selection-modifier.js');
     loadScript('shared/selection-core.js');
+    loadScript('shared/lang-detect.js');
     loadScript('background/api-services/translate-utils.js');
     loadScript('background/api-services/translate-google.js');
     loadScript('background/api-services/translate-providers.js');

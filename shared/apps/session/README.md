@@ -77,7 +77,7 @@ no test framework or browser automation is required.
 | `src/background*.js` | Service worker modules: state, sessions, cookies, tabs, audio, PACS, sync, crypto |
 | `src/popup*.js` | Popup UI (vanilla JS, no framework) |
 | `src/content.*.js` | Content scripts (audio volume, PACS viewer tabs) |
-| `src/audio.offscreen.*` | Offscreen document hosting the Web Audio processor |
+| `src/shared/pacs-core/audio.offscreen.*` | Offscreen document hosting the Web Audio processor (shared source: `shared/pacs-core/`) |
 | `src/shared.js` | Helpers shared between background, popup, and offscreen |
 | `../../worker/` (`shared/worker`) | Cloudflare Worker + R2 storage for cross-device sync, shared by all browsez apps |
 | `tests/` | Unit tests for all core logic |

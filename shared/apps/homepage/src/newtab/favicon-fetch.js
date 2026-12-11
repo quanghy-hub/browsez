@@ -17,7 +17,7 @@ export function blobToDataUrl(blob) {
  * Detects Google's generic 16x16 placeholder globe icon returned when a domain
  * does not have a favicon.
  */
-export function isPlaceholderGlobe(dataUrl) {
+function isPlaceholderGlobe(dataUrl) {
   if (!dataUrl || typeof dataUrl !== 'string') return false;
   return dataUrl.length < 1200 && dataUrl.includes('iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9h');
 }
