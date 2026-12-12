@@ -217,3 +217,26 @@ test('tap targets and kit token scale in the newtab CSS', () => {
   );
   assert.match(settings, /\.settings-modal\s*\{[^}]*padding:\s*var\(--space-4\)/s);
 });
+
+test('mobile swipe scrolls the page, not just the mouse wheel', () => {
+  const index = readSrc('index.css');
+
+  // `clip` (unlike `hidden`) leaves the viewport scroller in charge of touch
+  // pans; a wheel event would scroll an <html> scrollbox either way, which is
+  // how this bug hid on desktop while fingers did nothing on the phone.
+  assert.match(index, /html\s*\{[^}]*overflow-x:\s*clip/s);
+  assert.match(index, /html\s*\{[^}]*overflow-y:\s*auto/s);
+  assert.match(index, /html\s*\{[^}]*touch-action:\s*pan-y pinch-zoom/s);
+  assert.match(index, /html\s*\{[^}]*overscroll-behavior-y:\s*none/s);
+  assert.doesNotMatch(index, /overscroll-behavior-y:\s*contain/);
+
+  // The pan belongs to the page containers too: a swipe can start on the gaps
+  // between tiles, where there is no link/button to carry `manipulation`.
+  assert.match(index, /#main-container,\s*\.links-grid\s*\{[^}]*touch-action:\s*pan-y pinch-zoom/s);
+
+  // Stable viewport units: dvh changes size while a swipe is hiding the
+  // browser's bottom bar, resizing the page mid-gesture.
+  assert.match(index, /min-height:\s*100svh/);
+  assert.doesNotMatch(index, /min-height:\s*100dvh/);
+  assert.doesNotMatch(index, /padding-bottom:\s*25dvh/);
+});

@@ -44,10 +44,20 @@ body {
   -webkit-user-select: none;
 }
 
-/* One scroller only: the page. Body must not open a second scrollbox. */
+/* One scroller only: the page. Body must not open a second scrollbox.
+ * overflow-x uses `clip`, not `hidden`: `hidden` turns <html> into its own
+ * scroll container, which mobile Chromium forks may ignore for a finger pan
+ * (the mouse wheel still scrolls such a box, a swipe does not). `clip` only
+ * clips, so the viewport scroller keeps every gesture. Pan is also stated
+ * outright — a browser must never have to guess whether a vertical swipe
+ * means "scroll this page". */
 html {
   overflow-x: hidden;
+  overflow-x: clip;
   overflow-y: auto;
+  overscroll-behavior-y: none;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y pinch-zoom;
 }
 
 button,
@@ -62,8 +72,13 @@ body {
   flex-direction: column;
   align-items: center;
   justify-content: flex-start;
-  min-height: 100dvh;
+  /* Small-viewport height, not dvh: dvh changes while a swipe is hiding or
+   * showing the browser's bottom bar, resizing the page mid-gesture and
+   * fighting the scroll position. svh stays put for the whole swipe. */
+  min-height: 100vh;
+  min-height: 100svh;
   padding: 24px 0;
+  touch-action: pan-y pinch-zoom;
 }
 
 /* Scroll-past-end room: at the very bottom the last row rises a quarter of
@@ -71,7 +86,15 @@ body {
    only when the page really overflows, so a short page never grows a bar. */
 body.has-scroll-overflow,
 html.is-android body.has-scroll-overflow {
-  padding-bottom: 25dvh;
+  padding-bottom: 25vh;
+  padding-bottom: 25svh;
+}
+
+/* A swipe can start on any gap between tiles, so the pan belongs to the
+ * page scroll on the containers themselves, not only on links/buttons. */
+#main-container,
+.links-grid {
+  touch-action: pan-y pinch-zoom;
 }
 
 body.edit-mode {
@@ -604,7 +627,9 @@ html.is-android body {
   padding: max(20px, env(safe-area-inset-top, 20px)) max(16px, env(safe-area-inset-right, 16px))
     max(28px, env(safe-area-inset-bottom, 28px)) max(16px, env(safe-area-inset-left, 16px));
   -webkit-tap-highlight-color: transparent;
-  overscroll-behavior-y: contain;
+  /* No overscroll-behavior here: `contain` on body propagates to the viewport
+   * in Chromium forks and can swallow the opening move of a swipe. The page
+   * scroller itself sets `overscroll-behavior-y: none` on <html>. */
 }
 
 html.is-android .floating-actions {
