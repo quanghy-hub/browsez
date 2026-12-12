@@ -69,7 +69,8 @@ body {
 /* Scroll-past-end room: at the very bottom the last row rises a quarter of
    the screen instead of hugging the bottom edge. index.js adds the class
    only when the page really overflows, so a short page never grows a bar. */
-body.has-scroll-overflow {
+body.has-scroll-overflow,
+html.is-android body.has-scroll-overflow {
   padding-bottom: 25dvh;
 }
 
