@@ -30,7 +30,7 @@ const loadScripts = (relativePaths, { globals = {}, shared = {} } = {}) => {
     return { ext, sandbox };
 };
 
-const loadOfflineTranslation = ({ store = {}, offscreen = null } = {}) => {
+const loadOfflineTranslation = ({ store = {}, offscreen = null, shared = {} } = {}) => {
     const offlineStore = {
         MODEL_CONFIG: {},
         idbGet: async () => null,
@@ -45,7 +45,7 @@ const loadOfflineTranslation = ({ store = {}, offscreen = null } = {}) => {
         ...store
     };
     const { ext } = loadScripts(['background/offline-translation.js'], {
-        shared: { offlineStore },
+        shared: { offlineStore, ...shared },
         globals: {
             chrome: {
                 storage: { local: { get: async () => ({}), set: async () => {} } },
@@ -220,6 +220,79 @@ module.exports = async ({ runTest, assert }) => {
         assert.equal(await offline.tryTranslate(params), 'Xin chào', 'không truyền budget thì dùng 1200ms');
     });
 
+    await runTest('offline: nạp engine nằm ngoài ngân sách dịch, budget nhỏ vẫn dịch được', async () => {
+        const offline = loadOfflineTranslation({
+            store: {
+                idbGet: async (key) => (key === 'engine.glue' ? 'glue' : new Uint8Array([1])),
+                sha256Hex: async (bytes) => (bytes.length === 1 ? WASM_SHA256 : GLUE_SHA256),
+                sendToEngine: async (type) => {
+                    if (type === 'offline-engine/load') {
+                        await new Promise((resolve) => setTimeout(resolve, 600));
+                        return { ok: true };
+                    }
+                    return { text: 'Xin chào' };
+                }
+            },
+            offscreen: { createDocument: async () => {} }
+        });
+        const params = { text: 'Hello', sourceLanguage: 'en', targetLanguage: 'vi' };
+        assert.equal(await offline.tryTranslate({ ...params, budgetMs: 1 }), 'Xin chào', 'load chậm không ăn vào budget dịch');
+        assert.equal(offline.getLastFailure(), null);
+    });
+
+    await runTest('offline: lỗi nạp engine và chưa sẵn sàng được ghi lại lý do thay vì nuốt im lặng', async () => {
+        const failing = loadOfflineTranslation({
+            store: {
+                idbGet: async (key) => (key === 'engine.glue' ? 'glue' : new Uint8Array([1])),
+                sha256Hex: async (bytes) => (bytes.length === 1 ? WASM_SHA256 : GLUE_SHA256),
+                sendToEngine: async (type) => {
+                    if (type === 'offline-engine/load') {
+                        throw new Error('engine sập');
+                    }
+                    return { text: 'Xin chào' };
+                }
+            },
+            offscreen: { createDocument: async () => {} }
+        });
+        const params = { text: 'Hello', sourceLanguage: 'en', targetLanguage: 'vi' };
+        assert.equal(await failing.tryTranslate(params), null);
+        assert.equal(failing.getLastFailure().reason, 'load-failed');
+        assert.match(failing.getLastFailure().message, /engine sập/);
+
+        const notReady = loadOfflineTranslation();
+        assert.equal(await notReady.tryTranslate(params), null);
+        assert.equal(notReady.getLastFailure().reason, 'not-ready');
+    });
+
+    await runTest('offline: prewarm chỉ nạp engine khi offline bật và model sẵn sàng', async () => {
+        const readyStore = (calls) => ({
+            idbGet: async (key) => (key === 'engine.glue' ? 'glue' : new Uint8Array([1])),
+            sha256Hex: async (bytes) => (bytes.length === 1 ? WASM_SHA256 : GLUE_SHA256),
+            sendToEngine: async (type) => {
+                calls.push(type);
+                return { ok: true, text: 'Xin chào' };
+            }
+        });
+
+        const callsOn = [];
+        const enabled = loadOfflineTranslation({
+            store: readyStore(callsOn),
+            offscreen: { createDocument: async () => {} },
+            shared: { storage: { getConfig: async () => ({ offlineTranslation: { enabled: true } }) } }
+        });
+        assert.equal(await enabled.prewarm(), true);
+        assert.deepEqual(callsOn, ['offline-engine/load']);
+
+        const callsOff = [];
+        const disabled = loadOfflineTranslation({
+            store: readyStore(callsOff),
+            offscreen: { createDocument: async () => {} },
+            shared: { storage: { getConfig: async () => ({ offlineTranslation: { enabled: false } }) } }
+        });
+        assert.equal(await disabled.prewarm(), false);
+        assert.deepEqual(callsOff, []);
+    });
+
     // ============================================================================
     // 5. handleTranslateText: budget tới offline và thử lại chiều ngược lại
     // ============================================================================
@@ -339,5 +412,66 @@ module.exports = async ({ runTest, assert }) => {
         assert.equal(res.ok, true);
         assert.equal(res.result.translatedText, 'Bonjour');
         assert.equal(res.result.targetLanguage, 'vi');
+    });
+
+    await runTest('handleTranslateText: provider online lỗi thì thử lại offline một lần trước khi báo lỗi', async () => {
+        let offlineCalls = 0;
+        handlerExt.background.offlineTranslation = {
+            isPairSupported: () => true,
+            isEnabled: async () => true,
+            getLastFailure: () => ({ reason: 'load-failed', message: 'engine sập' }),
+            tryTranslate: async () => {
+                offlineCalls += 1;
+                return offlineCalls === 1 ? null : 'Xin chào';
+            }
+        };
+        handlerExt.background.apiServiceRegistry = {
+            detectTargetLanguage: () => 'vi',
+            executeTranslate: async () => {
+                throw new Error('Google Translate đang tạm khóa, thử lại sau 99s');
+            }
+        };
+        const res = await handleTranslateText({ text: 'Hello', sourceLanguage: 'en', targetLanguage: 'vi' });
+        assert.equal(offlineCalls, 2, 'offline được thử lại sau khi online lỗi');
+        assert.equal(res.result.provider, 'bergamot-offline');
+        assert.equal(res.result.translatedText, 'Xin chào');
+        assert.match(res.result.fallbackReason, /tạm khóa/);
+    });
+
+    await runTest('handleTranslateText: offline trượt thì kết quả online kèm lý do offline', async () => {
+        handlerExt.background.offlineTranslation = {
+            isPairSupported: () => true,
+            isEnabled: async () => true,
+            getLastFailure: () => ({ reason: 'load-failed', message: 'engine sập' }),
+            tryTranslate: async () => null
+        };
+        handlerExt.background.apiServiceRegistry = {
+            detectTargetLanguage: () => 'vi',
+            executeTranslate: async () => ({ provider: 'google', translatedText: 'Xin chào' })
+        };
+        const res = await handleTranslateText({ text: 'Hello', sourceLanguage: 'en', targetLanguage: 'vi' });
+        assert.equal(res.result.provider, 'google');
+        assert.equal(res.result.fallbackReason, 'offline: load-failed');
+    });
+
+    await runTest('handleTranslateText: offline trả trùng input thì không flip sang online', async () => {
+        let onlineCalls = 0;
+        handlerExt.background.offlineTranslation = {
+            isPairSupported: () => true,
+            isEnabled: async () => true,
+            getLastFailure: () => null,
+            tryTranslate: async () => 'Hello'
+        };
+        handlerExt.background.apiServiceRegistry = {
+            detectTargetLanguage: () => 'vi',
+            executeTranslate: async () => {
+                onlineCalls += 1;
+                return { provider: 'google', translatedText: 'Xin chào' };
+            }
+        };
+        const res = await handleTranslateText({ text: 'Hello', sourceLanguage: 'en' });
+        assert.equal(onlineCalls, 0, 'offline đã cho kết quả thì không gọi online');
+        assert.equal(res.result.provider, 'bergamot-offline');
+        assert.equal(res.result.translatedText, 'Hello');
     });
 };

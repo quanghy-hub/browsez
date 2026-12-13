@@ -187,7 +187,7 @@
                     : info.error
                       ? `Lỗi: ${info.error}`
                       : info.installed
-                        ? '✅ Model sẵn sàng — dịch en→vi không cần mạng'
+                        ? `✅ Model sẵn sàng — dịch en→vi không cần mạng${info.lastFailure ? ` · lượt gần nhất rơi online (${info.lastFailure.reason})` : ''}`
                         : 'Chưa có model. Bật toggle và bấm Tải model.';
                 if (els.offlineDownloadBtn) els.offlineDownloadBtn.disabled = downloading;
                 if (els.offlineRemoveBtn) els.offlineRemoveBtn.disabled = downloading || !info.installed;

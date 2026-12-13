@@ -97,7 +97,9 @@
         let sourceLanguage = detectedSource || 'auto';
         let fallbackReason = '';
         const offlineApi = ext.background.offlineTranslation;
-        if (offlineApi && targetLanguage && offlineApi.isPairSupported(detectedSource, targetLanguage) && (await offlineApi.isEnabled())) {
+        const offlineEligible =
+            !!offlineApi && !!targetLanguage && offlineApi.isPairSupported(detectedSource, targetLanguage) && (await offlineApi.isEnabled());
+        if (offlineEligible) {
             const offlineText = await offlineApi.tryTranslate({
                 text,
                 sourceLanguage: detectedSource,
@@ -110,26 +112,50 @@
                 sourceLanguage = detectedSource;
             }
         }
+        // Lý do offline thất bại (nếu có) để truy vết lượt nào đã rơi online.
+        const offlineFailure = !translatedText ? offlineApi?.getLastFailure?.() : null;
 
         if (!translatedText) {
-            const result = await registry.executeTranslate({
-                text,
-                targetLanguage,
-                provider: payload?.provider || ''
-            });
-            provider = result.provider;
-            translatedText = result.translatedText;
-            sourceLanguage = result.sourceLanguage || sourceLanguage;
-            fallbackReason = result.fallbackReason || '';
+            try {
+                const result = await registry.executeTranslate({
+                    text,
+                    targetLanguage,
+                    provider: payload?.provider || ''
+                });
+                provider = result.provider;
+                translatedText = result.translatedText;
+                sourceLanguage = result.sourceLanguage || sourceLanguage;
+                fallbackReason = result.fallbackReason || (offlineFailure ? `offline: ${offlineFailure.reason}` : '');
+            } catch (onlineError) {
+                // Gói offline không được mất vì provider online lỗi (vd Google
+                // đang cooldown 429): thử lại offline một lần — pha nạp model
+                // ở lượt đầu đã làm engine ấm — trước khi trả lỗi lên trên.
+                const retryText = offlineEligible
+                    ? await offlineApi.tryTranslate({
+                          text,
+                          sourceLanguage: detectedSource,
+                          targetLanguage,
+                          budgetMs: payload?.offlineBudgetMs
+                      })
+                    : '';
+                if (!retryText) {
+                    throw onlineError;
+                }
+                provider = 'bergamot-offline';
+                translatedText = retryText;
+                sourceLanguage = detectedSource;
+                fallbackReason = onlineError?.message || String(onlineError);
+            }
         }
 
         // Tự chọn chiều mà kết quả vẫn giống input (vd. tên riêng): thử chiều ngược lại đúng một lần.
+        // Kết quả offline trùng input thì giữ nguyên — không lật sang online chỉ vì tên riêng.
         const normalizeForCompare = (value) =>
             String(value || '')
                 .toLowerCase()
                 .replace(/\s+/g, ' ')
                 .trim();
-        if (!payload?.targetLanguage && normalizeForCompare(translatedText) === normalizeForCompare(text)) {
+        if (!payload?.targetLanguage && provider !== 'bergamot-offline' && normalizeForCompare(translatedText) === normalizeForCompare(text)) {
             const flipped = targetLanguage === 'vi' ? 'en' : 'vi';
             try {
                 const retry = await registry.executeTranslate({

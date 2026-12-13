@@ -8,6 +8,14 @@ const { STORAGE_KEY } = GestureExtension.shared.config;
 
 const getStoredConfig = () => GestureExtension.shared.storage.getConfig();
 
+// Nạp sẵn engine + model dịch offline khi SW thức dậy (nếu đã bật + có
+// model): lượt dịch đầu tiên của người dùng khi đó đã ấm, không phải trả
+// chi phí nạp lạnh. Best-effort — lỗi được ghi vào lastFailure của module.
+const prewarmOffline = GestureExtension.background.offlineTranslation?.prewarm;
+if (typeof prewarmOffline === 'function') {
+    prewarmOffline().catch(() => {});
+}
+
 chrome.storage.onChanged.addListener((changes, areaName) => {
     if (areaName !== 'local' || !changes[STORAGE_KEY]) {
         return;

@@ -95,6 +95,21 @@
     let readyCache = null;
     let downloadChain = null;
 
+    // Lý do lượt dịch offline gần nhất thất bại (trước đây mọi lỗi đều bị nuốt
+    // thành null nên không truy được vì sao lượt đó rơi xuống online).
+    let lastFailure = null;
+    function recordFailure(reason, detail) {
+        lastFailure = {
+            reason,
+            message: detail instanceof Error ? detail.message : String(detail || ''),
+            at: Date.now()
+        };
+    }
+
+    // Lệnh load đang bay tới engine theo từng cặp — gộp các lượt gọi trùng lặp
+    // để taskChain của offscreen không xếp hàng chờ nạp lại cùng một model.
+    const loadInFlight = new Map();
+
     chrome.storage.local
         .get(STATE_KEY)
         .then((saved) => {
@@ -279,7 +294,52 @@
     async function getStatus() {
         const installed = await computeInstalled();
         const host = typeof chrome.offscreen?.createDocument === 'function' ? 'offscreen' : 'service-worker';
-        return { ...state, status: state.status === 'idle' && installed ? 'ready' : state.status, installed, host };
+        return { ...state, status: state.status === 'idle' && installed ? 'ready' : state.status, installed, host, lastFailure };
+    }
+
+    // Nạp engine + model vào bộ nhớ trước (không dịch): lần dịch thật đầu
+    // tiên vì vậy không phải trả chi phí nạp lạnh. Chỉ chạy khi đã bật +
+    // model sẵn sàng; thất bại thì ghi lastFailure chứ không ném ra ngoài.
+    async function ensureModelLoaded(pairKey) {
+        if (typeof chrome.offscreen?.createDocument === 'function') {
+            await ensureOffscreen();
+            let pending = loadInFlight.get(pairKey);
+            if (!pending) {
+                pending = (async () => {
+                    const load = await sendToEngine('offline-engine/load', { pair: pairKey }, 30000);
+                    if (!load?.ok) {
+                        throw new Error(load?.error || 'Offline engine load failed');
+                    }
+                })();
+                loadInFlight.set(pairKey, pending);
+                pending
+                    .catch(() => {})
+                    .finally(() => {
+                        if (loadInFlight.get(pairKey) === pending) {
+                            loadInFlight.delete(pairKey);
+                        }
+                    });
+            }
+            await pending;
+            return true;
+        }
+        await ensureSwModel(pairKey);
+        return true;
+    }
+
+    async function prewarm() {
+        try {
+            if (!(await isEnabled()) || !(await isReady())) {
+                return false;
+            }
+            for (const pairKey of Object.keys(PAIRS)) {
+                await ensureModelLoaded(pairKey);
+            }
+            return true;
+        } catch (error) {
+            recordFailure('load-failed', error);
+            return false;
+        }
     }
 
     async function startDownload() {
@@ -306,6 +366,8 @@
                 swModels.clear();
                 swLoadPromises.clear();
                 await setState({ status: 'ready', step: TOTAL_STEPS, label: 'Đã sẵn sàng', error: '' });
+                // Nạp sẵn vào bộ nhớ để lượt dịch đầu tiên không trả chi phí nạp lạnh.
+                void prewarm();
                 return { ok: true };
             } catch (error) {
                 await setState({ status: 'error', error: String(error?.message || error) });
@@ -331,30 +393,64 @@
     async function tryTranslate({ text, sourceLanguage, targetLanguage, budgetMs }) {
         try {
             const pairKey = resolvePair(sourceLanguage, targetLanguage);
-            if (!text || !pairKey || !(await isReady())) {
+            if (!text || !pairKey) {
+                recordFailure('pair-unsupported', `${sourceLanguage || '?'}→${targetLanguage || '?'}`);
                 return null;
             }
+            if (!(await isReady())) {
+                recordFailure('not-ready');
+                return null;
+            }
+
+            // Pha 1 — nạp model, NGOÀI ngân sách dịch. Nạp lạnh lần đầu (tạo
+            // offscreen + instantiate WASM + dựng TranslationModel ~40MB) có
+            // thể tốn vài giây; lệnh load đã có trần riêng 30s trong
+            // sendToEngine. Cắt ngang pha này theo budgetMs từng là nguyên
+            // nhân mọi lượt dịch đầu tiên đều rơi xuống online.
+            try {
+                await ensureModelLoaded(pairKey);
+            } catch (error) {
+                recordFailure('load-failed', error);
+                return null;
+            }
+
+            // Pha 2 — dịch: chịu ngân sách budgetMs như cũ.
+            const budget = Math.min(15000, Math.max(300, Number.isFinite(budgetMs) ? budgetMs : 1200));
+            let failure = null;
+            let result = null;
             if (typeof chrome.offscreen?.createDocument === 'function') {
-                await ensureOffscreen();
-                const translatePromise = (async () => {
-                    const load = await sendToEngine('offline-engine/load', { pair: pairKey }, 30000);
-                    if (!load?.ok) {
+                let expired = false;
+                const translatePromise = sendToEngine('offline-engine/translate', { text, pair: pairKey }, 10000)
+                    .then((response) => String(response?.text || '').trim() || null)
+                    .catch((error) => {
+                        failure = { reason: 'engine-error', message: error?.message || String(error) };
                         return null;
-                    }
-                    const response = await sendToEngine('offline-engine/translate', { text, pair: pairKey }, 10000);
-                    return String(response?.text || '').trim() || null;
-                })();
-                const budget = Math.min(15000, Math.max(300, Number.isFinite(budgetMs) ? budgetMs : 1200));
-                const guarded = translatePromise.catch(() => null);
-                const winner = await Promise.race([guarded, new Promise((resolve) => setTimeout(() => resolve(undefined), budget))]);
-                return winner ?? null;
+                    });
+                const winner = await Promise.race([
+                    translatePromise,
+                    new Promise((resolve) =>
+                        setTimeout(() => {
+                            expired = true;
+                            resolve(undefined);
+                        }, budget)
+                    )
+                ]);
+                result = winner ?? null;
+                if (!result && expired) {
+                    failure = { reason: 'translate-timeout', message: `Engine không trả lời trong ${budget}ms` };
+                }
+            } else {
+                result = translateInSw(pairKey, text) || null;
             }
-            const model = await ensureSwModel(pairKey);
-            if (!model || !swService) {
+
+            if (!result) {
+                recordFailure(failure?.reason || 'empty-result', failure?.message);
                 return null;
             }
-            return translateInSw(pairKey, text) || null;
-        } catch {
+            lastFailure = null;
+            return result;
+        } catch (error) {
+            recordFailure('engine-error', error);
             return null;
         }
     }
@@ -364,6 +460,8 @@
         isReady,
         isPairSupported,
         getStatus,
+        getLastFailure: () => lastFailure,
+        prewarm,
         startDownload,
         removeModel,
         tryTranslate
