@@ -83,11 +83,23 @@ body {
 
 /* Scroll-past-end room: at the very bottom the last row rises a quarter of
    the screen instead of hugging the bottom edge. index.js adds the class
-   only when the page really overflows, so a short page never grows a bar. */
+   only when the page really overflows, so a short page never grows a bar.
+   The room is padding on the content box, not on body: mobile forks lose
+   body's bottom padding (the Android safe-area shorthand rewrites it, and
+   root padding can fall out of the propagated scroll area), so on the phone
+   the last row hugged the edge while desktop rose a quarter screen. Padding
+   inside the container always extends the scrollable overflow. `vh` is the
+   large viewport: stable mid-swipe, and exactly the visible screen once the
+   bottom bar hides at the end of the scroll. Body's own bottom padding is
+   zeroed under the same class so the container room is the whole trailing
+   gap: a quarter of the screen, not a quarter plus the safe-area strip. */
 body.has-scroll-overflow,
 html.is-android body.has-scroll-overflow {
+  padding-bottom: 0;
+}
+
+body.has-scroll-overflow #main-container {
   padding-bottom: 25vh;
-  padding-bottom: 25svh;
 }
 
 /* A swipe can start on any gap between tiles, so the pan belongs to the

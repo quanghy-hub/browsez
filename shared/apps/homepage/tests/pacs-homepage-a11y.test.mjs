@@ -240,3 +240,25 @@ test('mobile swipe scrolls the page, not just the mouse wheel', () => {
   assert.doesNotMatch(index, /min-height:\s*100dvh/);
   assert.doesNotMatch(index, /padding-bottom:\s*25dvh/);
 });
+
+test('scroll-past-end room is inside the content, a quarter of the screen', () => {
+  const index = readSrc('index.css');
+
+  // The room used to be bottom padding on <body>. Desktop kept it, but mobile
+  // forks lose body padding (the Android safe-area shorthand rewrites body's
+  // padding wholesale, and root padding can drop out of the propagated scroll
+  // area), so the last row hugged the bottom edge on the phone. Padding inside
+  // the content box always extends the scrollable overflow. `vh` (the large
+  // viewport) does not resize mid-swipe and equals the visible screen once the
+  // bottom bar hides at the end of the scroll — exactly a quarter there.
+  assert.match(index, /body\.has-scroll-overflow\s+#main-container\s*\{[^}]*padding-bottom:\s*25vh/s);
+  // Body's own bottom padding (24px, or the Android safe-area strip) is zeroed
+  // under the same class, so container room + body strip stays exactly a
+  // quarter of the screen instead of drifting past it.
+  assert.match(
+    index,
+    /body\.has-scroll-overflow\s*,\s*html\.is-android\s+body\.has-scroll-overflow\s*\{\s*padding-bottom:\s*0/s
+  );
+  assert.doesNotMatch(index, /padding-bottom:\s*25svh/);
+  assert.equal((index.match(/padding-bottom:\s*25vh/g) || []).length, 1);
+});
