@@ -27,26 +27,52 @@ function isPlaceholderGlobe(dataUrl) {
  * successful image data URL along with its source URL.
  *
  * @param {string[]} urls Candidate favicon URLs (http/https).
+ * @param {{ timeoutMs?: number, maxBytes?: number }} [options]
  * @returns {Promise<{ dataUrl: string, sourceUrl: string }>}
  */
-export async function fetchFaviconDataUrl(urls) {
+export const FAVICON_FETCH_TIMEOUT_MS = 8000;
+// Icons are displayed at ~64px; anything larger is a page asset, an error
+// page, or a misconfigured route — never worth caching as a data URL.
+export const FAVICON_MAX_BYTES = 512 * 1024;
+
+export async function fetchFaviconDataUrl(
+  urls,
+  { timeoutMs = FAVICON_FETCH_TIMEOUT_MS, maxBytes = FAVICON_MAX_BYTES } = {}
+) {
   let sawResponse = false;
   for (const url of (urls || []).filter(Boolean)) {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer =
+      controller && timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : null;
     try {
       const res = await fetch(url, {
         cache: 'force-cache',
+        signal: controller?.signal,
         headers: {
           Accept: 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8'
         }
       });
       sawResponse = true;
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const dataUrl = await blobToDataUrl(await res.blob());
+      // icon.horse answers 200 with a generated letter tile when the site has
+      // no icon (`X-Icon-Fallback: true`); that is a miss, not the site icon.
+      if (res.headers?.get?.('x-icon-fallback') === 'true') {
+        throw new Error('Icon service returned a generated fallback');
+      }
+      const declaredSize = Number(res.headers?.get?.('content-length'));
+      if (Number.isFinite(declaredSize) && declaredSize > maxBytes) {
+        throw new Error('Favicon response too large');
+      }
+      const blob = await res.blob();
+      if (blob?.size > maxBytes) throw new Error('Favicon response too large');
+      const dataUrl = await blobToDataUrl(blob);
       if (dataUrl?.startsWith('data:image/') && !isPlaceholderGlobe(dataUrl)) {
         return { dataUrl, sourceUrl: url };
       }
     } catch {
       // Try the next candidate.
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
   const error = new Error('No favicon candidates resolved');

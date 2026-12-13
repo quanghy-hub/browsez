@@ -2,7 +2,8 @@ import {
   FAVICON_SOURCES,
   getFaviconCandidates,
   getFaviconUrl,
-  normalizeFaviconSource
+  normalizeFaviconSource,
+  supportsChromeFavicon
 } from '../shared/utils/link-utils.js';
 import { fetchFaviconDataUrl } from './favicon-fetch.js';
 
@@ -20,8 +21,10 @@ export function loadFaviconPreview(
   { requestDataUrl = requestFaviconDataUrl } = {}
 ) {
   const selectedSource = normalizeFaviconSource(source);
-  if (selectedSource === FAVICON_SOURCES.chrome) {
+  if (selectedSource === FAVICON_SOURCES.chrome && supportsChromeFavicon()) {
     return Promise.resolve(getFaviconUrl(pageUrl, selectedSource));
   }
-  return requestDataUrl(getFaviconCandidates(pageUrl));
+  // Without the `_favicon/` endpoint (Firefox) the chrome preview follows the
+  // same candidate chain as the tiles: the site's own icon, then icon.horse.
+  return requestDataUrl(getFaviconCandidates(pageUrl, selectedSource));
 }

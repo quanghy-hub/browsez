@@ -55,9 +55,18 @@ test('being offline never caches the letter fallback for two weeks', async (t) =
     }
   });
 
-  attachTarget(controller);
+  const target = attachTarget(controller);
   idleTask();
   await flush();
+
+  // The bytes could not be read, so the direct icon URL is shown once
+  // (<img> loads cross-origin without CORS)…
+  assert.equal(
+    target.img.src,
+    'https://www.google.com/s2/favicons?domain=example.com&sz=128'
+  );
+  // …and when that load fails too, only a brief fallback is remembered.
+  target.img.onerror();
 
   const entry = cache['https://example.com'];
   assert.equal(entry.fallback, true);

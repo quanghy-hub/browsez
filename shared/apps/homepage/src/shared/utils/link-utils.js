@@ -36,6 +36,23 @@ function getSiteFaviconUrl(url) {
   }
 }
 
+/**
+ * Last-resort hosted lookup for browsers without the `_favicon/` endpoint.
+ * icon.horse finds the icon the site declares (SVG, apple-touch, manifest) —
+ * the cases a bare `/favicon.ico` fetch misses — and answers 404 (with
+ * `?fallback=404`, or an `X-Icon-Fallback` header otherwise) when the site
+ * has none. Only ever appended where the browser endpoint is unavailable, so
+ * Chromium links never send their host name here.
+ */
+export function getIconHorseUrl(url) {
+  if (!isHttpUrl(url)) return '';
+  try {
+    return `https://icon.horse/icon/${new URL(url).hostname}?fallback=404`;
+  } catch {
+    return '';
+  }
+}
+
 /** The `_favicon/` endpoint only exists in Chromium extensions (not Firefox). */
 export function supportsChromeFavicon() {
   if (typeof chrome === 'undefined' || !chrome.runtime?.id) return false;
@@ -92,6 +109,11 @@ export function getFaviconCandidates(url, source = FAVICON_SOURCES.google) {
         ? getDefaultFaviconUrl(parsed.href)
         : getSiteFaviconUrl(parsed.href)
     );
+
+    if (!supportsChromeFavicon()) {
+      const fallback = getIconHorseUrl(parsed.href);
+      if (fallback) candidates.push(fallback);
+    }
 
     return candidates;
   } catch {

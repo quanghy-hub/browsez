@@ -18,6 +18,7 @@
       "https://www.google.com/*",
       "https://*.gstatic.com/*",
       "https://icons.duckduckgo.com/*",
+      "https://icon.horse/*",
       "https://*.workers.dev/*"
     ],
     "incognito": "spanning",

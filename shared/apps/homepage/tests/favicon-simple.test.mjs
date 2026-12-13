@@ -22,6 +22,23 @@ test('builds candidate set for Google favicon source', () => {
   );
 });
 
+test('appends icon.horse last where the _favicon endpoint is unavailable', () => {
+  delete globalThis.chrome;
+  const candidates = getFaviconCandidates('https://example.com/path', FAVICON_SOURCES.chrome);
+
+  assert.equal(candidates[0], 'https://example.com/favicon.ico');
+  assert.equal(candidates.at(-1), 'https://icon.horse/icon/example.com?fallback=404');
+});
+
+test('does not append icon.horse when the _favicon endpoint exists', (t) => {
+  restoreGlobalsAfter(t, ['chrome']);
+  globalThis.chrome = { runtime: { id: 'extension-id' } };
+
+  assert.deepEqual(getFaviconCandidates('https://example.com/path'), [
+    'https://www.google.com/s2/favicons?domain=example.com&sz=128'
+  ]);
+});
+
 test('never sends the bookmark path or query to Google', () => {
   const url = getDefaultFaviconUrl('https://docs.example.com/d/DOC_ID/edit?token=secret#x');
   assert.equal(url, 'https://www.google.com/s2/favicons?domain=docs.example.com&sz=128');
@@ -156,4 +173,26 @@ test('loadFaviconPreview resolves Chrome source directly without messaging', asy
     result,
     'chrome-extension://extension-id/_favicon/?pageUrl=https%3A%2F%2Fexample.com%2F&size=1024'
   );
+});
+
+test('loadFaviconPreview for Chrome source without the endpoint uses candidates', async (t) => {
+  restoreGlobalsAfter(t, ['chrome']);
+  delete globalThis.chrome;
+
+  let seenUrls;
+  const result = await loadFaviconPreview(
+    { pageUrl: 'https://example.com/', source: FAVICON_SOURCES.chrome },
+    {
+      requestDataUrl: (urls) => {
+        seenUrls = urls;
+        return Promise.resolve('data:image/png;base64,AA==');
+      }
+    }
+  );
+
+  assert.deepEqual(seenUrls, [
+    'https://example.com/favicon.ico',
+    'https://icon.horse/icon/example.com?fallback=404'
+  ]);
+  assert.equal(result, 'data:image/png;base64,AA==');
 });

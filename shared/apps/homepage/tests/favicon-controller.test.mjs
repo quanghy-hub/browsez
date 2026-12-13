@@ -180,6 +180,60 @@ test('refreshes an expired Google cache with Google candidates', async (t) => {
   assert.equal(fetchedUrls[0], googleUrl);
 });
 
+test('does not refetch a small icon on every render', async (t) => {
+  restoreGlobalsAfter(t, ['FileReader', 'document', 'fetch']);
+  delete globalThis.chrome;
+  let fetchCount = 0;
+  globalThis.fetch = async () => {
+    fetchCount += 1;
+    return { ok: true, status: 200, blob: async () => ({ size: 64 }) };
+  };
+  globalThis.FileReader = class {
+    readAsDataURL() {
+      this.result = 'data:image/png;base64,aWNvbg==';
+      this.onloadend?.();
+    }
+  };
+  globalThis.document = { querySelectorAll: () => [] };
+
+  const cache = {
+    'https://example.com': {
+      dataUrl: 'data:image/png;base64,b2xk',
+      updatedAt: Date.now()
+    }
+  };
+  const controller = createFaviconController({
+    getFaviconCache: () => cache,
+    persistFaviconCache: () => {},
+    queueIdleTask: () => {
+      throw new Error('fresh cache must not schedule a fetch');
+    }
+  });
+  const attachSmall = () => {
+    const img = { dataset: {}, style: {} };
+    controller.attach({
+      element: { classList: { add() {} } },
+      iconWrap: { appendChild() {}, textContent: '' },
+      img,
+      link: { title: 'Example', url: 'https://example.com/' }
+    });
+    img.naturalWidth = 32;
+    img.naturalHeight = 32;
+    img.onload();
+    return img;
+  };
+
+  attachSmall();
+  await flush();
+  assert.equal(fetchCount, 1);
+  assert.equal(typeof cache['https://example.com'].lowResCheckedAt, 'number');
+
+  // Second render of the same 32px icon: the upgrade was already attempted.
+  attachSmall();
+  await flush();
+  assert.equal(fetchCount, 1);
+});
+
 test('handles Chrome source directly without fetching or caching', (t) => {
   restoreGlobalsAfter(t, ['chrome']);
   globalThis.chrome = { runtime: { id: 'extension-id' } };

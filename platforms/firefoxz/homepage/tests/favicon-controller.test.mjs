@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { createFaviconController, FAVICON_CACHE_TTL } from '../src/newtab/favicon-controller.js';
+import {
+  createFaviconController,
+  FAVICON_CACHE_TTL,
+  FAVICON_RETRY_TTL
+} from '../src/newtab/favicon-controller.js';
 import { FAVICON_SOURCES, getDefaultFaviconUrl } from '../src/shared/utils/link-utils.js';
 import { restoreGlobalsAfter } from './test-globals.mjs';
 
@@ -278,7 +282,15 @@ test('falls back to direct favicon URL when fetchFaviconDataUrl fails (e.g. CORS
   assert.equal(appendedNode, img);
   assert.equal(removedClass, 'fallback-ready');
   assert.equal(iconWrap.textContent, '');
-  assert.equal(cache['https://example.com'].dataUrl, expectedDirectUrl);
+  // The remote URL is displayed but never cached as if it were icon bytes
+  // (Firefox drops remote entries on load and retries the fetch instead).
+  assert.equal(cache['https://example.com'], undefined);
+  assert.equal(persisted, false);
+
+  // If the direct load fails too, only a brief fallback is remembered.
+  img.onerror();
+  assert.equal(cache['https://example.com'].fallback, true);
+  assert.equal(cache['https://example.com'].ttl, FAVICON_RETRY_TTL);
   assert.equal(persisted, true);
 
   delete globalThis.fetch;

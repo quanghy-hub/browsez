@@ -28,7 +28,15 @@ export function createFaviconController({ getFaviconCache, persistFaviconCache, 
 
   function setCacheEntry(key, entry) {
     if (!key) return;
-    getFaviconCache()[key] = { ...entry, updatedAt: Date.now() };
+    // A low-resolution upgrade attempt is remembered on the entry itself, so
+    // a site that only ships a 16/32px icon is not re-fetched on every render.
+    const previous = getFaviconCache()[key];
+    const lowResCheckedAt = entry.lowResCheckedAt ?? previous?.lowResCheckedAt;
+    getFaviconCache()[key] = {
+      ...entry,
+      ...(lowResCheckedAt ? { lowResCheckedAt } : {}),
+      updatedAt: Date.now()
+    };
     persistFaviconCache(key);
   }
 
@@ -86,25 +94,32 @@ export function createFaviconController({ getFaviconCache, persistFaviconCache, 
         updateVisibleImages(key, dataUrl, target);
       })
       .catch((err) => {
+        const cached = getFaviconCache()[key];
+        if (cached?.dataUrl?.startsWith?.('data:')) {
+          // Keep the cached icon: a failed refresh (offline, CORS, 404) must
+          // not replace a good icon with a letter.
+          return;
+        }
+        // The bytes could not be read (offline, or CORS/host permissions
+        // blocked in Firefox MV3). An <img> loads cross-origin without CORS,
+        // so show the direct icon URL once; if that load fails too,
+        // img.onerror remembers a brief fallback. A remote URL is displayed,
+        // never cached as if it were icon bytes.
+        const directUrl = link.faviconUrl || getDefaultFaviconUrl(link.url);
+        if (directUrl && !isOffline() && target.img.src !== directUrl) {
+          updateVisibleImages(key, directUrl, target);
+          return;
+        }
         if (err?.networkError || isOffline()) {
-          // Offline / unreachable: keep whatever is shown and retry soon.
-          const cached = getFaviconCache()[key];
+          // Offline / unreachable: retry soon instead of trusting the letter.
           if (!cached?.dataUrl) {
             rememberFallback(key, { transient: true });
             showFallback(target.element, target.iconWrap, target.img, link.title);
           }
           return;
         }
-        // When fetching data: URL fails (e.g. CORS/host permissions blocked in Firefox MV3),
-        // try setting the direct favicon URL if not already tried, or fall back to letter.
-        const directUrl = link.faviconUrl || getDefaultFaviconUrl(link.url);
-        if (directUrl && (!target.img.src || target.img.src !== directUrl)) {
-          setCacheEntry(key, { dataUrl: directUrl, sourceUrl: directUrl });
-          updateVisibleImages(key, directUrl, target);
-        } else {
-          rememberFallback(key);
-          showFallback(target.element, target.iconWrap, target.img, link.title);
-        }
+        rememberFallback(key);
+        showFallback(target.element, target.iconWrap, target.img, link.title);
       })
       .finally(() => pendingByKey.delete(key));
 
@@ -138,7 +153,10 @@ export function createFaviconController({ getFaviconCache, persistFaviconCache, 
         typeof img.src === 'string' &&
         (img.src.includes('google.com') || img.src.includes('gstatic.com'));
       if (isGoogleHost && img.naturalWidth <= 16 && img.naturalHeight <= 16) {
-        rememberFallback(key);
+        // Google has no bigger icon for this host. Try the remaining
+        // candidates once (icon.horse where available), and remember the
+        // attempt so later renders do not refetch the same dead end.
+        setCacheEntry(key, { fallback: true, lowResCheckedAt: Date.now() });
         showFallback(element, iconWrap, img, link.title);
         fetchAndCache({ element, iconWrap, img, link }, true);
         return;
@@ -147,6 +165,11 @@ export function createFaviconController({ getFaviconCache, persistFaviconCache, 
       if (img.dataset.refreshedLowRes || !img.naturalWidth || !img.naturalHeight) return;
       if (Math.min(img.naturalWidth, img.naturalHeight) >= 48) return;
       img.dataset.refreshedLowRes = '1';
+      const current = getCacheEntry(link.url);
+      if (current?.lowResCheckedAt && Date.now() - current.lowResCheckedAt <= FAVICON_CACHE_TTL) {
+        return;
+      }
+      setCacheEntry(key, { ...(current || {}), lowResCheckedAt: Date.now() });
       fetchAndCache({ element, iconWrap, img, link }, true);
     };
 
