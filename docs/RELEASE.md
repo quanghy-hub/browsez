@@ -95,10 +95,10 @@ npm run build:all
 npm run install:firefox
 ```
 
-`install-firefox.mjs` build từng app Firefox từ `dist/firefoxz/<app>`, đóng `.xpi` vào `dist/xpi/` theo whitelist file runtime, rồi cài vào profile dev-edition. Cài cho mọi profile:
+`install-firefox.mjs` build từng app Firefox từ `dist/firefoxz/<app>`, đóng `.xpi` vào `dist/xpi/` theo whitelist file runtime, rồi cài vào mọi profile Firefox (kể cả `default-release` dùng hằng ngày). Giới hạn một profile:
 
 ```bash
-npm run install:firefox -- --profile all
+npm run install:firefox -- --profile dev-edition
 ```
 
 Khởi động lại Firefox sau khi cài. Script không đóng gói `AGENTS.md`, `README.md`, `tests/`, lockfile hay `worker-config.local.js`.

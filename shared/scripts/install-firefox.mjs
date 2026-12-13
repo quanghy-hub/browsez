@@ -8,8 +8,8 @@
  * a machine-local worker-config.local.js, and packing those made the same commit hash
  * differently on a dev machine and on CI.
  *
- *   node shared/scripts/install-firefox.mjs              # dev-edition profiles
- *   node shared/scripts/install-firefox.mjs --profile all
+ *   node shared/scripts/install-firefox.mjs              # every Firefox profile
+ *   node shared/scripts/install-firefox.mjs --profile dev-edition
  */
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -30,7 +30,11 @@ const XPI_EXCLUDES = new Set([
 ]);
 
 const profileArg = process.argv.indexOf('--profile');
-const profileFilter = profileArg !== -1 && process.argv[profileArg + 1] === 'all' ? 'all' : 'dev-edition';
+// Default is every profile: the daily Firefox is usually `default-release`,
+// not Developer Edition, and a dev-edition-only default silently left it on
+// stale .xpi files while Chrome (unpacked + Reload) always showed the latest.
+const profileFilter =
+  profileArg !== -1 && process.argv[profileArg + 1] ? process.argv[profileArg + 1] : 'all';
 const xpiDir = path.join(repoRoot, 'dist', 'xpi');
 
 const profiles = getFirefoxProfiles(profileFilter);
@@ -74,7 +78,11 @@ for (const app of apps) {
 
   for (const profile of profiles) {
     fs.mkdirSync(profile.extensionsDir, { recursive: true });
-    fs.copyFileSync(xpiPath, path.join(profile.extensionsDir, `${geckoId}.xpi`));
+    // Temp file + rename: a profile Firefox may be running while we install,
+    // and an in-place overwrite could leave it reading a half-written .xpi.
+    const tmpXpiPath = path.join(profile.extensionsDir, `${geckoId}.xpi.tmp`);
+    fs.copyFileSync(xpiPath, tmpXpiPath);
+    fs.renameSync(tmpXpiPath, path.join(profile.extensionsDir, `${geckoId}.xpi`));
     console.log(`✔ ${app} ${manifest.version} -> ${profile.name} (${packed.entryCount} entries)`);
   }
 }

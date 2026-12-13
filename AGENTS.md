@@ -16,7 +16,7 @@ Monorepo extension cho Helium (Chromium), Firefox và app Android. Mỗi app có
 - `node shared/scripts/build-platform.mjs --platform=<p> --app=<a> [--watch]`: build một target.
 - `npm test`: test shared, worker và mọi app (chạy trong `dist/<p>/<app>`).
 - `npm run lint`, `npm run typecheck`, `npm run check:manifests`: `check:manifests` cần `build:all` chạy trước.
-- `npm run install:firefox`: build app Firefox từ `dist/` và cài vào profile dev-edition.
+- `npm run install:firefox`: build app Firefox từ `dist/` và cài vào mọi profile Firefox (giới hạn một profile bằng `-- --profile <tên>`).
 - `npm run build:mobile`: zip, CRX3 ký sẵn, `SHA256SUMS.txt` và `release.json` cho Android vào `dist-mobile/`. Khoá ký lấy từ `~/.config/browsez/<name>.pem` hoặc secret `BROWSEZ_CRX_KEY_<NAME>`; ID phải khớp `platforms/mobile/crx-ids.json`, lệch là build thất bại. Smoke test dùng `BROWSEZ_CRX_EPHEMERAL=1` (khoá tạm, không phát hành).
 - Lint và typecheck cần dependency của từng app: `npm --prefix shared/apps/<app> ci`.
 

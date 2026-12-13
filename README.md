@@ -22,7 +22,7 @@ The list lives in `shared/scripts/platform-apps.mjs`.
 - `npm run build:all`: build every app for every platform into `dist/`.
 - `node shared/scripts/build-platform.mjs --platform=<p> --app=<a> [--watch] [--clean]`: one target. `--watch` rebuilds on save.
 - `npm run dev:chromez`: watch gesture for Helium (load `dist/chromez/gesture`).
-- `npm run install:firefox`: build the Firefox apps and install them into the Firefox Developer Edition profile (`-- --profile all` for every profile).
+- `npm run install:firefox`: build the Firefox apps and install them into every Firefox profile (`-- --profile <name>` to limit to one profile, e.g. `dev-edition`).
 - `npm test`: shared core, worker, and every app target. Each app suite runs inside its own `dist/<p>/<app>`.
 - `npm run test:coverage`: shared + worker line-coverage floor (70% / 87%, Node's built-in coverage).
 - `npm run setup`: install per-app dev dependencies; needed before `lint` / `typecheck` on a fresh clone.
