@@ -61,7 +61,13 @@
     // Promise-chain lock: serializes every config write (including saveConfig's
     // gestureSyncProfiles cache RMW) so concurrent popup/content saves cannot
     // interleave read-modify-write cycles and overwrite each other.
+    /** @type {Promise<unknown>} */
     let writeChain = Promise.resolve();
+    /**
+     * @template T
+     * @param {() => Promise<T>} task
+     * @returns {Promise<T>}
+     */
     const enqueueWrite = (task) => {
         const result = writeChain.then(task, task);
         writeChain = result.catch(() => {});
