@@ -17,10 +17,9 @@
             rcHandled: false,
             closeClick: { last: null },
             lp: { timer: null, active: false, x: 0, y: 0 },
-            pager: { acc: 0, timer: null, dir: 0, hops: 0 },
+            pager: { timer: null, dir: 0, hops: 0 },
             pointer: { active: false, x: 0, y: 0 },
             lastPointerType: '',
-            pointerIndicator: null,
             pagerIndicator: null
         };
         const listeners = [];
@@ -39,6 +38,18 @@
         const getForumConfig = () => ext.shared.config.getForumConfig(context.getConfig(), location.host);
         const suppress = (ms = 500) => {
             state.suppressUntil = Date.now() + ms;
+        };
+        // Shadow-DOM events are retargeted to the host at window; use the real target.
+        const realTargetOf = (event) => event.composedPath?.()[0] || event.target;
+        const markRcHandled = () => {
+            state.rcHandled = true;
+            // Reset promptly so a later (e.g. keyboard Menu) contextmenu is not blocked indefinitely.
+            setTimeout(() => {
+                state.rcHandled = false;
+            }, 0);
+        };
+        const openTabSafe = (...args) => {
+            openTab(...args)?.catch?.(() => {});
         };
         const shouldRunPagerForForum = () => {
             const forumConfig = getForumConfig();
@@ -124,7 +135,7 @@
                 // Trong shadow DOM event.target là host, nên lấy phần tử thật ở đầu composed path.
                 const realTarget = event.composedPath?.()[0] || event.target;
                 if (touch.isExtensionUiTarget(event) || isEditable(realTarget)) return;
-                if (event.target instanceof Element && event.target.closest('#fvp-container')) return;
+                if (realTarget instanceof Element && realTarget.closest('#fvp-container')) return;
                 if (isVideoAtPointer()) return;
 
                 const dir = event.key === 'ArrowRight' ? 1 : -1;
@@ -133,7 +144,7 @@
                 event.preventDefault();
                 event.stopPropagation();
                 clearTimeout(state.pager.timer);
-                state.pager.hops = dir !== state.pager.dir ? 1 : state.pager.hops + 1;
+                state.pager.hops = dir !== state.pager.dir ? 1 : event.repeat ? state.pager.hops : Math.min(state.pager.hops + 1, 50);
                 state.pager.dir = dir;
                 showPagerIcon(dir, state.pager.hops, maxHops);
 
@@ -163,18 +174,33 @@
                 const cfg = getConfig();
                 if (event.pointerType && event.pointerType !== 'mouse') return;
                 if (event.button !== 0) return;
-                if (!cfg.enabled || !cfg.lpress.enabled || isEditable(event.target)) return;
+                if (!cfg.enabled || !cfg.lpress.enabled || isEditable(realTargetOf(event))) return;
                 if (!isUserEvent(event)) return;
 
                 const link = getValidLink(event);
                 if (!link) return;
 
-                state.lp = { timer: null, active: true, x: event.clientX, y: event.clientY };
+                cancelLongPress();
+                const pointerId = event.pointerId;
+                state.lp = {
+                    timer: null,
+                    active: true,
+                    x: event.clientX,
+                    y: event.clientY,
+                    pointerId,
+                    button: event.button,
+                    buttons: event.buttons
+                };
                 state.lp.timer = setTimeout(() => {
                     if (!state.lp.active) return;
+                    if (pointerId !== undefined && state.lp.pointerId !== undefined && state.lp.pointerId !== pointerId) return;
                     state.lp.active = false;
+                    // Pointer must still be down (left button bit) at fire time.
+                    if (state.lp.buttons !== undefined && !(state.lp.buttons & 1)) return;
+                    const cfgNow = getConfig();
+                    if (!cfgNow.enabled || !cfgNow.lpress.enabled) return;
                     state.lpFired = true;
-                    openTab(link.href, getConfig().lpress.mode, context, suppress);
+                    openTabSafe(link.href, cfgNow.lpress.mode, context, suppress);
                 }, getConfig().lpress.ms);
             },
             true
@@ -185,6 +211,12 @@
             'pointermove',
             (event) => {
                 updatePointerPosition(event);
+                if (
+                    state.lp.active &&
+                    (event.pointerId === undefined || state.lp.pointerId === undefined || event.pointerId === state.lp.pointerId)
+                ) {
+                    state.lp.buttons = event.buttons;
+                }
                 if (state.lp.active && dist(event.clientX, event.clientY, state.lp.x, state.lp.y) > TOLERANCE.move) {
                     cancelLongPress();
                 }
@@ -192,7 +224,7 @@
             true
         );
 
-        ['pointerup', 'pointercancel'].forEach((eventName) => {
+        ['pointerup', 'pointercancel', 'pointerleave'].forEach((eventName) => {
             addListener(window, eventName, cancelLongPress, true);
         });
 
@@ -215,7 +247,8 @@
                 const cfg = getConfig();
                 if (!cfg.enabled || !cfg.closeTab?.enabled) return;
                 if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-                if (touch.isExtensionUiTarget(event) || isEditable(event.target) || isInteractive(event.target)) return;
+                const realTarget = realTargetOf(event);
+                if (touch.isExtensionUiTarget(event) || isEditable(realTarget) || isInteractive(realTarget)) return;
                 if (!isUserEvent(event)) return;
 
                 const now = Date.now();
@@ -240,7 +273,7 @@
             'mousedown',
             (event) => {
                 state.rcHandled = false;
-                if (event.button !== 2 || isEditable(event.target)) return;
+                if (event.button !== 2 || isEditable(realTargetOf(event))) return;
                 if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
                 if (!isUserEvent(event)) return;
 
@@ -252,8 +285,8 @@
                 if (link && cfg.enabled && cfg.rclick.enabled) {
                     event.preventDefault();
                     event.stopPropagation();
-                    state.rcHandled = true;
-                    openTab(link.href, cfg.rclick.mode, context, suppress);
+                    markRcHandled();
+                    openTabSafe(link.href, cfg.rclick.mode, context, suppress);
                     return;
                 }
             },
@@ -286,18 +319,23 @@
 
                 event.preventDefault();
                 event.stopPropagation();
-                state.rcHandled = true;
-                openTab(link.href, cfg.rclick.mode, context, suppress);
+                markRcHandled();
+                openTabSafe(link.href, cfg.rclick.mode, context, suppress);
             },
             true
         );
 
         return {
+            onConfigChange() {
+                const cfg = getConfig();
+                if (!cfg.enabled || !cfg.lpress.enabled) cancelLongPress();
+            },
             destroy() {
                 cancelLongPress();
                 clearTimeout(state.pager.timer);
                 hidePagerIcon();
                 state.pagerIndicator?.remove();
+                document.getElementById('gesture-ext-pager-style')?.remove();
                 listeners.splice(0).forEach((remove) => remove());
             }
         };

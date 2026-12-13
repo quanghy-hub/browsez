@@ -2,8 +2,12 @@
 // Module thật chạy trong vm sandbox trên fake DOM; helper nằm ở unblock-google-helpers.js.
 const { createClipboard, createPage } = require('./unblock-google-helpers.js');
 
+// copyUnblocked nay await clipboard write trước khi hiện toast thành công,
+// nên test phải xả hết microtask (1 macrotask) rồi mới khẳng định toast.
+const flushMicrotasks = () => new Promise((resolve) => setTimeout(resolve, 0));
+
 module.exports = async ({ runTest, assert }) => {
-    await runTest('unblockCopy: copy bị trang huỷ mà không đặt dữ liệu clipboard → mở khoá và tự copy vùng chọn', () => {
+    await runTest('unblockCopy: copy bị trang huỷ mà không đặt dữ liệu clipboard → mở khoá và tự copy vùng chọn', async () => {
         const page = createPage({ selectionText: 'đoạn văn cần copy' });
         let pageCopies = 0;
         page.document.addEventListener('copy', (event) => {
@@ -13,6 +17,7 @@ module.exports = async ({ runTest, assert }) => {
         page.startUnblockCopy();
 
         page.dispatch(page.body, 'copy', { clipboardData: createClipboard() });
+        await flushMicrotasks();
         assert.deepEqual(page.copied, ['đoạn văn cần copy'], 'the script copies what the page refused to copy');
         assert.equal(page.isActive(), true);
         assert.deepEqual(page.toasts, [{ message: 'Đã mở khoá copy trên trang này', x: 600, y: 400, duration: 1600 }]);
@@ -59,7 +64,7 @@ module.exports = async ({ runTest, assert }) => {
         assert.equal(pageCopies, 2, 'the page keeps its own copy handler');
     });
 
-    await runTest('unblockCopy: Ctrl+C bị huỷ ở keydown → copy vùng chọn; trong ô nhập liệu thì bỏ qua', () => {
+    await runTest('unblockCopy: Ctrl+C bị huỷ ở keydown → copy vùng chọn; trong ô nhập liệu thì bỏ qua', async () => {
         const page = createPage({ selectionText: 'chữ được chọn' });
         let pageKeys = 0;
         page.document.addEventListener('keydown', (event) => {
@@ -71,6 +76,7 @@ module.exports = async ({ runTest, assert }) => {
 
         page.dispatch(page.body, 'pointermove', { clientX: 300, clientY: 220 });
         page.dispatch(page.body, 'keydown', { key: 'c', ctrlKey: true });
+        await flushMicrotasks();
         assert.deepEqual(page.copied, ['chữ được chọn']);
         assert.deepEqual(page.toasts, [{ message: 'Đã mở khoá copy trên trang này', x: 300, y: 220, duration: 1600 }]);
         assert.equal(page.isActive(), true);

@@ -18,6 +18,7 @@
         const queuedKeys = new Set();
         const failedAt = new Map();
         let activeCount = 0;
+        let generation = 0;
         let lastScanAt = 0;
 
         const lookaheadSeconds = () => youtubeSubtitles.PREFETCH_LOOKAHEAD_SECONDS || 90;
@@ -62,7 +63,9 @@
                             pump({ force: true });
                         }
                     })
-                    .catch(() => {});
+                    .catch((error) => {
+                        console.warn('[gesture-prefetch] ensureCuesForVideo failed:', error);
+                    });
             }
 
             const track = youtubeSubtitles.captionSource.getActiveCaptionTrack(video);
@@ -106,17 +109,41 @@
                     continue;
                 }
                 activeCount += 1;
-                Promise.resolve()
-                    .then(() => translator.translateCaption(item.key, settings()))
+                const myGeneration = generation;
+                // Request treo không được giữ slot mãi: quá hạn thì nhả slot (request nền vẫn chạy).
+                const translateWithTimeout = () => {
+                    let timer = 0;
+                    const timeoutMs = youtubeSubtitles.PREFETCH_TRANSLATE_TIMEOUT_MS || 15000;
+                    const timeout = new Promise((resolve) => {
+                        timer =
+                            typeof globalThis.setTimeout === 'function'
+                                ? globalThis.setTimeout(() => resolve({ text: '', error: 'prefetch translate timeout' }), timeoutMs)
+                                : 0;
+                    });
+                    return Promise.race([
+                        Promise.resolve().then(() => translator.translateCaption(item.key, settings())),
+                        timeout
+                    ]).finally(() => {
+                        if (timer && typeof globalThis.clearTimeout === 'function') globalThis.clearTimeout(timer);
+                    });
+                };
+                translateWithTimeout()
                     .then((result) => {
+                        if (myGeneration !== generation) return;
                         if ((!result?.text || result?.error) && !translator.hasCached(item.key)) {
                             failedAt.set(item.key, Date.now());
                         }
                     })
-                    .catch(() => failedAt.set(item.key, Date.now()))
+                    .catch((error) => {
+                        if (myGeneration !== generation) return;
+                        console.warn('[gesture-prefetch] translateCaption failed:', error);
+                        failedAt.set(item.key, Date.now());
+                    })
                     .finally(() => {
+                        // Completion của generation cũ (sau reset) không đụng bộ đếm/mới enqueue.
+                        if (myGeneration !== generation) return;
                         queuedKeys.delete(item.key);
-                        activeCount -= 1;
+                        activeCount = Math.max(0, activeCount - 1);
                         drainQueue();
                     });
             }
@@ -151,6 +178,8 @@
         };
 
         const reset = () => {
+            generation += 1;
+            activeCount = 0;
             queue = [];
             queuedKeys.clear();
             failedAt.clear();

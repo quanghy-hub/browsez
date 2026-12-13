@@ -58,9 +58,13 @@
     // The markup's checked radio is the platform default (mobile build: Mobile).
     const defaultProfile = profileMobile?.defaultChecked ? 'mobile' : 'macbook';
 
+    const isFocusedElement = (el) => !!el && typeof document !== 'undefined' && document.activeElement === el;
+
     const renderSyncSettings = (settings) => {
-        backupWorkerUrl.value = settings.workerUrl || cloudflareSync.DEFAULT_WORKER_URL;
-        backupApiCode.value = settings.apiCode || '';
+        // Never overwrite the input the user is currently typing in: a slow prior
+        // save resolving here would clobber the latest keystrokes.
+        if (!isFocusedElement(backupWorkerUrl)) backupWorkerUrl.value = settings.workerUrl || cloudflareSync.DEFAULT_WORKER_URL;
+        if (!isFocusedElement(backupApiCode)) backupApiCode.value = settings.apiCode || '';
         const profile = settings.profile === 'mobile' || settings.profile === 'macbook' ? settings.profile : defaultProfile;
         profileMobile.checked = profile === 'mobile';
         profileMacbook.checked = profile !== 'mobile';
@@ -85,6 +89,34 @@
      * @returns {{ renderSyncSettings, loadBackupStatus }}
      */
     const initSyncPanel = ({ getConfig, setConfig, render, getPendingSave }) => {
+        // Settings saves from typing are debounced (300ms trailing) and serialized
+        // through a promise chain, so rapid keystrokes cannot race each other.
+        const SYNC_SAVE_DEBOUNCE_MS = 300;
+        let syncSaveTimer = 0;
+        let syncSaveChain = Promise.resolve();
+        const runSyncSave = (patch = {}) => {
+            const task = () => saveSyncSettingsFromControls(patch);
+            const result = syncSaveChain.then(task, task);
+            syncSaveChain = result.catch(() => {});
+            return result;
+        };
+        const scheduleSyncSave = (onError) => {
+            if (syncSaveTimer) clearTimeout(syncSaveTimer);
+            syncSaveTimer = setTimeout(() => {
+                syncSaveTimer = 0;
+                runSyncSave().catch(onError);
+            }, SYNC_SAVE_DEBOUNCE_MS);
+        };
+        // Flush a pending debounced save (or await the in-flight chain) before acting.
+        const flushPendingSyncSave = async (patch = {}) => {
+            if (syncSaveTimer) {
+                clearTimeout(syncSaveTimer);
+                syncSaveTimer = 0;
+                return runSyncSave(patch);
+            }
+            return syncSaveChain;
+        };
+
         const switchProfile = async (nextProfileId) => {
             const config = getConfig();
             if (!config || !nextProfileId) return;
@@ -92,6 +124,10 @@
                 const syncSettings = await cloudflareSync.loadSettings();
                 const currentProfile = syncSettings.profile;
                 if (currentProfile === nextProfileId) return;
+                // Let typed workerUrl/apiCode edits land first, but keep the stored
+                // profile: the clicked radio already reports nextProfileId, and a
+                // plain flush would save it and make the switch look like a no-op.
+                await flushPendingSyncSave({ profile: currentProfile });
                 await cloudflareSync.saveSettings({ profile: nextProfileId });
 
                 const result = await storage.getLocal(['gestureSyncProfiles']);
@@ -132,14 +168,14 @@
 
         // Worker URL input
         backupWorkerUrl?.addEventListener('input', () => {
-            saveSyncSettingsFromControls().catch((error) => {
+            scheduleSyncSave((error) => {
                 setBackupStatus(`Error saving Worker URL: ${error.message}`, 'err');
             });
         });
 
         // API code input
         backupApiCode?.addEventListener('input', () => {
-            saveSyncSettingsFromControls().catch((error) => {
+            scheduleSyncSave((error) => {
                 setBackupStatus(`Error saving API code: ${error.message}`, 'err');
             });
         });
@@ -162,7 +198,7 @@
             backupVerify.disabled = true;
             setBackupStatus('Verifying Worker connection...');
             try {
-                await saveSyncSettingsFromControls();
+                await flushPendingSyncSave();
                 const result = await cloudflareSync.bootstrapProfile(getSyncSettingsFromControls());
                 if (result.config) {
                     setConfig(result.config);
@@ -184,7 +220,7 @@
             backupPush.disabled = true;
             setBackupStatus('Pushing to cloud...');
             try {
-                await saveSyncSettingsFromControls();
+                await flushPendingSyncSave();
                 const pending = getPendingSave();
                 if (pending) {
                     await pending;
@@ -203,7 +239,7 @@
             backupPull.disabled = true;
             setBackupStatus('Pulling from cloud...');
             try {
-                await saveSyncSettingsFromControls();
+                await flushPendingSyncSave();
                 const result = await cloudflareSync.pullConfig(getSyncSettingsFromControls());
                 setConfig(result.config);
                 render();

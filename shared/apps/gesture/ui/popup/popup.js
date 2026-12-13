@@ -62,16 +62,33 @@
         getPendingSave: () => appState.pendingSave
     });
 
+    // Set when storage changes (content script / cloud) while a save snapshot is in
+    // flight: that save resolves with a stale config, so re-read after it finishes.
+    let refreshAfterSave = false;
+    const hasFocusedControl = () => {
+        const active = document.activeElement;
+        if (!active || active === document.body) return false;
+        if (els.popupRoot?.contains && typeof els.popupRoot.contains === 'function') return els.popupRoot.contains(active);
+        return isTyping();
+    };
+    const refreshConfigAfterSave = async () => {
+        if (!refreshAfterSave || hasFocusedControl()) return;
+        refreshAfterSave = false;
+        appState.config = await storage.getConfig();
+        appState.render();
+    };
+
     const runSave = async () => {
         if (appState.pendingSave) {
             return appState.pendingSave;
         }
         appState.pendingSave = saveEngine
             .save(appState.config, appState.activeHost, els, storage, FIELD_MAP, fieldMapElements)
-            .then((savedConfig) => {
+            .then(async (savedConfig) => {
                 appState.config = savedConfig;
                 appState.render();
-                return savedConfig;
+                await refreshConfigAfterSave();
+                return appState.config;
             })
             .catch((error) => {
                 console.error('[GestureExtension][popup] save failed', error);
@@ -133,7 +150,13 @@
         const next = normalizeConfig(changes[STORAGE_KEY].newValue);
         if (JSON.stringify(next) === JSON.stringify(appState.config)) return;
         appState.config = next;
-        if (appState.saveTimer || appState.pendingSave) return;
+        if (appState.pendingSave) {
+            // The in-flight save holds a stale snapshot and will assign it on resolve;
+            // refresh from storage right after (see refreshConfigAfterSave).
+            refreshAfterSave = true;
+            return;
+        }
+        if (appState.saveTimer) return;
         if (isTyping()) {
             renderWhenIdle = true;
             return;
@@ -141,11 +164,15 @@
         appState.render();
     });
     document.addEventListener('focusout', () => {
-        if (!renderWhenIdle) return;
-        window.setTimeout(() => {
-            if (!renderWhenIdle || isTyping() || appState.saveTimer || appState.pendingSave) return;
-            renderWhenIdle = false;
-            appState.render();
+        if (!renderWhenIdle && !refreshAfterSave) return;
+        window.setTimeout(async () => {
+            if (isTyping() || appState.saveTimer || appState.pendingSave) return;
+            if (refreshAfterSave) {
+                await refreshConfigAfterSave();
+            } else if (renderWhenIdle) {
+                renderWhenIdle = false;
+                appState.render();
+            }
         }, 0);
     });
 

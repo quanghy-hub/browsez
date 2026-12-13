@@ -9,7 +9,12 @@
         String(text || '')
             .replace(/\s+/g, ' ')
             .trim();
-    const getTextKey = (text) => normalizeBlockText(text).slice(0, 240);
+    // Key gồm tối đa 1000 ký tự đầu + tổng độ dài: hai block trùng tiền tố dài nhưng
+    // khác độ dài không còn bị coi là một. Text ngắn (≤1000) giữ nguyên key như trước.
+    const getTextKey = (text) => {
+        const normalized = normalizeBlockText(text);
+        return normalized.length > 1000 ? `${normalized.slice(0, 1000)}|${normalized.length}` : normalized;
+    };
     const getElementText = (element) => normalizeBlockText(element?.innerText || '');
 
     // Bản dịch giữ xuống dòng (list, thơ, block nhiều dòng). Heuristic vẫn dùng normalizeBlockText.

@@ -115,11 +115,30 @@
         const detection = videoFloating.core.utils.createDetectionScheduler(() => floatingSession.updateVideoDetectionUI());
 
         // Window messages carry only video counts and routing keys (no secrets, no commands).
+        // Routing-key pinning: the first valid key accepted from a given source Window is pinned
+        // for that Window (WeakMap keyed by the source window). A later differing key from the
+        // same Window (e.g. page JS inside the iframe forging `fvp-iframe-videos`) is ignored
+        // entirely — key and count — so it cannot hijack routing. A legitimate re-key after an
+        // iframe reload presents a new Window object and is therefore accepted.
+        const frameKeysBySource = new WeakMap();
+        const isWeakMapKey = (value) => !!value && (typeof value === 'object' || typeof value === 'function');
         const onWindowMessage = (event) => {
             if (event.data?.type !== 'fvp-iframe-videos' || event.source === window) return;
             const matched = videoFloating.core.utils.findFrameElement(event.source);
             if (!matched) return;
             const { key } = event.data;
+            if (videoFloating.isFrameKey(key) && isWeakMapKey(event.source)) {
+                const pinnedKey = frameKeysBySource.get(event.source);
+                if (pinnedKey && pinnedKey !== key) {
+                    try {
+                        console?.warn?.('[browsez] ignoring fvp-iframe-videos with a differing key from an already-keyed frame window');
+                    } catch {
+                        // Warning is best-effort.
+                    }
+                    return;
+                }
+                if (!pinnedKey) frameKeysBySource.set(event.source, key);
+            }
             if (videoFloating.isFrameKey(key)) {
                 ctx.iframeFrameKeys.set(matched, key);
                 if (matched === ctx.floatedIframe) floatingSession.adoptFrameKey(matched, key);

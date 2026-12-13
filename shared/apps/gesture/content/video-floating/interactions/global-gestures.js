@@ -6,6 +6,11 @@
     const targetFinder = videoFloating.interactions.createVideoTargetFinder();
     const noticeUI = videoFloating.interactions.createSeekNoticeUI();
 
+    // Shared seek-notice teardown, called from the mounted controller's destroy (index.js) so the
+    // .vf-notice node does not outlive the feature.
+    videoFloating.interactions.destroySeekNoticeUI = () => noticeUI.destroySeekNotice?.();
+    videoFloating.interactions.removeSeekNoticeUI = videoFloating.interactions.destroySeekNoticeUI;
+
     videoFloating.interactions.installTouchSwipeSeek = videoFloating.interactions.createTouchSwipeSeek(targetFinder, noticeUI).install;
     videoFloating.interactions.installWheelKeyboardSeek = videoFloating.interactions.createWheelKeyboardSeek(
         targetFinder,

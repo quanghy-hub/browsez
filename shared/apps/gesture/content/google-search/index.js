@@ -46,19 +46,94 @@
         return panel;
     };
 
+    const GOOGLE_HOST_RE = /(^|\.)google\.[a-z]{2,3}(\.[a-z]{2})?$/;
+
     const isGoogleSearchPage = () => {
         const host = window.location.hostname.toLowerCase();
-        const isGoogleHost = host === 'www.google.com' || host === 'google.com';
+        const isGoogleHost = GOOGLE_HOST_RE.test(host);
         return isGoogleHost && window.location.pathname === '/search' && /^https?:$/i.test(window.location.protocol);
     };
 
+    // Decode một component của query (xử lý cả '+'), lỗi decode thì giữ nguyên chuỗi gốc.
+    const decodeQueryComponent = (value) => {
+        try {
+            return decodeURIComponent(String(value).replace(/\+/g, ' '));
+        } catch {
+            return String(value);
+        }
+    };
+
+    // Encode nhưng giữ ',' và ':' nguyên văn: searchParams.set sẽ mã hoá chúng thành %2C/%3A làm URL khó đọc.
+    const encodeQueryComponent = (value) => encodeURIComponent(String(value)).replace(/%2C/gi, ',').replace(/%3A/gi, ':');
+
     // Replaces only the time (qdr:) entry of tbs, so other Google filters such as li:1 or image size survive.
+    // Parse mọi tham số tbs (kể cả khi lặp lại) thành các cặp key:value, bỏ đúng cặp qdr đang đặt và ghép lại
+    // thành một tbs duy nhất nối bằng ','; các tham số khác giữ nguyên văn bản gốc, không bị re-encode.
     const buildTimeFilterUrl = (href, unit, amount) => {
-        const url = new URL(href);
-        const parts = (url.searchParams.get('tbs') || '').split(',').filter((part) => part && !part.startsWith('qdr:'));
-        parts.push(`qdr:${unit}${amount > 1 ? amount : ''}`);
-        url.searchParams.set('tbs', parts.join(','));
-        return url.toString();
+        const rawHref = String(href);
+        const hashIndex = rawHref.indexOf('#');
+        const hash = hashIndex >= 0 ? rawHref.slice(hashIndex) : '';
+        const withoutHash = hashIndex >= 0 ? rawHref.slice(0, hashIndex) : rawHref;
+        const queryIndex = withoutHash.indexOf('?');
+        const base = queryIndex >= 0 ? withoutHash.slice(0, queryIndex) : withoutHash;
+        const rawQuery = queryIndex >= 0 ? withoutHash.slice(queryIndex + 1) : '';
+        const segments = rawQuery ? rawQuery.split('&') : [];
+
+        const pairs = [];
+        const keptSegments = [];
+        let tbsInserted = false;
+
+        const pushTbsSegment = () => {
+            if (tbsInserted) return;
+            tbsInserted = true;
+            const encoded = pairs
+                .map((pair) =>
+                    pair.value === null
+                        ? encodeQueryComponent(pair.key)
+                        : `${encodeQueryComponent(pair.key)}:${encodeQueryComponent(pair.value)}`
+                )
+                .join(',');
+            keptSegments.push(`tbs=${encoded}`);
+        };
+
+        segments.forEach((segment) => {
+            const eqIndex = segment.indexOf('=');
+            const rawKey = eqIndex >= 0 ? segment.slice(0, eqIndex) : segment;
+            if (decodeQueryComponent(rawKey) !== 'tbs') {
+                keptSegments.push(segment);
+                return;
+            }
+            const rawValue = eqIndex >= 0 ? segment.slice(eqIndex + 1) : '';
+            // Decode trước khi tách cặp để cả tbs viết thường lẫn dạng mã hoá (%2C/%3A) đều nhận diện đúng qdr cũ.
+            decodeQueryComponent(rawValue)
+                .split(',')
+                .filter(Boolean)
+                .forEach((pairText) => {
+                    const colonIndex = pairText.indexOf(':');
+                    const key = colonIndex >= 0 ? pairText.slice(0, colonIndex) : pairText;
+                    // Hàm này chỉ đặt qdr:; qdf và mọi filter khác được giữ nguyên.
+                    if (key === 'qdr') return;
+                    pairs.push({ key, value: colonIndex >= 0 ? pairText.slice(colonIndex + 1) : null });
+                });
+            pushTbsSegment();
+        });
+
+        pairs.push({ key: 'qdr', value: `${unit}${amount > 1 ? amount : ''}` });
+        if (!tbsInserted) pushTbsSegment();
+        // pushTbsSegment chạy ở vị trí tbs đầu tiên, nhưng pairs vừa thêm qdr sau cùng; dựng lại segment tbs đó.
+        const tbsIndex = keptSegments.findIndex((segment) => segment.startsWith('tbs='));
+        if (tbsIndex >= 0) {
+            const encoded = pairs
+                .map((pair) =>
+                    pair.value === null
+                        ? encodeQueryComponent(pair.key)
+                        : `${encodeQueryComponent(pair.key)}:${encodeQueryComponent(pair.value)}`
+                )
+                .join(',');
+            keptSegments[tbsIndex] = `tbs=${encoded}`;
+        }
+
+        return `${base}?${keptSegments.join('&')}${hash}`;
     };
 
     ext.googleSearch = { isGoogleSearchPage, buildTimeFilterUrl };
@@ -69,131 +144,161 @@
             return isGoogleSearchPage() && config?.googleSearch?.enabled !== false;
         },
         init: ({ getConfig }) => {
-            const configState = getConfig();
-            if (configState?.googleSearch?.enabled === false) {
-                return {
-                    onConfigChange() {},
-                    destroy() {}
+            let destroyed = false;
+            let activeInstance = null;
+
+            const isEnabled = (cfg) => (cfg ?? getConfig?.())?.googleSearch?.enabled !== false;
+
+            const createInstance = () => {
+                let instanceDestroyed = false;
+                let config = { left: 0, top: 0, open: false };
+
+                const triggerRef = floating.createTriggerElement({
+                    className: 'gesture-google-search-trigger',
+                    textContent: '🔍',
+                    hidden: true
+                });
+
+                const panelRef = floating.createPanelRoot({
+                    className: 'gesture-google-search-panel',
+                    hidden: true
+                });
+
+                const applyTimeFilter = (period, amount) => {
+                    window.location.assign(buildTimeFilterUrl(window.location.href, period, amount));
                 };
-            }
 
-            let config = { left: 0, top: 0, open: false };
+                const applyFileFilter = (type) => {
+                    const input = document.querySelector('textarea[name="q"], input[name="q"]');
+                    const url = new URL(window.location.href);
+                    const currentQuery = (input?.value || url.searchParams.get('q') || '').replace(/\s*filetype:\w+/gi, '').trim();
+                    url.searchParams.set('q', [currentQuery, `filetype:${String(type).toLowerCase()}`].filter(Boolean).join(' '));
+                    window.location.assign(url.toString());
+                };
 
-            const triggerRef = floating.createTriggerElement({
-                className: 'gesture-google-search-trigger',
-                textContent: '🔍',
-                hidden: true
-            });
+                const filterGrid = createFilterPanel({ onApplyTime: applyTimeFilter, onApplyFile: applyFileFilter });
+                panelRef.element.appendChild(filterGrid);
 
-            const panelRef = floating.createPanelRoot({
-                className: 'gesture-google-search-panel',
-                hidden: true
-            });
+                const updateUI = () => {
+                    if (instanceDestroyed) return;
+                    triggerRef.setPosition(config.left, config.top);
+                    triggerRef.element.classList.toggle('is-active', config.open);
+                    triggerRef.element.setAttribute('aria-expanded', String(config.open));
 
-            const applyTimeFilter = (period, amount) => {
-                window.location.assign(buildTimeFilterUrl(window.location.href, period, amount));
-            };
+                    if (config.open) {
+                        panelRef.show('block');
+                        const rect = triggerRef.element.getBoundingClientRect();
+                        const pPos = floating.clampFixedPosition({
+                            left: rect.left,
+                            top: rect.bottom + UI.panelOffset,
+                            width: panelRef.element.offsetWidth || 220,
+                            height: panelRef.element.offsetHeight || 300
+                        });
+                        panelRef.setPosition(pPos.left, pPos.top);
+                        panelRef.element.classList.add('is-visible');
+                    } else {
+                        panelRef.hide();
+                        panelRef.element.classList.remove('is-visible');
+                    }
+                };
 
-            const applyFileFilter = (type) => {
-                const input = document.querySelector('textarea[name="q"], input[name="q"]');
-                const url = new URL(window.location.href);
-                const currentQuery = (input?.value || url.searchParams.get('q') || '').replace(/\s*filetype:\w+/gi, '').trim();
-                url.searchParams.set('q', [currentQuery, `filetype:${String(type).toLowerCase()}`].filter(Boolean).join(' '));
-                window.location.assign(url.toString());
-            };
+                const unbindDrag = floating.bindDragBehavior({
+                    target: triggerRef.element,
+                    getInitialPosition: () => ({ left: config.left, top: config.top }),
+                    onMove: ({ deltaX, deltaY, origin }) => {
+                        const next = floating.clampFixedPosition({
+                            left: origin.left + deltaX,
+                            top: origin.top + deltaY,
+                            width: UI.triggerSize,
+                            height: UI.triggerSize,
+                            margin: 8
+                        });
+                        config.left = next.left;
+                        config.top = next.top;
+                        triggerRef.element.classList.add('is-dragging');
+                        updateUI();
+                    },
+                    onDragEnd: () => {
+                        triggerRef.element.classList.remove('is-dragging');
+                        posStorage.save(config.left, config.top);
+                    },
+                    onClick: () => {
+                        config.open = !config.open;
+                        updateUI();
+                    }
+                });
 
-            const filterGrid = createFilterPanel({ onApplyTime: applyTimeFilter, onApplyFile: applyFileFilter });
-            panelRef.element.appendChild(filterGrid);
+                const unbindOutside = floating.bindOutsideClickGuard({
+                    isOpen: () => config.open,
+                    containsTarget: (t) => triggerRef.element.contains(t) || panelRef.element.contains(t),
+                    onOutside: () => {
+                        config.open = false;
+                        updateUI();
+                    }
+                });
 
-            const updateUI = () => {
-                triggerRef.setPosition(config.left, config.top);
-                triggerRef.element.classList.toggle('is-active', config.open);
-                triggerRef.element.setAttribute('aria-expanded', String(config.open));
+                // Escape closes the panel and returns focus to its trigger (outside click stays as is).
+                const onKeydown = (event) => {
+                    if (event.key !== 'Escape' || !config.open) return;
+                    event.stopPropagation();
+                    config.open = false;
+                    updateUI();
+                    triggerRef.element.focus?.();
+                };
+                document.addEventListener('keydown', onKeydown);
 
-                if (config.open) {
-                    panelRef.show('block');
-                    const rect = triggerRef.element.getBoundingClientRect();
-                    const pPos = floating.clampFixedPosition({
-                        left: rect.left,
-                        top: rect.bottom + UI.panelOffset,
-                        width: panelRef.element.offsetWidth || 220,
-                        height: panelRef.element.offsetHeight || 300
-                    });
-                    panelRef.setPosition(pPos.left, pPos.top);
-                    panelRef.element.classList.add('is-visible');
-                } else {
-                    panelRef.hide();
-                    panelRef.element.classList.remove('is-visible');
-                }
-            };
-
-            const unbindDrag = floating.bindDragBehavior({
-                target: triggerRef.element,
-                getInitialPosition: () => ({ left: config.left, top: config.top }),
-                onMove: ({ deltaX, deltaY, origin }) => {
-                    const next = floating.clampFixedPosition({
-                        left: origin.left + deltaX,
-                        top: origin.top + deltaY,
+                posStorage.load().then((pos) => {
+                    if (instanceDestroyed) return;
+                    const initial = floating.clampFixedPosition({
+                        left: pos.left,
+                        top: pos.top,
                         width: UI.triggerSize,
                         height: UI.triggerSize,
                         margin: 8
                     });
-                    config.left = next.left;
-                    config.top = next.top;
-                    triggerRef.element.classList.add('is-dragging');
+                    config.left = initial.left;
+                    config.top = initial.top;
+                    triggerRef.show();
                     updateUI();
-                },
-                onDragEnd: () => {
-                    triggerRef.element.classList.remove('is-dragging');
-                    posStorage.save(config.left, config.top);
-                },
-                onClick: () => {
-                    config.open = !config.open;
-                    updateUI();
-                }
-            });
-
-            const unbindOutside = floating.bindOutsideClickGuard({
-                isOpen: () => config.open,
-                containsTarget: (t) => triggerRef.element.contains(t) || panelRef.element.contains(t),
-                onOutside: () => {
-                    config.open = false;
-                    updateUI();
-                }
-            });
-
-            // Escape closes the panel and returns focus to its trigger (outside click stays as is).
-            const onKeydown = (event) => {
-                if (event.key !== 'Escape' || !config.open) return;
-                event.stopPropagation();
-                config.open = false;
-                updateUI();
-                triggerRef.element.focus?.();
-            };
-            document.addEventListener('keydown', onKeydown);
-
-            posStorage.load().then((pos) => {
-                const initial = floating.clampFixedPosition({
-                    left: pos.left,
-                    top: pos.top,
-                    width: UI.triggerSize,
-                    height: UI.triggerSize,
-                    margin: 8
                 });
-                config.left = initial.left;
-                config.top = initial.top;
-                triggerRef.show();
-                updateUI();
-            });
+
+                return {
+                    destroy() {
+                        if (instanceDestroyed) return;
+                        instanceDestroyed = true;
+                        unbindDrag();
+                        unbindOutside();
+                        document.removeEventListener('keydown', onKeydown);
+                        triggerRef.destroy();
+                        panelRef.destroy();
+                    }
+                };
+            };
+
+            const startInstance = () => {
+                if (destroyed || activeInstance || !isEnabled()) return;
+                activeInstance = createInstance();
+            };
+
+            const stopInstance = () => {
+                activeInstance?.destroy();
+                activeInstance = null;
+            };
+
+            startInstance();
 
             return {
-                onConfigChange() {},
+                onConfigChange(nextConfig) {
+                    if (destroyed) return;
+                    if (isEnabled(nextConfig)) {
+                        startInstance();
+                    } else {
+                        stopInstance();
+                    }
+                },
                 destroy() {
-                    unbindDrag();
-                    unbindOutside();
-                    document.removeEventListener('keydown', onKeydown);
-                    triggerRef.destroy();
-                    panelRef.destroy();
+                    destroyed = true;
+                    stopInstance();
                 }
             };
         }

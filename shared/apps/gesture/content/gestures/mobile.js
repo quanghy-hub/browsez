@@ -25,6 +25,7 @@
                 lastY: 0,
                 lastTime: 0,
                 velocity: 0,
+                velocityTime: 0,
                 targetScrollTop: 0,
                 renderRAF: null,
                 renderTime: 0
@@ -46,6 +47,11 @@
         };
         const suppress = (ms = 500) => {
             state.suppressUntil = Date.now() + ms;
+        };
+        // Shadow-DOM events are retargeted to the host at window; use the real target.
+        const realTargetOf = (event) => event.composedPath?.()[0] || event.target;
+        const openTabSafe = (...args) => {
+            openTab(...args)?.catch?.(() => {});
         };
         const preventDefaultIfCancelable = (event) => {
             if (event.cancelable) {
@@ -94,11 +100,14 @@
                     state.edge.active = false;
                     return;
                 }
-                if (!cfg.enabled || isEditable(event.target)) return;
+                if (!cfg.enabled || isEditable(realTargetOf(event))) return;
 
                 if (!event.touches || event.touches.length !== 1) {
                     cancelLongPress();
                     clearTapStart();
+                    state.edge.active = false;
+                    state.edge.velocity = 0;
+                    state.edge.velocityTime = 0;
                     return;
                 }
 
@@ -107,7 +116,7 @@
                     x: touchPoint.clientX,
                     y: touchPoint.clientY,
                     time: Date.now(),
-                    target: event.target,
+                    target: realTargetOf(event),
                     cancelled: false
                 };
                 const edgeStrength = cfg.edge.enabled ? scroll.getEdgeStrength(touchPoint.clientX, cfg.edge.width, cfg.edge.side) : 0;
@@ -122,6 +131,7 @@
                     state.edge.lastY = touchPoint.clientY;
                     state.edge.lastTime = Date.now();
                     state.edge.velocity = 0;
+                    state.edge.velocityTime = 0;
                     state.edge.targetScrollTop = edgeElement.scrollTop;
                 }
 
@@ -130,12 +140,24 @@
                 const link = getValidLink(event);
                 if (!link) return;
 
-                state.lp = { timer: null, active: true, x: touchPoint.clientX, y: touchPoint.clientY };
+                cancelLongPress();
+                const touchId = touchPoint.identifier;
+                state.lp = {
+                    timer: null,
+                    active: true,
+                    x: touchPoint.clientX,
+                    y: touchPoint.clientY,
+                    pointerId: touchId,
+                    identifier: touchId
+                };
                 state.lp.timer = setTimeout(() => {
                     if (!state.lp.active) return;
+                    if (touchId !== undefined && state.lp.identifier !== undefined && state.lp.identifier !== touchId) return;
                     state.lp.active = false;
+                    const cfgNow = getConfig();
+                    if (!cfgNow.enabled || !cfgNow.lpress.enabled) return;
                     state.lpFired = true;
-                    openTab(link.href, getConfig().lpress.mode, context, suppress);
+                    openTabSafe(link.href, cfgNow.lpress.mode, context, suppress);
                 }, cfg.lpress.ms);
             },
             // Never cancels: long-press and tap tracking only read the touch.
@@ -194,6 +216,7 @@
             requestEdgeRender();
 
             edge.velocity = (scrollDelta * 1000) / deltaTime;
+            edge.velocityTime = now;
             edge.lastY = touchPoint.clientY;
             edge.lastTime = now;
 
@@ -231,7 +254,8 @@
                 cancelLongPress();
                 if (state.edge.active) {
                     state.edge.active = false;
-                    if (Math.abs(state.edge.velocity) > 120) {
+                    const velocityAge = Date.now() - (state.edge.velocityTime || 0);
+                    if (Math.abs(state.edge.velocity) > 120 && velocityAge <= 120) {
                         startMomentum(state.edge.velocity);
                     }
                 }

@@ -35,8 +35,26 @@
             hideTimer = setTimeout(() => noticeEl?.classList.remove('show'), 700);
         };
 
+        const destroySeekNotice = () => {
+            clearTimeout(hideTimer);
+            hideTimer = 0;
+            if (noticeEl) {
+                try {
+                    if (typeof noticeEl.remove === 'function') noticeEl.remove();
+                    else noticeEl.parentNode?.removeChild?.(noticeEl);
+                } catch {
+                    // Removal is best-effort; dropping the reference still stops reuse.
+                }
+                noticeEl = null;
+            }
+        };
+
         return {
-            showSeekNotice
+            showSeekNotice,
+            destroySeekNotice,
+            removeSeekNotice: destroySeekNotice,
+            destroy: destroySeekNotice,
+            remove: destroySeekNotice
         };
     };
 })();

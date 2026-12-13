@@ -19,7 +19,19 @@
         let loadHandler = null;
         let resizeBound = false;
         let observerActive = false;
+        let applyingLayout = false;
         let lastSyncedCacheKey = '';
+
+        // Cờ đánh dấu layout đang tự dời node: observer bỏ qua các mutation do chính layout gây ra.
+        const withApplyingLayout = (fn) => {
+            const previous = applyingLayout;
+            applyingLayout = true;
+            try {
+                return fn();
+            } finally {
+                applyingLayout = previous;
+            }
+        };
 
         const isXenForoDocument = () => {
             const generator = document.querySelector('meta[name="generator" i]')?.getAttribute('content') || '';
@@ -116,36 +128,45 @@
             }
         };
 
-        const removeMasonry = () => {
-            activeWrappers.forEach(destroyMasonry);
-            activeWrappers = [];
-            html.classList.remove('fs-active', 'fs-wide');
-            html.style.removeProperty('--fs-gap');
-        };
-
-        const applyMasonry = () => {
-            if (!shouldActivate()) return false;
-
-            injectStyles();
-            html.classList.add('fs-active');
-            html.classList.toggle('fs-wide', !!currentConfig.wide);
-            html.style.setProperty('--fs-gap', `${currentConfig.gap}px`);
-
-            let applied = false;
-
-            selectors.forEach(({ container, items }) => {
-                document.querySelectorAll(container).forEach((element) => {
-                    if (element.classList.contains('fs-original-hidden')) return;
-                    const instance = createMasonry(element, items);
-                    if (instance) {
-                        activeWrappers.push(instance);
-                        applied = true;
-                    }
-                });
+        const removeMasonry = () =>
+            withApplyingLayout(() => {
+                activeWrappers.forEach(destroyMasonry);
+                activeWrappers = [];
+                html.classList.remove('fs-active', 'fs-wide');
+                html.style.removeProperty('--fs-gap');
             });
 
-            return applied;
-        };
+        const applyMasonry = () =>
+            withApplyingLayout(() => {
+                if (!shouldActivate()) return false;
+
+                injectStyles();
+                html.classList.add('fs-active');
+                html.classList.toggle('fs-wide', !!currentConfig.wide);
+                html.style.setProperty('--fs-gap', `${currentConfig.gap}px`);
+
+                let applied = false;
+
+                selectors.forEach(({ container, items }) => {
+                    document.querySelectorAll(container).forEach((element) => {
+                        if (element.classList.contains('fs-original-hidden')) return;
+                        let instance;
+                        try {
+                            instance = createMasonry(element, items);
+                        } catch (error) {
+                            // createMasonry đã rollback phần tử này; lỗi một container không được phá các container còn lại.
+                            console.warn('[GestureExtension] forum layout apply failed for a container', error);
+                            return;
+                        }
+                        if (instance) {
+                            activeWrappers.push(instance);
+                            applied = true;
+                        }
+                    });
+                });
+
+                return applied;
+            });
 
         const refresh = () => {
             removeMasonry();
@@ -171,8 +192,10 @@
         // Resize khi layout vẫn bật chỉ cân lại cột; đổi trạng thái bật/tắt thì dựng lại như cũ.
         const onResize = debounce(() => {
             if (shouldActivate() && activeWrappers.length) {
-                activeWrappers.forEach((instance) => {
-                    if (instance.wrapper.isConnected) instance.rebalance();
+                withApplyingLayout(() => {
+                    activeWrappers.forEach((instance) => {
+                        if (instance.wrapper.isConnected) instance.rebalance();
+                    });
                 });
                 return;
             }
@@ -180,13 +203,14 @@
         }, 180);
 
         // Số bài vừa được xếp vào cột từ các container đang ẩn.
-        const absorbNewPosts = () => {
-            let absorbed = 0;
-            activeWrappers.forEach((instance) => {
-                if (instance.container.isConnected) absorbed += instance.absorbNewItems();
+        const absorbNewPosts = () =>
+            withApplyingLayout(() => {
+                let absorbed = 0;
+                activeWrappers.forEach((instance) => {
+                    if (instance.container.isConnected) absorbed += instance.absorbNewItems();
+                });
+                return absorbed;
             });
-            return absorbed;
-        };
 
         const debouncedApply = debounce(() => {
             if (!shouldActivate()) {
@@ -210,6 +234,7 @@
         const ensureObserver = () => {
             if (observer || !document.body) return;
             observer = new MutationObserver((mutations) => {
+                if (applyingLayout) return;
                 if (!shouldActivate()) return;
                 const hasRelevantMutation = mutations.some((mutation) =>
                     [...mutation.addedNodes, ...mutation.removedNodes].some((node) => canMutationAffectForumLayout(node))
@@ -287,13 +312,26 @@
             },
             destroy() {
                 clearTimeout(revealTimer);
+                revealTimer = null;
                 clearTimeout(earlyStyleRemovalTimer);
+                earlyStyleRemovalTimer = null;
                 clearTimeout(startTimer);
+                startTimer = null;
                 removeLifecycleListeners();
                 removeMasonry();
                 setObserverActive(false);
                 observer?.disconnect();
                 observer = null;
+                observerActive = false;
+                initialized = false;
+                // Gỡ mọi dấu vết start() để lại trên trang: style đã inject, early-hide style và các class
+                // fs-loading/fs-ready (nằm ngoài removeMasonry). Không gỡ thì trang có thể kẹt ở opacity:0.
+                styleNode?.remove();
+                styleNode = null;
+                document.getElementById?.('gesture-ext-forum-styles')?.remove();
+                ext.forumEarlyStyle?.remove?.();
+                document.getElementById?.(ext.forumEarlyStyle?.EARLY_STYLE_ID || 'gesture-ext-forum-early-style')?.remove();
+                html.classList.remove('fs-loading', 'fs-ready');
             }
         };
     };

@@ -76,6 +76,10 @@
         document.documentElement?.classList.toggle('gesture-unblock-copy', enabled);
     };
 
+    const removeStyle = () => {
+        document.getElementById(STYLE_ID)?.remove?.();
+    };
+
     const hasInlineHandler = (node, names = BLOCKED_HANDLER_NAMES) =>
         node instanceof Element && names.some((name) => node.hasAttribute(name));
 
@@ -155,6 +159,7 @@
             active = false;
             blockedTypes.clear();
             setActiveClass(false);
+            removeStyle();
             observer?.disconnect();
             observer = null;
             stopProbe();
@@ -213,7 +218,17 @@
         // Outcome-based detection. The page's JS handlers are invisible from this isolated world, but what they
         // did is not: a cancelled event the script has to finish itself means a blocker. These run in the bubble
         // phase on window, after the page's own handlers.
-        const canDetect = (event) => isEnabled() && !UI_GUARD?.isExtensionUiTarget?.(event);
+        // Page scripts can dispatch synthetic events (isTrusted === false) to borrow the extension's
+        // privileges: overwriting the clipboard or selecting page text on their behalf must not happen.
+        // Same test-only escape as gesture-utils: the Node harness sets allowSyntheticEvents = true;
+        // production builds never set it. Events without isTrusted (undefined) keep working, as before.
+        const isUserEvent = (event) => {
+            if (!event || typeof event !== 'object') return false;
+            if (event.isTrusted === false) return ext.gestures?.gestureUtils?.allowSyntheticEvents === true;
+            return true;
+        };
+
+        const canDetect = (event) => isUserEvent(event) && isEnabled() && !UI_GUARD?.isExtensionUiTarget?.(event);
 
         const trackPointer = (event) => {
             lastPointer = { x: event.clientX, y: event.clientY };
@@ -227,13 +242,22 @@
         };
 
         // The page cancelled the browser's copy, so the selection is copied from here instead.
-        const copyUnblocked = () => {
+        // The clipboard write is awaited: the success toast only shows when the write actually
+        // succeeded (domUtils.copyText resolves false / throws when the browser denies it).
+        const copyUnblocked = async () => {
             learn(COPY_TYPES);
             const text = selectedText();
             if (!text) return;
-            ext.shared.domUtils?.copyText?.(text);
             const { x, y } = lastPointer || { x: window.innerWidth / 2, y: window.innerHeight / 2 };
-            ext.shared.toastCore?.createToast?.('Đã mở khoá copy trên trang này', x, y, 1600);
+            try {
+                const copyText = ext.shared.domUtils?.copyText;
+                if (typeof copyText !== 'function') throw new Error('Clipboard write unavailable');
+                const copied = await copyText(text);
+                if (copied === false) throw new Error('Clipboard write denied');
+                ext.shared.toastCore?.createToast?.('Đã mở khoá copy trên trang này', x, y, 1600);
+            } catch {
+                ext.shared.toastCore?.createToast?.('Không chép được vào clipboard', x, y, 2000);
+            }
         };
 
         const detectClipboard = (event) => {

@@ -33,7 +33,8 @@
             cancelled: false,
             gesture: '',
             allowVerticalSwitch: false,
-            pendingSwitchDir: 0
+            pendingSwitchDir: 0,
+            horizontalSeek: false
         };
 
         // Vertical "switch video" swipes are only for the floating box, or for an iframe that is
@@ -58,6 +59,7 @@
             swipe.gesture = '';
             swipe.allowVerticalSwitch = false;
             swipe.pendingSwitchDir = 0;
+            swipe.horizontalSeek = false;
         };
 
         const onTouchStart = (event) => {
@@ -179,6 +181,7 @@
                     swipe.gesture = 'switch';
                 } else if (horizontalDominant) {
                     swipe.gesture = 'seek';
+                    swipe.horizontalSeek = true;
                 } else if (absDx >= commitDistance && absDy > horizontalSlack) {
                     swipe.cancelled = true;
                     return;
@@ -222,6 +225,10 @@
             const vfConfig = videoFloating.core.config.getFeatureConfig();
             if (swipe.startedInsideFloatingBox) {
                 stopTouchEventForFloating(event);
+            } else if (!swipe.cancelled && swipe.horizontalSeek && swipe.gesture === 'seek') {
+                // This touch became a locked horizontal swipe but ended outside the floating box:
+                // cancel the touchend so no synthetic click leaks to the element under the finger.
+                if (event.cancelable) event.preventDefault();
             }
             if (!swipe.cancelled && swipe.gesture === 'switch' && swipe.pendingSwitchDir) {
                 emitTouchSwitchVideo(swipe.pendingSwitchDir);

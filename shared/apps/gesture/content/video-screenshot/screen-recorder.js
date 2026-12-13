@@ -11,7 +11,14 @@
 
         let recorder = null;
         let recorderStream = null;
+        let recorderCanvasStream = null;
         let recorderChunks = [];
+        let recorderBytes = 0;
+        let startingRecording = false;
+
+        // Chunks accumulate in RAM until stop, so cap the total and finalize a partial
+        // recording instead of letting a long record OOM the tab.
+        const MAX_RECORDING_BYTES = 1024 * 1024 * 1024;
         let recorderCanvas = null;
         let recorderContext = null;
         let recorderVideo = null;
@@ -172,12 +179,22 @@
                     // Track may already be stopped by the browser UI.
                 }
             });
+            recorderCanvasStream?.getTracks?.().forEach((track) => {
+                try {
+                    track.stop();
+                } catch {
+                    // Canvas capture track may already be stopped.
+                }
+            });
             if (recorderFrameId) {
                 cancelAnimationFrame(recorderFrameId);
             }
             recorder = null;
             recorderStream = null;
+            recorderCanvasStream = null;
             recorderChunks = [];
+            recorderBytes = 0;
+            startingRecording = false;
             recorderCanvas = null;
             recorderContext = null;
             recorderVideo = null;
@@ -228,7 +245,7 @@
         };
 
         const startScreenRecording = async (region, stream) => {
-            if (!ctx.isFeatureEnabled() || !canUseScreenRecorder() || recorder) {
+            if (!ctx.isFeatureEnabled() || !canUseScreenRecorder() || recorder || startingRecording) {
                 stopStream(stream);
                 return;
             }
@@ -236,10 +253,15 @@
                 stopStream(stream);
                 return;
             }
+            // Flag while the async setup (video.play, canvas) runs: `recorder` is still null
+            // then, so a second F8 would otherwise start a parallel recording. Cleared when
+            // the recorder starts below and in cleanupRecorder on the error/stop paths.
+            startingRecording = true;
             const mimeType = getRecorderMimeType();
             const options = mimeType ? { mimeType } : undefined;
             recorderStream = stream;
             recorderChunks = [];
+            recorderBytes = 0;
             recorderVideo = document.createElement('video');
             recorderVideo.muted = true;
             recorderVideo.playsInline = true;
@@ -273,11 +295,17 @@
             };
             drawFrame();
 
-            recorder = new MediaRecorder(recorderCanvas.captureStream(30), options);
+            recorderCanvasStream = recorderCanvas.captureStream(30);
+            recorder = new MediaRecorder(recorderCanvasStream, options);
 
             recorder.addEventListener('dataavailable', (event) => {
                 if (event.data?.size) {
                     recorderChunks.push(event.data);
+                    recorderBytes += event.data.size;
+                    if (recorderBytes >= MAX_RECORDING_BYTES && recorder?.state !== 'inactive') {
+                        showRecorderToast('Bản ghi đã đạt 1 GB, đang dừng và lưu phần đã ghi');
+                        stopScreenRecording();
+                    }
                 }
             });
             recorder.addEventListener(
@@ -298,6 +326,7 @@
             // Ẩn nút trigger nổi trong suốt phiên ghi để không xuất hiện trong video.
             ctx.suspendFloatingOverlays?.();
             recorder.start(1000);
+            startingRecording = false;
             showRecorderBorder(region);
             showRecorderControl(region);
         };
@@ -316,7 +345,14 @@
         // lâu hơn ~5s sẽ mất). Thanh "đang chia sẻ" của trình duyệt cũng hiện trước khi chọn vùng, nên toạ
         // độ vùng khớp với khung hình ghi được.
         const startRecordRegionMode = async () => {
-            if (!ctx.isFeatureEnabled() || !canUseScreenRecorder() || recorder || requestingStream || regionCapture.isRegionModeActive()) {
+            if (
+                !ctx.isFeatureEnabled() ||
+                !canUseScreenRecorder() ||
+                recorder ||
+                startingRecording ||
+                requestingStream ||
+                regionCapture.isRegionModeActive()
+            ) {
                 return;
             }
             requestingStream = true;

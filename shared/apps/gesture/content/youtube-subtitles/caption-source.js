@@ -208,21 +208,36 @@
         },
         bindTrackCueChange(video, onChange) {
             const removers = [];
+            const attachedTracks = new Set();
+            const attachTrack = (track) => {
+                if (!track || attachedTracks.has(track) || typeof track.addEventListener !== 'function') return;
+                attachedTracks.add(track);
+                track.addEventListener('cuechange', onChange);
+                removers.push(() => track.removeEventListener?.('cuechange', onChange));
+            };
+            // Track thêm sau khi bind (addtrack) cũng cần cuechange như track có sẵn; dedupe mỗi track một lần.
+            const handleAddTrack = (event) => {
+                if (event?.track) attachTrack(event.track);
+                getSubtitleTracks(video).forEach(attachTrack);
+                onChange(event);
+            };
+            const handleChange = (event) => {
+                getSubtitleTracks(video).forEach(attachTrack);
+                onChange(event);
+            };
             if (typeof video?.textTracks?.addEventListener === 'function') {
-                video.textTracks.addEventListener('addtrack', onChange);
-                video.textTracks.addEventListener('change', onChange);
+                video.textTracks.addEventListener('addtrack', handleAddTrack);
+                video.textTracks.addEventListener('change', handleChange);
                 removers.push(() => {
-                    video.textTracks.removeEventListener('addtrack', onChange);
-                    video.textTracks.removeEventListener('change', onChange);
+                    video.textTracks.removeEventListener?.('addtrack', handleAddTrack);
+                    video.textTracks.removeEventListener?.('change', handleChange);
                 });
             }
-            getSubtitleTracks(video).forEach((track) => {
-                if (typeof track.addEventListener === 'function') {
-                    track.addEventListener('cuechange', onChange);
-                    removers.push(() => track.removeEventListener('cuechange', onChange));
-                }
-            });
-            return () => removers.forEach((remove) => remove());
+            getSubtitleTracks(video).forEach(attachTrack);
+            return () => {
+                attachedTracks.clear();
+                removers.forEach((remove) => remove());
+            };
         },
         getDisplayCaptionText(currentSource, previousSource, state, now = Date.now()) {
             const currentWords = normalizeCaptionWords(currentSource);

@@ -14,8 +14,21 @@
 
         // Gán value trực tiếp xoá undo stack (Ctrl+Z không hoàn tác được); insertText thì giữ lại.
         // execCommand tự bắn event input nên nhánh này không dispatch thêm.
-        if (document.execCommand && document.execCommand('insertText', false, safeText) && target.value === nextValue) {
-            return true;
+        if (document.execCommand) {
+            const inserted = document.execCommand('insertText', false, safeText);
+            if (inserted && target.value === nextValue) {
+                return true;
+            }
+            // execCommand reported success but the value differs: the page truncated the insert
+            // (maxlength cap reached). Accept that result as-is — a direct value set would bypass
+            // maxlength/page filters and destroy the undo stack execCommand just preserved (and
+            // would fire a second, synthetic input/change on top of the browser's own event).
+            // Direct-set fallback is kept for the other mismatch cases: execCommand unavailable
+            // (handled below), returning false, or leaving the value untouched (existing tests).
+            const maxLength = target.maxLength;
+            if (inserted && typeof maxLength === 'number' && maxLength >= 0 && (target.value?.length || 0) >= maxLength) {
+                return true;
+            }
         }
 
         target.value = nextValue;

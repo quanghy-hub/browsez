@@ -20,6 +20,33 @@
     };
     const isCurrentHostExcluded = () => ext.shared.config.isHostExcluded(state.config, location.hostname);
 
+    // Init/config failures used to be console-only, so a broken feature looked like "nothing
+    // happened". Surface them through the toast core (loaded before bootstrap, see
+    // scripts/build.js) and dispatch an event listeners/devtools can observe. Notification
+    // itself must never break activation, so both paths are guarded.
+    const notifyBootstrapError = (message, error) => {
+        try {
+            ext.shared.toastCore?.createToast?.(
+                message,
+                (globalThis.innerWidth || 400) / 2,
+                (globalThis.innerHeight || 300) / 2,
+                3500
+            );
+        } catch {
+            // Toast unavailable (test/minimal DOM): the CustomEvent below still fires.
+        }
+        try {
+            document?.dispatchEvent?.(
+                new CustomEvent('gesture-extension:error', {
+                    bubbles: true,
+                    detail: { message, error: error?.message || String(error || '') }
+                })
+            );
+        } catch {
+            // No DOM/CustomEvent in this environment; console.error at the call site remains.
+        }
+    };
+
     const getFeatureName = (feature, index) => {
         if (!feature || typeof feature !== 'object') {
             return `unknown-${index}`;
@@ -71,6 +98,7 @@
                 if (controller) controllers.push(controller);
             } catch (error) {
                 console.error(`[GestureExtension] Failed to initialize feature: ${featureName}`, error);
+                notifyBootstrapError('Gesture: không khởi tạo được một tính năng', error);
             }
         });
     };
@@ -110,6 +138,7 @@
         })
         .catch((error) => {
             console.error('[GestureExtension] Failed to load config', error);
+            notifyBootstrapError('Gesture: không tải được cấu hình, đang dùng mặc định', error);
             state.config = normalizeConfig();
             syncFeatureActivation();
         });

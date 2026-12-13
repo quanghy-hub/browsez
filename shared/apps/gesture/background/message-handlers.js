@@ -113,14 +113,18 @@
             }
         }
         // Lý do offline thất bại (nếu có) để truy vết lượt nào đã rơi online.
-        const offlineFailure = !translatedText ? offlineApi?.getLastFailure?.() : null;
+        // Đọc theo cặp đã phát hiện để không gán nhầm lỗi của cặp/tab khác.
+        const langPart = (value) => String(value || '').split(/[-_]/)[0].toLowerCase();
+        const offlinePairKey = detectedSource && targetLanguage ? `${langPart(detectedSource)}-${langPart(targetLanguage)}` : undefined;
+        const offlineFailure = !translatedText ? offlineApi?.getLastFailure?.(offlinePairKey) : null;
 
         if (!translatedText) {
             try {
                 const result = await registry.executeTranslate({
                     text,
                     targetLanguage,
-                    provider: payload?.provider || ''
+                    provider: payload?.provider || '',
+                    sourceLanguage: detectedSource || undefined
                 });
                 provider = result.provider;
                 translatedText = result.translatedText;
@@ -161,7 +165,8 @@
                 const retry = await registry.executeTranslate({
                     text,
                     targetLanguage: flipped,
-                    provider: payload?.provider || ''
+                    provider: payload?.provider || '',
+                    sourceLanguage: detectedSource || undefined
                 });
                 const retryText = String(retry?.translatedText || '').trim();
                 if (retryText && normalizeForCompare(retryText) !== normalizeForCompare(translatedText)) {

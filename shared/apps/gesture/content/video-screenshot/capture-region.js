@@ -22,6 +22,50 @@
                 requestAnimationFrame(() => requestAnimationFrame(resolve));
             });
 
+        // Mọi floating root của extension (không chỉ trigger chụp của module này): hiện trong lúc
+        // chụp sẽ dính vào ảnh. Selector lấy từ extension-ui-guard và các module floating khác;
+        // cố ý KHÔNG ẩn #fvp-wrapper vì nó bọc chính <video> cần chụp.
+        const FLOATING_UI_SELECTOR = [
+            '.gesture-floating-action-button',
+            '.gesture-video-screenshot-trigger',
+            '#gesture-quick-search-ui-host',
+            '.gesture-quick-search-bubble',
+            '.gesture-google-search-trigger',
+            '.gesture-google-search-panel',
+            '#fvp-container',
+            '#fvp-master-icon',
+            '#fvp-menu',
+            '#gesture-ext-pager',
+            '#gesture-youtube-subtitles-toggle',
+            '#gesture-youtube-subtitles-tts-toggle',
+            '.gesture-inline-translate-box',
+            '.gesture-inline-translate-selection-panel',
+            '.gesture-screen-record-border',
+            '.gesture-screen-record-control'
+        ].join(', ');
+
+        // visibility (không phải display) để không reflow trang trước khi chụp; lưu giá trị inline
+        // cũ để khôi phục đúng như trước.
+        const hideOtherFloatingUi = () => {
+            const hidden = [];
+            try {
+                document.querySelectorAll?.(FLOATING_UI_SELECTOR)?.forEach((element) => {
+                    if (!element?.style) return;
+                    hidden.push([element, element.style.visibility]);
+                    element.style.visibility = 'hidden';
+                });
+            } catch {
+                // Fake/minimal DOM without selector support: the own-trigger suspension still applies.
+            }
+            return hidden;
+        };
+
+        const restoreFloatingUi = (hidden = []) => {
+            hidden.forEach(([element, visibility]) => {
+                if (element?.style) element.style.visibility = visibility || '';
+            });
+        };
+
         const createImageFromUrl = (url) =>
             new Promise((resolve, reject) => {
                 const image = new Image();
@@ -81,6 +125,7 @@
             }
 
             // Ẩn UI nổi của extension trước khi chụp để không bị in vào ảnh.
+            const hiddenFloatingUi = hideOtherFloatingUi();
             ctx.suspendFloatingOverlays?.();
             try {
                 await waitForNextPaint();
@@ -120,6 +165,7 @@
 
                 fallbackDownload(url, filename);
             } finally {
+                restoreFloatingUi(hiddenFloatingUi);
                 ctx.restoreFloatingOverlays?.();
             }
         };

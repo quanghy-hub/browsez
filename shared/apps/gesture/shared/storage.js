@@ -58,7 +58,17 @@
         return normalizeConfig(result[STORAGE_KEY]);
     };
 
-    const saveConfig = async (config) => {
+    // Promise-chain lock: serializes every config write (including saveConfig's
+    // gestureSyncProfiles cache RMW) so concurrent popup/content saves cannot
+    // interleave read-modify-write cycles and overwrite each other.
+    let writeChain = Promise.resolve();
+    const enqueueWrite = (task) => {
+        const result = writeChain.then(task, task);
+        writeChain = result.catch(() => {});
+        return result;
+    };
+
+    const saveConfigUnlocked = async (config) => {
         const normalized = normalizeConfig(config);
         await setLocal({ [STORAGE_KEY]: normalized });
         try {
@@ -78,12 +88,16 @@
         return normalized;
     };
 
-    const updateConfig = async (updater) => {
+    const saveConfig = (config) => enqueueWrite(() => saveConfigUnlocked(config));
+
+    const updateConfigUnlocked = async (updater) => {
         const current = await getConfig();
         const draft = deepClone(current);
         const nextValue = typeof updater === 'function' ? updater(draft) : updater;
-        return saveConfig(nextValue || draft);
+        return saveConfigUnlocked(nextValue || draft);
     };
+
+    const updateConfig = (updater) => enqueueWrite(() => updateConfigUnlocked(updater));
 
     const saveVideoLayout = async (layout) => {
         if (!layout || typeof layout !== 'object') return;

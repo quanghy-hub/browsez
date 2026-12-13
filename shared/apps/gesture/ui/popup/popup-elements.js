@@ -18,8 +18,11 @@
         featureQuickSearchEnabled: safeGetElementById('feature-quick-search-enabled'),
         featureInlineTranslateEnabled: safeGetElementById('feature-inline-translate-enabled'),
         featureYoutubeSubtitlesEnabled: safeGetElementById('feature-youtube-subtitles-enabled'),
-        featureForumEnabled: safeGetElementById('feature-forum-enabled'),
-        forumScopeLabel: safeGetElementById('forum-scope'),
+        // Forum fields must stay null when the platform build has no Forum section
+        // (mobile): a dummy fallback would look like a real toggle and silently
+        // overwrite the synced desktop forum config on every save.
+        featureForumEnabled: document.getElementById('feature-forum-enabled'),
+        forumScopeLabel: document.getElementById('forum-scope'),
         apiTranslateProvider: safeGetElementById('api-translate-provider'),
         apiTranslateFallbackProvider: safeGetElementById('api-translate-fallback-provider'),
         apiTranslateApiKey: safeGetElementById('api-translate-api-key'),
@@ -30,11 +33,11 @@
         apiOcrFallbackApiKey: safeGetElementById('api-ocr-fallback-api-key'),
         videoFloatingBackgroundSeekHost: safeGetElementById('video-floating-background-seek-host'),
         videoFloatingBackgroundSeekBlocked: safeGetElementById('video-floating-background-seek-blocked'),
-        forumWide: safeGetElementById('forum-wide'),
-        forumMinWidth: safeGetElementById('forum-min-width'),
-        forumGap: safeGetElementById('forum-gap'),
-        forumFade: safeGetElementById('forum-fade'),
-        forumDelay: safeGetElementById('forum-delay'),
+        forumWide: document.getElementById('forum-wide'),
+        forumMinWidth: document.getElementById('forum-min-width'),
+        forumGap: document.getElementById('forum-gap'),
+        forumFade: document.getElementById('forum-fade'),
+        forumDelay: document.getElementById('forum-delay'),
         gLpEnabled: safeGetElementById('g-lp-enabled'),
         gLpMode: safeGetElementById('g-lp-mode'),
         gLpMs: safeGetElementById('g-lp-ms'),
@@ -66,7 +69,7 @@
         ext.ui.popupElements.forumGap,
         ext.ui.popupElements.forumFade,
         ext.ui.popupElements.forumDelay
-    ];
+    ].filter(Boolean);
 
     ext.ui.popupElements.unblockCopyCard = ext.ui.popupElements.featureUnblockCopyEnabled.closest('.card');
     ext.ui.popupElements.gesturesCard = ext.ui.popupElements.featureGesturesEnabled.closest('.card');

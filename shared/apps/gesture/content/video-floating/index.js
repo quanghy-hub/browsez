@@ -41,6 +41,11 @@
                 }
                 cleanupSwipeSeek?.();
                 cleanupWheelKeyboardSeek?.();
+                try {
+                    ext.videoFloating.interactions.destroySeekNoticeUI?.();
+                } catch {
+                    // Notice teardown is best-effort during destroy.
+                }
                 controller?.destroy?.();
                 controller = null;
                 window.__gestureVideoFloatingController = null;

@@ -4,6 +4,23 @@
 
     const INLINE_DISPLAYS = new Set(['inline', 'inline-block', 'contents']);
 
+    // Chỉ gửi cookie kèm request same-origin; URL do trang cung cấp ở cross-origin thì không kèm credential (tránh CSRF-GET).
+    const credentialsForUrl = (rawUrl) => {
+        try {
+            const locationRef = window.location;
+            const pageOrigin =
+                locationRef?.origin && locationRef.origin !== 'null'
+                    ? locationRef.origin
+                    : locationRef?.href
+                      ? new URL(locationRef.href).origin
+                      : null;
+            if (!pageOrigin) return 'omit';
+            return new URL(rawUrl, locationRef?.href).origin === pageOrigin ? 'include' : 'omit';
+        } catch {
+            return 'omit';
+        }
+    };
+
     // Khối đoạn văn chứa vùng chọn: box chèn sau thẻ inline (<a>, <b>, <span>) sẽ làm vỡ đoạn.
     const findTranslateBlock = (targetNode) => {
         const detected = ext.inlineTranslate?.textBlockDetector?.getTextBlock?.(targetNode)?.node;
@@ -36,7 +53,12 @@
             suppressSelectionFor(selectionSnapshot?.key || getCurrentSelectionKey() || '');
             clearActiveSelection();
             hideAllBubbles();
-            const result = await tabActions.openTab(url, 'fg');
+            let result;
+            try {
+                result = await tabActions.openTab(url, 'fg');
+            } catch {
+                result = null;
+            }
             if (!result?.ok) {
                 window.open(url, '_blank', 'noopener');
             }
@@ -73,7 +95,7 @@
             // blob: là same-origin nên attribute `download` được tôn trọng,
             // khác với URL gốc cross-origin mà Chromium bỏ qua.
             try {
-                const response = await fetch(url, { credentials: 'include', cache: 'force-cache' });
+                const response = await fetch(url, { credentials: credentialsForUrl(url), cache: 'force-cache' });
                 if (!response.ok) {
                     throw new Error(`Image request failed: ${response.status}`);
                 }
@@ -181,7 +203,10 @@
 
             const copyFromUrl = async (imageUrl) => {
                 const isDataUrl = String(imageUrl || '').startsWith('data:');
-                const response = await fetch(imageUrl, isDataUrl ? undefined : { credentials: 'include', cache: 'force-cache' });
+                const response = await fetch(
+                    imageUrl,
+                    isDataUrl ? undefined : { credentials: credentialsForUrl(imageUrl), cache: 'force-cache' }
+                );
                 if (!response.ok) {
                     throw new Error(`Image request failed: ${response.status}`);
                 }

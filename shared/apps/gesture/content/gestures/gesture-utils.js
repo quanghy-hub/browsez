@@ -48,9 +48,21 @@
     const SUPPRESS_MS = 300;
 
     const openTab = async (url, mode, context, suppress) => {
-        const response = await context.tabActions.openTab(url, mode);
+        // Suppress BEFORE the await so a slow/rejected open cannot leak the browser's
+        // synthetic click to the page; suppress again afterwards to cover the whole window.
+        suppress(SUPPRESS_MS);
+        let response;
+        try {
+            response = await context.tabActions.openTab(url, mode);
+        } catch {
+            response = null;
+        }
         if (!response?.ok) {
-            window.open(url, '_blank', mode === 'fg' ? '' : 'noopener');
+            try {
+                window.open(url, '_blank', mode === 'fg' ? '' : 'noopener');
+            } catch {
+                // Trình duyệt chặn popup: bỏ qua — suppress phía trên đã chặn click rò.
+            }
         }
         suppress(SUPPRESS_MS);
     };

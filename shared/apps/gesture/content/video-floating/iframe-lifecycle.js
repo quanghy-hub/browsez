@@ -132,6 +132,13 @@
             videoCollection.updateVideoOrderUI(null);
             updatePlaybackOverlayUI?.();
             ctx.iframeStatePollTimer = setInterval(() => {
+                if (!iframe.isConnected) {
+                    // Frame was removed from the document: stop polling a dead iframe and run the
+                    // existing restore cleanup (which clears this interval).
+                    if (ctx.floatedIframe === iframe) restoreFloatedIframe();
+                    else clearInterval(ctx.iframeStatePollTimer);
+                    return;
+                }
                 if (!document.hidden) postToFloatedIframe({ command: 'get-state' });
             }, STATE_HEARTBEAT_MS);
         };

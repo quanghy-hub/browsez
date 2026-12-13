@@ -89,9 +89,9 @@
     };
 
     const normalizeConfig = (rawConfig) => {
-        if (rawConfig && rawConfig._isNormalized) {
-            return rawConfig;
-        }
+        // No _isNormalized bypass: the flag can ride along on a partial cloud-merged
+        // config missing subkeys, and skipping defaults/clamps then breaks deep
+        // access. Normalization is idempotent, so always run it in full.
         const merged = mergeObjects(DEFAULT_CONFIG, rawConfig || {});
         const config = deepClone(merged);
 

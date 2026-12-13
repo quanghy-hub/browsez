@@ -6,8 +6,10 @@
  * - Nguồn model chính thức của Firefox Translations (GCS công khai), engine từ
  *   release browsermt/bergamot-translator v0.4.5.
  * - Hỗ trợ cặp: en→vi (ưu tiên). Vi→en và cặp khác rơi về online.
- * - Mọi file tải về đều pin sha256 (engine là code thực thi → kiểm lại mỗi lần
- *   SW khởi động; sai thì xoá để tải lại).
+ * - Mọi file tải về đều pin sha256. Engine (code thực thi) được kiểm hash mỗi
+ *   lần SW khởi động trong isReady(); model/lex/vocab chỉ kiểm tồn tại ở đó và
+ *   được kiểm sha256 một lần mỗi cặp mỗi vòng đời SW trong ensureModelLoaded()
+ *   (verifyInstalledPins) trước khi nạp; sai thì xoá file của cặp đó để tải lại.
  */
 (() => {
     const ext = globalThis.GestureExtension;
@@ -94,16 +96,43 @@
     let state = { status: 'idle', step: 0, totalSteps: TOTAL_STEPS, label: '', error: '' };
     let readyCache = null;
     let downloadChain = null;
+    // Token hủy tải: removeModel() tăng token này để vòng tải đang bay dừng lại
+    // thay vì ghi đè file vừa xoá rồi nạp sẵn model đã bị xoá.
+    let downloadGeneration = 0;
+    // Cặp đã qua kiểm sha256 model/lex/vocab trong vòng đời SW này (một lần/cặp).
+    const verifiedPairs = new Set();
 
     // Lý do lượt dịch offline gần nhất thất bại (trước đây mọi lỗi đều bị nuốt
-    // thành null nên không truy được vì sao lượt đó rơi xuống online).
+    // thành null nên không truy được vì sao lượt đó rơi xuống online). Lỗi ghi
+    // theo cặp để lượt dịch của cặp/tab khác không bị gán nhầm lý do.
     let lastFailure = null;
-    function recordFailure(reason, detail) {
-        lastFailure = {
+    const failuresByPair = new Map();
+    function recordFailure(reason, detail, pairKey) {
+        const failure = {
             reason,
             message: detail instanceof Error ? detail.message : String(detail || ''),
-            at: Date.now()
+            at: Date.now(),
+            ...(pairKey ? { pairKey } : {})
         };
+        lastFailure = failure;
+        if (pairKey) {
+            failuresByPair.set(pairKey, failure);
+        }
+        return failure;
+    }
+    function clearFailure(pairKey) {
+        if (pairKey) {
+            failuresByPair.delete(pairKey);
+        }
+        if (!pairKey || lastFailure?.pairKey === pairKey) {
+            lastFailure = pairKey ? ([...failuresByPair.values()].sort((a, b) => b.at - a.at)[0] ?? null) : null;
+        }
+    }
+    function getLastFailure(pairKey) {
+        if (pairKey) {
+            return failuresByPair.get(pairKey) ?? null;
+        }
+        return lastFailure;
     }
 
     // Lệnh load đang bay tới engine theo từng cặp — gộp các lượt gọi trùng lặp
@@ -138,7 +167,9 @@
 
     const persistState = async () => {
         await chrome.storage.local.set({ [STATE_KEY]: state });
-        broadcastState();
+        // Chờ thông báo xong: SW có thể ngủ ngay sau khi setState trả về, và
+        // broadcast chưa gửi thì popup giữ trạng thái cũ gây hiểu lầm.
+        await broadcastState().catch(() => {});
     };
 
     const setState = async (patch) => {
@@ -160,6 +191,32 @@
         }
         const bytes = typeof stored === 'string' ? new TextEncoder().encode(stored) : stored;
         return (await sha256Hex(bytes)) === item.sha256;
+    }
+
+    // Kiểm sha256 của model/lex/vocab đã cài theo pin — isReady() chỉ kiểm
+    // tồn tại (rẻ) cho các file này. Chạy một lần mỗi cặp mỗi vòng đời SW;
+    // sai pin thì ghi 'model-corrupt', xoá file của cặp và ném lỗi để caller
+    // rơi vào đường 'load-failed' sẵn có.
+    async function verifyInstalledPins(pairKey) {
+        if (verifiedPairs.has(pairKey)) {
+            return true;
+        }
+        const pair = PAIRS[pairKey];
+        if (!pair) {
+            throw new Error(`Cặp offline không hỗ trợ: ${pairKey}`);
+        }
+        const keys = [`${pairKey}:model`, `${pairKey}:lex`, `${pairKey}:vocab`];
+        const items = DOWNLOAD_PLAN.filter((item) => keys.includes(item.key));
+        for (const item of items) {
+            if (!(await storedMatchesPin(item, await idbGet(item.key)))) {
+                recordFailure('model-corrupt', item.key, pairKey);
+                await Promise.all(keys.map((key) => idbDelete(key).catch(() => {})));
+                readyCache = null;
+                throw new Error(`Model offline hỏng (sai sha256): ${item.key}`);
+            }
+        }
+        verifiedPairs.add(pairKey);
+        return true;
     }
 
     // ---- Host dự phòng cho MOBILE (Kiwi/Chromium Android) -------------------
@@ -229,12 +286,17 @@
         const input = new self.Module.VectorString();
         const options = new self.Module.VectorResponseOptions();
         input.push_back(String(text || ''));
+        let results = null;
         try {
-            const results = swService.translate(model, input, options);
+            results = swService.translate(model, input, options);
             const out = results.size() > 0 ? String(results.get(0).getTranslatedText() || '') : '';
-            results.delete();
             return out.trim();
         } finally {
+            try {
+                results?.delete();
+            } catch {
+                // Giải phóng lần hai có thể ném; không nuốt kết quả/lỗi gốc.
+            }
             input.delete();
             options.delete();
         }
@@ -301,6 +363,7 @@
     // tiên vì vậy không phải trả chi phí nạp lạnh. Chỉ chạy khi đã bật +
     // model sẵn sàng; thất bại thì ghi lastFailure chứ không ném ra ngoài.
     async function ensureModelLoaded(pairKey) {
+        await verifyInstalledPins(pairKey);
         if (typeof chrome.offscreen?.createDocument === 'function') {
             await ensureOffscreen();
             let pending = loadInFlight.get(pairKey);
@@ -328,16 +391,18 @@
     }
 
     async function prewarm() {
+        let currentPairKey = null;
         try {
             if (!(await isEnabled()) || !(await isReady())) {
                 return false;
             }
             for (const pairKey of Object.keys(PAIRS)) {
+                currentPairKey = pairKey;
                 await ensureModelLoaded(pairKey);
             }
             return true;
         } catch (error) {
-            recordFailure('load-failed', error);
+            recordFailure('load-failed', error, currentPairKey);
             return false;
         }
     }
@@ -347,6 +412,8 @@
             return { ok: false, error: 'Đang tải' };
         }
         downloadChain = (async () => {
+            const generation = downloadGeneration;
+            const cancelled = () => ({ ok: false, error: 'Đã huỷ tải offline' });
             try {
                 await setState({ status: 'downloading', step: 0, totalSteps: TOTAL_STEPS, label: '', error: '' });
                 for (let index = 0; index < DOWNLOAD_PLAN.length; index += 1) {
@@ -361,8 +428,17 @@
                         throw new Error(`Checksum sai cho ${item.label}`);
                     }
                     await idbPut(item.key, item.isText ? new TextDecoder().decode(raw) : raw);
+                    // removeModel() đã tăng token trong lúc tải: dừng lặng lẽ,
+                    // không đặt ready/prewarm cho model đang bị xoá.
+                    if (generation !== downloadGeneration) {
+                        return cancelled();
+                    }
+                }
+                if (generation !== downloadGeneration) {
+                    return cancelled();
                 }
                 readyCache = null;
+                verifiedPairs.clear();
                 swModels.clear();
                 swLoadPromises.clear();
                 await setState({ status: 'ready', step: TOTAL_STEPS, label: 'Đã sẵn sàng', error: '' });
@@ -380,8 +456,20 @@
     }
 
     async function removeModel() {
+        // Huỷ lượt tải đang bay trước: tăng token để vòng tải dừng sau file
+        // vừa ghi, rồi chờ nó kết thúc mới xoá — tránh file bị ghi lại sau xoá.
+        downloadGeneration += 1;
+        if (downloadChain) {
+            try {
+                await downloadChain;
+            } catch {
+                // Lượt tải đã tự ghi trạng thái lỗi; xoá vẫn phải tiếp tục.
+            }
+        }
         await Promise.all([...TRANSLATE_REQUIRED_KEYS, ...LEGACY_KEYS].map((key) => idbDelete(key)));
         readyCache = null;
+        verifiedPairs.clear();
+        loadInFlight.clear();
         swModels.clear();
         swLoadPromises.clear();
         // Giải phóng WASM Bergamot đang nằm trong offscreen.
@@ -391,14 +479,17 @@
     }
 
     async function tryTranslate({ text, sourceLanguage, targetLanguage, budgetMs }) {
+        const pairKey = resolvePair(sourceLanguage, targetLanguage);
+        const srcKey = normalizeLang(sourceLanguage);
+        const trgKey = normalizeLang(targetLanguage);
+        const failurePairKey = pairKey || (srcKey && trgKey ? `${srcKey}-${trgKey}` : null);
         try {
-            const pairKey = resolvePair(sourceLanguage, targetLanguage);
             if (!text || !pairKey) {
-                recordFailure('pair-unsupported', `${sourceLanguage || '?'}→${targetLanguage || '?'}`);
+                recordFailure('pair-unsupported', `${sourceLanguage || '?'}→${targetLanguage || '?'}`, failurePairKey);
                 return null;
             }
             if (!(await isReady())) {
-                recordFailure('not-ready');
+                recordFailure('not-ready', '', pairKey);
                 return null;
             }
 
@@ -410,7 +501,7 @@
             try {
                 await ensureModelLoaded(pairKey);
             } catch (error) {
-                recordFailure('load-failed', error);
+                recordFailure('load-failed', error, pairKey);
                 return null;
             }
 
@@ -444,13 +535,13 @@
             }
 
             if (!result) {
-                recordFailure(failure?.reason || 'empty-result', failure?.message);
+                recordFailure(failure?.reason || 'empty-result', failure?.message, pairKey);
                 return null;
             }
-            lastFailure = null;
+            clearFailure(pairKey);
             return result;
         } catch (error) {
-            recordFailure('engine-error', error);
+            recordFailure('engine-error', error, failurePairKey);
             return null;
         }
     }
@@ -460,7 +551,7 @@
         isReady,
         isPairSupported,
         getStatus,
-        getLastFailure: () => lastFailure,
+        getLastFailure,
         prewarm,
         startDownload,
         removeModel,

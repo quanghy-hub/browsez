@@ -19,13 +19,21 @@
     // until the loader is restarted at the new position. Both are handled here: set the position,
     // restart segment loading there, then confirm the position held.
     const applySeek = (payload) => {
+        // Strict shape (defense in depth; the bridge receiver validates too): payload must be a
+        // non-array object carrying a finite-number `time` (>= 0) and/or finite-number `ratio`.
+        // String/NaN/Infinity/malformed seeks are ignored rather than coerced. Out-of-range
+        // positions are still clamped to the duration below.
+        if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return;
+        const hasTime = payload.time !== undefined;
+        const hasRatio = payload.ratio !== undefined;
+        if (!hasTime && !hasRatio) return;
+        if (hasTime && (typeof payload.time !== 'number' || !Number.isFinite(payload.time) || payload.time < 0)) return;
+        if (hasRatio && (typeof payload.ratio !== 'number' || !Number.isFinite(payload.ratio))) return;
         const media = resolveSeekMedia();
         if (!media || typeof media.currentTime !== 'number') return;
         const duration = Number.isFinite(media.duration) && media.duration > 0 ? media.duration : 0;
         if (duration <= 0) return;
-        const ratio = Number(payload && payload.ratio);
-        const absolute = Number(payload && payload.time);
-        const requested = Number.isFinite(absolute) && absolute >= 0 ? absolute : (Number.isFinite(ratio) ? ratio : 0) * duration;
+        const requested = hasTime ? payload.time : payload.ratio * duration;
         const target = clampSeekTime(requested, duration - 0.15);
         const hls = window.hlsInstance || null;
         try {

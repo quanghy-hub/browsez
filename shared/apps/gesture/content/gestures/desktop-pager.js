@@ -17,10 +17,19 @@
         return (text) => text.includes(keyword);
     };
 
+    const isHttpHref = (href) => {
+        try {
+            const protocol = new URL(href).protocol;
+            return protocol === 'http:' || protocol === 'https:';
+        } catch {
+            return false;
+        }
+    };
+
     const findLink = (keywords, relType) => {
         if (relType) {
             const rel = document.querySelector(`a[rel="${relType}"], link[rel="${relType}"]`);
-            if (rel?.href) return rel.href;
+            if (rel?.href && isHttpHref(rel.href)) return rel.href;
         }
 
         const matchers = keywords.map(toMatcher);
@@ -29,7 +38,7 @@
             // Link dài (đoạn văn, tiêu đề bài) thường không phải nút điều hướng trang.
             if (text.length > 40) continue;
             const lower = text.toLowerCase();
-            if (matchers.some((matches) => matches(lower))) return anchor.href;
+            if (matchers.some((matches) => matches(lower)) && isHttpHref(anchor.href)) return anchor.href;
         }
 
         return null;
@@ -88,9 +97,12 @@
     };
 
     const goPage = (dir, hops = 1, isMax = false) => {
+        const navigate = (href) => {
+            if (href && isHttpHref(href)) location.href = href;
+        };
         if (isMax) {
             const href = findLink(dir > 0 ? ['last', 'cuối', '末'] : ['first', 'đầu', '首'], dir > 0 ? 'last' : 'first');
-            if (href) location.href = href;
+            navigate(href);
             return;
         }
 
@@ -100,14 +112,14 @@
         );
         if (!href) return;
         if (hops <= 1) {
-            location.href = href;
+            navigate(href);
             return;
         }
 
         try {
-            location.href = buildHoppedHref(location.href, href, dir, hops) || href;
+            navigate(buildHoppedHref(location.href, href, dir, hops) || href);
         } catch {
-            location.href = href;
+            navigate(href);
         }
     };
 

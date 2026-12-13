@@ -265,7 +265,8 @@
                     renderQueued = false;
                     try {
                         doRenderCurrentCaption();
-                    } catch {
+                    } catch (error) {
+                        console.warn('[gesture-captions] caption render failed:', error);
                         // Bỏ qua lỗi tạm thời khi trích xuất, giữ container hiện tại.
                     }
                 } while (renderQueued);

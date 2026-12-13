@@ -14,7 +14,34 @@
         const { getSettings, dom, hideEditableSelectionPanelRef, getEditableSelectionState } = deps;
         const translator = inlineTranslate.createTranslator({ maxSize: 120 });
 
-        const isVietnameseSelection = (text) => VIETNAMESE_CHAR_PATTERN.test(String(text || ''));
+        // Một ký tự có dấu đơn lẻ ('café', 'Pokémon') chưa đủ bằng chứng tiếng Việt để ép đích 'en':
+        // cần từ mang dấu riêng của tiếng Việt (đ/ơ/ư/ạ…), stopword tiếng Việt có dấu,
+        // isMostlyVietnamese khi helper có sẵn, hoặc ≥2 ký tự có dấu thuộc ≥2 từ khác nhau.
+        const VIETNAMESE_DISTINCT_PATTERN = /[đăơưạảặẳẵằắậẩẫầấẹẻẽệểễềếịỉĩọỏộổỗồốợởỡờớụủũựửữừứỳỵỷỹ]/iu;
+        const VIETNAMESE_ACCENTED_GLOBAL = /[àáảãạăằắẳẵặâầấẩẫậđèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵ]/giu;
+        const VIETNAMESE_STOPWORDS = new Set(
+            'tôi bạn chào không được là có và của người này đó thì mà sẽ đã đang hơn với cho từ một các những khi'.split(' ')
+        );
+        const isVietnameseSelection = (text) => {
+            const value = String(text || '');
+            if (!VIETNAMESE_CHAR_PATTERN.test(value)) return false;
+            if (ext.shared.langDetect?.isMostlyVietnamese?.(value)) return true;
+            const words = (value.match(/\p{L}+/gu) || []).map((word) => word.toLowerCase());
+            if (words.some((word) => VIETNAMESE_DISTINCT_PATTERN.test(word))) return true;
+            if (words.some((word) => VIETNAMESE_STOPWORDS.has(word))) return true;
+            const accentedChars = value.match(VIETNAMESE_ACCENTED_GLOBAL) || [];
+            const accentedWords = words.filter((word) => VIETNAMESE_CHAR_PATTERN.test(word)).length;
+            return accentedChars.length >= 2 && accentedWords >= 2;
+        };
+        let activeController = null;
+        const abortActiveTranslation = () => {
+            try {
+                activeController?.abort();
+            } catch {
+                // AbortController của môi trường khác
+            }
+            activeController = null;
+        };
         const translateOptions = () => ({ provider: getSettings().provider, targetLanguage: 'en' });
         const isSameSnapshot = (left, right) =>
             !!left && !!right && left.target === right.target && left.key === right.key && left.text === right.text;
@@ -23,6 +50,7 @@
             const state = getEditableSelectionState();
             if (invalidateRequest) {
                 state.editableSelectionRequestId += 1;
+                abortActiveTranslation();
             }
             state.snapshot = null;
             state.translatedText = '';
@@ -78,13 +106,19 @@
             if (!snapshot) return;
             const sourceText = String(snapshot.text || '').trim();
             const requestId = ++state.editableSelectionRequestId;
+            abortActiveTranslation();
+            const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            activeController = controller;
             Object.assign(state, { loading: true, translatedText: '', error: '' });
             render();
 
             let translatedText = '';
             let error = '';
             try {
-                translatedText = await translator.translate(sourceText, translateOptions());
+                translatedText = await translator.translate(sourceText, {
+                    ...translateOptions(),
+                    ...(controller ? { signal: controller.signal } : {})
+                });
             } catch (translateError) {
                 error = String(translateError?.message || 'Lỗi dịch tạm thời');
             }

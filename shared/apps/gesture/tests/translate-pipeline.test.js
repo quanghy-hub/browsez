@@ -10,6 +10,29 @@ const ROOT = path.resolve(__dirname, '..');
 // Hash pin của engine Bergamot (khớp background/offline-translation.js)
 const GLUE_SHA256 = 'c119d3af0995aae1747c904f8db8e49447144330e4c7bf0ace410a6a0e22edf0';
 const WASM_SHA256 = '492c78592c29362ba27c22e5bf1a6a1e70af46341af4089dcffdf99cee1527dc';
+const MODEL_SHA256 = '04fa6044593a404c2aa02b3096f203880852df6f8f41e5eb966ed9f2b4366737';
+const LEX_SHA256 = '18116817fcd3d24dcdfd97cb57e9e60472800dae3b8a007f6f36d61d645f699c';
+const VOCAB_SHA256 = '76daa9a49e393e50c865c889290e4dc36e9453e5e1ec9df7b9f3bc39ea782537';
+
+// Stub "model sẵn sàng": mỗi file IDB một marker riêng để sha256Hex giả lập trả
+// đúng pin của file đó — verifyInstalledPins kiểm cả model/lex/vocab, không chỉ engine.
+const readyIdbGet = async (key) => {
+    if (key === 'engine.glue') return 'glue';
+    if (key === 'engine.wasm') return new Uint8Array([7]);
+    if (key.endsWith(':model')) return new Uint8Array([1]);
+    if (key.endsWith(':lex')) return new Uint8Array([2]);
+    if (key.endsWith(':vocab')) return new Uint8Array([3]);
+    return new Uint8Array([1]);
+};
+const readySha256Hex = async (bytes) => {
+    if (typeof bytes === 'string') return GLUE_SHA256;
+    const first = bytes && bytes[0];
+    if (first === 1) return MODEL_SHA256;
+    if (first === 2) return LEX_SHA256;
+    if (first === 3) return VOCAB_SHA256;
+    if (first === 7) return WASM_SHA256;
+    return GLUE_SHA256;
+};
 
 const loadScripts = (relativePaths, { globals = {}, shared = {} } = {}) => {
     const ext = { background: {}, shared };
@@ -203,8 +226,8 @@ module.exports = async ({ runTest, assert }) => {
         const offline = loadOfflineTranslation({
             store: {
                 // Engine pass kiểm hash pin: glue (chuỗi 4 byte) và wasm (1 byte)
-                idbGet: async (key) => (key === 'engine.glue' ? 'glue' : new Uint8Array([1])),
-                sha256Hex: async (bytes) => (bytes.length === 1 ? WASM_SHA256 : GLUE_SHA256),
+                idbGet: readyIdbGet,
+                sha256Hex: readySha256Hex,
                 sendToEngine: async (type) => {
                     if (type === 'offline-engine/load') {
                         return { ok: true };
@@ -223,8 +246,8 @@ module.exports = async ({ runTest, assert }) => {
     await runTest('offline: nạp engine nằm ngoài ngân sách dịch, budget nhỏ vẫn dịch được', async () => {
         const offline = loadOfflineTranslation({
             store: {
-                idbGet: async (key) => (key === 'engine.glue' ? 'glue' : new Uint8Array([1])),
-                sha256Hex: async (bytes) => (bytes.length === 1 ? WASM_SHA256 : GLUE_SHA256),
+                idbGet: readyIdbGet,
+                sha256Hex: readySha256Hex,
                 sendToEngine: async (type) => {
                     if (type === 'offline-engine/load') {
                         await new Promise((resolve) => setTimeout(resolve, 600));
@@ -243,8 +266,8 @@ module.exports = async ({ runTest, assert }) => {
     await runTest('offline: lỗi nạp engine và chưa sẵn sàng được ghi lại lý do thay vì nuốt im lặng', async () => {
         const failing = loadOfflineTranslation({
             store: {
-                idbGet: async (key) => (key === 'engine.glue' ? 'glue' : new Uint8Array([1])),
-                sha256Hex: async (bytes) => (bytes.length === 1 ? WASM_SHA256 : GLUE_SHA256),
+                idbGet: readyIdbGet,
+                sha256Hex: readySha256Hex,
                 sendToEngine: async (type) => {
                     if (type === 'offline-engine/load') {
                         throw new Error('engine sập');
@@ -266,8 +289,8 @@ module.exports = async ({ runTest, assert }) => {
 
     await runTest('offline: prewarm chỉ nạp engine khi offline bật và model sẵn sàng', async () => {
         const readyStore = (calls) => ({
-            idbGet: async (key) => (key === 'engine.glue' ? 'glue' : new Uint8Array([1])),
-            sha256Hex: async (bytes) => (bytes.length === 1 ? WASM_SHA256 : GLUE_SHA256),
+            idbGet: readyIdbGet,
+            sha256Hex: readySha256Hex,
             sendToEngine: async (type) => {
                 calls.push(type);
                 return { ok: true, text: 'Xin chào' };

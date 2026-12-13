@@ -66,15 +66,19 @@
             const patches = collectFields(fieldMap, fieldMapElements);
             applyPatches(nextScoped, patches);
 
-            nextScoped.apiServices.translate.providers[els.apiTranslateProvider.value].enabled = true;
-            nextScoped.apiServices.translate.providers[els.apiTranslateProvider.value].apiKey = els.apiTranslateApiKey.value.trim();
+            if (nextScoped.apiServices.translate.providers[els.apiTranslateProvider.value]) {
+                nextScoped.apiServices.translate.providers[els.apiTranslateProvider.value].enabled = true;
+                nextScoped.apiServices.translate.providers[els.apiTranslateProvider.value].apiKey = els.apiTranslateApiKey.value.trim();
+            }
             if (nextScoped.apiServices.translate.providers[els.apiTranslateFallbackProvider.value]) {
                 nextScoped.apiServices.translate.providers[els.apiTranslateFallbackProvider.value].enabled = true;
                 nextScoped.apiServices.translate.providers[els.apiTranslateFallbackProvider.value].apiKey =
                     els.apiTranslateFallbackApiKey.value.trim();
             }
-            nextScoped.apiServices.ocr.providers[els.apiOcrProvider.value].enabled = true;
-            nextScoped.apiServices.ocr.providers[els.apiOcrProvider.value].apiKey = els.apiOcrApiKey.value.trim();
+            if (nextScoped.apiServices.ocr.providers[els.apiOcrProvider.value]) {
+                nextScoped.apiServices.ocr.providers[els.apiOcrProvider.value].enabled = true;
+                nextScoped.apiServices.ocr.providers[els.apiOcrProvider.value].apiKey = els.apiOcrApiKey.value.trim();
+            }
             if (nextScoped.apiServices.ocr.providers[els.apiOcrFallbackProvider.value]) {
                 nextScoped.apiServices.ocr.providers[els.apiOcrFallbackProvider.value].enabled = true;
                 nextScoped.apiServices.ocr.providers[els.apiOcrFallbackProvider.value].apiKey = els.apiOcrFallbackApiKey.value.trim();
@@ -87,7 +91,12 @@
             );
 
             let normalized = nextScoped;
-            if (activeHost && els.featureForumEnabled) {
+            // Only a real <input> counts: on mobile the element is absent (null) and a
+            // fallback dummy (tagName 'DIV') must never write enabled:false for the host.
+            const hasRealForumToggle =
+                !!els.featureForumEnabled &&
+                (typeof els.featureForumEnabled.tagName !== 'string' || els.featureForumEnabled.tagName.toUpperCase() === 'INPUT');
+            if (activeHost && hasRealForumToggle) {
                 normalized = updateForumHostConfig(nextScoped, activeHost, {
                     enabled: els.featureForumEnabled.checked,
                     wide: els.forumWide.checked,

@@ -13,6 +13,9 @@
     inlineTranslate.createTranslator = ({ maxSize = 500, ttlMs = CACHE_TTL_MS } = {}) => {
         const cache = createMemoryCache({ maxSize });
         const inFlight = new Map();
+        const controllers = new Map();
+        // Tăng mỗi lần clear(): finally của request cũ không được xoá inFlight của request mới.
+        let generation = 0;
         const keyOf = (source, { provider = '', targetLanguage = '' }) => `${provider}|${targetLanguage}|${source}`;
 
         const peek = (text, options = {}) => {
@@ -27,19 +30,42 @@
             if (cached) return Promise.resolve(cached);
             const key = keyOf(source, options);
             if (inFlight.has(key)) return inFlight.get(key);
-            const request = translateDetailed(source, {
+
+            const requestGeneration = generation;
+            const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            const callerSignal = options.signal;
+            const onCallerAbort = () => controller?.abort(callerSignal?.reason);
+            if (callerSignal?.aborted) controller?.abort(callerSignal.reason);
+            else if (callerSignal && controller) callerSignal.addEventListener?.('abort', onCallerAbort, { once: true });
+            if (controller) controllers.set(key, controller);
+
+            let request;
+            request = translateDetailed(source, {
                 provider: options.provider || '',
                 targetLanguage: options.targetLanguage || '',
                 cleanResult: true,
-                offlineBudgetMs: OFFLINE_BUDGET_MS
+                offlineBudgetMs: OFFLINE_BUDGET_MS,
+                ...(controller ? { signal: controller.signal } : {})
             })
                 .then((result) => {
                     const translated = String(result?.translatedText || '').trim();
                     if (!translated) throw new Error(result?.error || 'Không có nội dung dịch trả về');
-                    cache.set(key, { result: translated, ts: Date.now() });
+                    // Kết quả trùng hệt văn bản gốc (tên riêng…) không giữ 30 phút trong cache:
+                    // lần sau vẫn phải hỏi lại provider/cooldown có thể đã đổi.
+                    // Request bị clear/huỷ giữa chừng cũng không được ghi đè cache mới.
+                    if (translated !== source && requestGeneration === generation && !controller?.signal?.aborted) {
+                        cache.set(key, { result: translated, ts: Date.now() });
+                    }
                     return translated;
                 })
-                .finally(() => inFlight.delete(key));
+                .finally(() => {
+                    callerSignal?.removeEventListener?.('abort', onCallerAbort);
+                    // Chỉ xoá đúng entry của chính request này — entry mới cùng key (sau clear) giữ nguyên.
+                    if (inFlight.get(key) === request && requestGeneration === generation) {
+                        inFlight.delete(key);
+                        controllers.delete(key);
+                    }
+                });
             inFlight.set(key, request);
             return request;
         };
@@ -48,7 +74,16 @@
             peek,
             translate,
             clear() {
+                generation += 1;
                 cache.clear();
+                for (const controller of controllers.values()) {
+                    try {
+                        controller.abort();
+                    } catch {
+                        // AbortController của môi trường khác
+                    }
+                }
+                controllers.clear();
                 inFlight.clear();
             }
         };
@@ -57,7 +92,8 @@
     inlineTranslate.createActions = ({ getSettings }) => {
         const translator = inlineTranslate.createTranslator({ maxSize: 1000 });
         return {
-            translateText: (text) => translator.translate(text, { provider: getSettings().provider }),
+            translateText: (text, options = {}) =>
+                translator.translate(text, { provider: getSettings().provider, ...options }),
             clearCache: () => translator.clear()
         };
     };

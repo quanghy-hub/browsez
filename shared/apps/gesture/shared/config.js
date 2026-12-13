@@ -51,18 +51,34 @@
     );
     const getForumConfig = (config, host) => {
         const normalized = normalizeConfig(config);
+        const normalizedHost = normalizeHost(host);
+        const hosts = normalized.forum.hosts || {};
+        // Normalized key wins; fall back to a legacy raw-host key (matched by
+        // normalizing stored keys too) for migration.
+        let hostEntry = (normalizedHost && hosts[normalizedHost]) || null;
+        if (!hostEntry && normalizedHost) {
+            hostEntry = Object.entries(hosts).find(([key]) => normalizeHost(key) === normalizedHost)?.[1] || null;
+        }
+        if (!hostEntry && host) hostEntry = hosts[host] || null;
+        hostEntry = hostEntry || {};
         return {
             ...normalized.forum.defaults,
-            ...(host ? normalized.forum.hosts[host] || {} : {})
+            ...hostEntry
         };
     };
 
     const updateForumHostConfig = (config, host, patch) => {
         const next = deepClone(normalizeConfig(config));
-        next.forum.hosts[host] = {
+        const key = normalizeHost(host) || host;
+        if (!key) return next;
+        next.forum.hosts[key] = {
             ...getForumConfig(next, host),
             ...(patch || {})
         };
+        // Drop legacy raw-host duplicates once migrated to the normalized key.
+        for (const existingKey of Object.keys(next.forum.hosts)) {
+            if (existingKey !== key && normalizeHost(existingKey) === key) delete next.forum.hosts[existingKey];
+        }
         next._isNormalized = true;
         return next;
     };

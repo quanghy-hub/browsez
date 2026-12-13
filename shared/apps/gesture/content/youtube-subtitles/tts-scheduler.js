@@ -147,6 +147,8 @@
 
         const start = (nextVideo) => {
             if (!speaker.isAvailable()) return false;
+            // Element khác (hoặc đã stop nên current rỗng): cue cũ không áp cho video mới.
+            if (nextVideo !== video) lastIndex = -1;
             if (video === nextVideo && timer) return true;
             stop();
             video = nextVideo;

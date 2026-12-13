@@ -28,9 +28,14 @@
                     title: 'Copy',
                     glyph: QUICK_GLYPHS.copy,
                     onClick: () => {
-                        actions.copyText(session.text).then(() => {
-                            ext.shared.toastCore.createToast('Đã chép', session.x, session.y, 1200);
-                        });
+                        actions
+                            .copyText(session.text)
+                            .then(() => {
+                                ext.shared.toastCore.createToast('Đã chép', session.x, session.y, 1200);
+                            })
+                            .catch(() => {
+                                ext.shared.toastCore.createToast('Không chép được', session.x, session.y, 1500);
+                            });
                         sessionManager.suppressSelectionFor(session.key);
                         sessionManager.hideTextBubble();
                     }

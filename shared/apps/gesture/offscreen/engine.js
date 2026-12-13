@@ -31,14 +31,18 @@
     const IDLE_CLOSE_MS = 5 * 60 * 1000;
     let activeTasks = 0;
     let idleTimer = null;
-    const scheduleIdleClose = () => {
+    const scheduleIdleClose = (delay = IDLE_CLOSE_MS) => {
         clearTimeout(idleTimer);
         idleTimer = setTimeout(() => {
             idleTimer = null;
             if (activeTasks === 0) {
                 chrome.runtime.sendMessage({ type: 'gesture-ext/offscreen-idle' }).catch(() => {});
+            } else {
+                // Tác vụ mới bắt đầu đúng lúc hẹn đóng: đừng đóng document
+                // giữa chừng, hẹn kiểm tra lại sau 5 giây.
+                scheduleIdleClose(5000);
             }
-        }, IDLE_CLOSE_MS);
+        }, delay);
     };
     globalThis.GestureOffscreenIdle = {
         begin() {
@@ -136,12 +140,17 @@
         const input = new Module.VectorString();
         const options = new Module.VectorResponseOptions();
         input.push_back(String(text || ''));
+        let results = null;
         try {
-            const results = translationService.translate(model, input, options);
+            results = translationService.translate(model, input, options);
             const out = results.size() > 0 ? String(results.get(0).getTranslatedText() || '') : '';
-            results.delete();
             return out.trim();
         } finally {
+            try {
+                results?.delete();
+            } catch {
+                // Giải phóng lần hai có thể ném; không nuốt kết quả/lỗi gốc.
+            }
             input.delete();
             options.delete();
         }
@@ -158,15 +167,17 @@
         globalThis.GestureOffscreenIdle.begin();
         taskChain = taskChain.then(async () => {
             try {
+                // sendToEngine bọc {type, payload:{pair,text}}; lệnh cũ/test gửi
+                // phẳng {pair, text} ở cấp trên — chấp nhận cả hai dạng.
+                const pairKey = String(message.payload?.pair ?? message.pair ?? 'en-vi');
                 if (action === 'load') {
-                    await loadModel(String(message.pair || 'en-vi'));
+                    await loadModel(pairKey);
                     sendResponse({ ok: true });
                     return;
                 }
                 if (action === 'translate') {
-                    const pairKey = String(message.pair || 'en-vi');
                     await loadModel(pairKey);
-                    const text = translateOnce(pairKey, message.payload?.text);
+                    const text = translateOnce(pairKey, message.payload?.text ?? message.text);
                     sendResponse({ ok: true, text });
                     return;
                 }

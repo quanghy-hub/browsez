@@ -53,36 +53,75 @@
     // seen the meter, the sweep keeps lifting the cap as the player rebuilds itself. Only our own
     // instrumentation counts here: window.__fvpPreviewMeterStopped is still written as a bookmark for
     // the tab, but it is never read back as a switch — a page can write that global itself, and reading
-    // it was what let a site mute every frame's messages.
+    // it (especially via window.top in leaf frames) was what let a site mute/suspend every frame.
+    // Metered state therefore comes only from this frame's own meter detection (meterStopped),
+    // never from window.top.__fvpPreviewMeterStopped.
     //
     // Detection lives above (noteMeter): it reads the meter's key and never installs a hook.
-    const meteredTab = () => {
+    const meteredTab = () => meterStopped;
+
+    // Content script <-> page world talk only over same-window postMessage with the bridge
+    // marker; CustomEvent.detail objects are unreadable across Firefox Xrays.
+    //
+    // Residual forge risk (documented, cannot be fully fixed here): this bridge runs in the MAIN
+    // world sharing `window` with page scripts, and the marker is a static string any page script
+    // can post. Same-window + marker therefore cannot authenticate the sender against page JS in
+    // this window. What we can do is strictly validate payload shapes (types, finite numbers,
+    // allowlisted quality types) and re-validate/clamp downstream (known quality levels, https
+    // URL via URL parsing in handleAttachHls, seek clamped to duration) so forged/malformed
+    // payloads are ignored or harmlessly clamped, without breaking the legitimate protocol.
+    const BRIDGE_QUALITY_TYPES = new Set(['yt', 'videojs', 'hls', 'shaka', 'plyr', 'src']);
+    const isFiniteNumber = (value) => typeof value === 'number' && Number.isFinite(value);
+    const isValidQualityItem = (item) => {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
+        if (typeof item.type !== 'string' || !BRIDGE_QUALITY_TYPES.has(item.type)) return false;
+        const { value } = item;
+        if (typeof value === 'number') {
+            if (!Number.isFinite(value)) return false;
+        } else if (typeof value !== 'string' || value.length === 0 || value.length > 2048) return false;
+        if (item.label !== undefined && typeof item.label !== 'string') return false;
+        if (item.active !== undefined && typeof item.active !== 'boolean') return false;
+        return true;
+    };
+    const isValidSeekPayload = (data) => {
+        if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
+        const hasTime = data.time !== undefined;
+        const hasRatio = data.ratio !== undefined;
+        if (!hasTime && !hasRatio) return false;
+        if (hasTime && (!isFiniteNumber(data.time) || data.time < 0)) return false;
+        if (hasRatio && !isFiniteNumber(data.ratio)) return false;
+        return true;
+    };
+    const isValidAttachUrl = (url) => {
+        if (typeof url !== 'string' || url.length === 0 || url.length > 8192) return false;
+        if (/[\s\u0000-\u001f\u007f]/.test(url)) return false;
         try {
-            return window.top === window ? meterStopped : window.top.__fvpPreviewMeterStopped === true;
+            const parsed = new URL(url);
+            return (parsed.protocol === 'https:' || parsed.protocol === 'http:') && !!parsed.hostname;
         } catch {
             return false;
         }
     };
-
-    // Content script <-> page world talk only over same-window postMessage with the bridge
-    // marker; CustomEvent.detail objects are unreadable across Firefox Xrays.
     window.addEventListener('message', (e) => {
-        if (!e || !e.data || typeof e.data !== 'object') return;
+        if (!e || !e.data || typeof e.data !== 'object' || Array.isArray(e.data)) return;
         if (e.source !== window || e.data.source !== FVP_IFRAME_BRIDGE) return;
+        if (typeof e.data.type !== 'string') return;
         if (e.data.type === 'fvp-page-get-quality') {
             handleGetQuality();
-        } else if (e.data.type === 'fvp-page-set-quality' && e.data.item && typeof e.data.item === 'object') {
-            handleSetQuality(e.data.item);
-        } else if (e.data.type === 'fvp-page-attach-hls' && typeof e.data.url === 'string') {
-            handleAttachHls(e.data.url);
+        } else if (e.data.type === 'fvp-page-set-quality') {
+            if (isValidQualityItem(e.data.item)) handleSetQuality(e.data.item);
+        } else if (e.data.type === 'fvp-page-attach-hls') {
+            if (isValidAttachUrl(e.data.url)) handleAttachHls(e.data.url);
         } else if (e.data.type === 'fvp-page-destroy-hls') {
             handleDestroyHls();
         } else if (e.data.type === 'fvp-page-suspend-guards') {
             suspendPlaybackGuards();
         } else if (e.data.type === 'fvp-page-seek') {
-            applySeek(e.data);
+            if (isValidSeekPayload(e.data)) applySeek(e.data);
         } else if (e.data.type === 'fvp-page-guard-mode') {
-            guardModeActive = e.data.active === true;
+            // Legitimate sender always sends a boolean; ignore malformed (string/number/etc.)
+            // payloads instead of coercing them into a guard-mode change.
+            if (typeof e.data.active === 'boolean') guardModeActive = e.data.active;
         }
     });
 })();

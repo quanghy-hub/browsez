@@ -211,8 +211,15 @@
         postBridgeMessage({ type: 'fvp-page-quality-result', detail: levels });
     };
 
+    const FVP_QUALITY_TYPES = new Set(['yt', 'videojs', 'hls', 'shaka', 'plyr', 'src']);
     const handleSetQuality = (item) => {
-        if (!item || typeof item !== 'object') return;
+        if (!item || typeof item !== 'object' || Array.isArray(item)) return;
+        if (typeof item.type !== 'string' || !FVP_QUALITY_TYPES.has(item.type)) return;
+        if (typeof item.value === 'number') {
+            if (!Number.isFinite(item.value)) return;
+        } else if (typeof item.value !== 'string' || item.value.length === 0 || item.value.length > 2048) return;
+        if (item.label !== undefined && typeof item.label !== 'string') return;
+        if (item.active !== undefined && typeof item.active !== 'boolean') return;
         const controller = resolveQualityController();
         if (!controller) return;
         // Only accept a level the player itself currently offers — never an arbitrary
@@ -244,7 +251,18 @@
     };
 
     const handleAttachHls = (source) => {
-        if (!source || typeof source !== 'string' || !/^https?:\/\//i.test(source)) return;
+        if (!source || typeof source !== 'string' || source.length > 8192 || /[\s\u0000-\u001f\u007f]/.test(source)) return;
+        let parsedUrl;
+        try {
+            parsedUrl = new URL(source);
+        } catch {
+            return;
+        }
+        // Keep the existing http(s) behaviour for legitimate senders (the sender only ever sends
+        // an absolute URL resolved against the page), but reject anything that is not a parsed
+        // http: / https: URL with a hostname (no javascript:, data:, relative or malformed URLs).
+        if ((parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') || !parsedUrl.hostname) return;
+        source = parsedUrl.href;
         const video = getFloatingVideo();
         if (!video) return;
         handleDestroyHls();

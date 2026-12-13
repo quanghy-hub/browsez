@@ -34,8 +34,12 @@
                 } else {
                     toast.createToast('Đã nhận diện chữ nhưng không chép được vào clipboard', x, y, 3000);
                 }
-            } catch {
-                toast.createToast('OCR không khả dụng cho ảnh này', x, y, 1800);
+            } catch (error) {
+                console.warn('[GestureExtension] OCR failed', error);
+                // Minimal failure distinction: a timeout gets a retry hint, everything else
+                // keeps the existing generic message (no i18n pattern in this module).
+                const message = error?.name === 'AbortError' ? 'OCR quá thời gian, thử lại sau' : 'OCR không khả dụng cho ảnh này';
+                toast.createToast(message, x, y, 1800);
             }
         }
     };

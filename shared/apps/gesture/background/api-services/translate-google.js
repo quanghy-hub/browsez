@@ -6,6 +6,18 @@
     let googleCooldownUntil = 0;
     const SESSION_COOLDOWN_KEY = 'gesture_google_cooldown_until';
 
+    // Chuỗi hoá toàn bộ thao tác Google (check cooldown → fetch → set cooldown):
+    // nếu check chỉ là async rời, hai request song song cùng lọt qua trước khi cooldown kịp set.
+    let googleOperationChain = Promise.resolve();
+    const enqueueGoogleOperation = (operation) => {
+        const run = googleOperationChain.then(operation, operation);
+        googleOperationChain = run.then(
+            () => undefined,
+            () => undefined
+        );
+        return run;
+    };
+
     const isGoogleCooldownActive = async () => {
         if (Date.now() < googleCooldownUntil) return true;
         try {
@@ -23,12 +35,34 @@
         return false;
     };
 
-    const setGoogleCooldown = () => {
+    const setGoogleCooldown = async () => {
         googleCooldownUntil = Date.now() + GOOGLE_RETRY_COOLDOWN_MS;
         try {
             const storageApi = globalThis.chrome?.storage?.session || globalThis.chrome?.storage?.local;
             if (storageApi?.set) {
-                storageApi.set({ [SESSION_COOLDOWN_KEY]: googleCooldownUntil }).catch(() => {});
+                // Đợi ghi xong (callback-style lẫn promise-style) trước khi throw/tiếp tục,
+                // để request kế tiếp trong chuỗi thấy cooldown đã lưu.
+                await new Promise((resolve) => {
+                    let settled = false;
+                    const done = () => {
+                        if (!settled) {
+                            settled = true;
+                            resolve();
+                        }
+                    };
+                    try {
+                        const pending = storageApi.set({ [SESSION_COOLDOWN_KEY]: googleCooldownUntil }, done);
+                        if (pending && typeof pending.then === 'function') {
+                            pending.then(done, done);
+                        } else if (!pending) {
+                            // API callback-style không trả promise: callback ở trên sẽ resolve;
+                            // nếu môi trường không gọi callback thì vẫn resolve ở microtask sau.
+                            queueMicrotask(done);
+                        }
+                    } catch {
+                        done();
+                    }
+                });
             }
         } catch {
             // Storage session fallback
@@ -66,10 +100,12 @@
         return endpoint || 'https://translate.googleapis.com/translate_a/single';
     };
 
-    const translateWithGoogleChunk = async (text, targetLanguage, providerSettings) => {
+    const translateGoogleChunkSerialized = async (text, targetLanguage, providerSettings, signal) => {
+        utils.throwIfAborted(signal);
         if (await isGoogleCooldownActive()) {
             throw await getGoogleCooldownError();
         }
+        utils.throwIfAborted(signal);
 
         const url = new URL(buildGoogleEndpoint(providerSettings.endpoint));
         url.searchParams.set('client', 'gtx');
@@ -80,6 +116,8 @@
         const body = new URLSearchParams();
         body.set('q', text);
 
+        // Lỗi mạng/timeout từ fetchWithTimeout lan truyền nguyên trạng, không set cooldown:
+        // chỉ 429 hoặc phản hồi sorry/blocked rõ ràng mới khoá.
         const response = await utils.fetchWithTimeout(
             url.toString(),
             {
@@ -88,6 +126,7 @@
                     'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8'
                 },
                 redirect: 'follow',
+                ...(signal ? { signal } : {}),
                 body: body.toString()
             },
             utils.TRANSLATE_API_TIMEOUT_MS,
@@ -96,13 +135,23 @@
 
         if (!response.ok) {
             if (response.status === 429) {
-                setGoogleCooldown();
+                await setGoogleCooldown();
             }
             throw new Error(`Google Translate HTTP ${response.status}`);
         }
-        const contentType = response.headers.get('content-type') || '';
-        if (!contentType.includes('application/json')) {
-            setGoogleCooldown();
+        const contentType = response.headers?.get?.('content-type') || '';
+        if (contentType && !contentType.includes('application/json')) {
+            let blocked;
+            try {
+                const bodyText = typeof response.text === 'function' ? await response.text() : '';
+                blocked = /sorry|blocked|captcha|unusual traffic|too many requests/i.test(String(bodyText || ''));
+            } catch {
+                blocked = false;
+            }
+            if (blocked) {
+                await setGoogleCooldown();
+                throw new Error(`Google Translate sorry/blocked (unexpected content-type: ${contentType})`);
+            }
             throw new Error(`Google Translate unexpected content-type: ${contentType || 'unknown'}`);
         }
 
@@ -113,6 +162,9 @@
         }
         return translated;
     };
+
+    const translateWithGoogleChunk = (text, targetLanguage, providerSettings, signal) =>
+        enqueueGoogleOperation(() => translateGoogleChunkSerialized(text, targetLanguage, providerSettings, signal));
 
     ext.background.translateGoogle = {
         getFriendlyTranslateError,

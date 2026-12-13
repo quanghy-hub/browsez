@@ -57,6 +57,9 @@
             destroy() {
                 window.clearTimeout(state.editableSelectionTimer);
                 hideEditableSelectionPanelRef.current?.();
+                // Huỷ mọi request dịch đang chờ + đóng các khung đang mở.
+                blockTranslationManager.abortAll?.();
+                actions.clearCache();
                 uninstallEvents();
                 dom.removeAllTranslationBoxes();
             }

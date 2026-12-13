@@ -159,10 +159,21 @@ module.exports = async ({ runTest, assert }) => {
         assert.equal(clampScrollTop(500, element), 500);
     });
 
-    runTest('normalizeConfig: tối ưu hóa cờ _isNormalized hoạt động đúng', () => {
-        const raw = { _isNormalized: true, customKey: 'hello' };
+    runTest('normalizeConfig: cờ _isNormalized không còn bỏ qua chuẩn hoá', () => {
+        // Trước đây _isNormalized: true làm normalizeConfig trả nguyên object (bypass),
+        // nên config merge từ cloud thiếu subkey sẽ vỡ khi truy cập sâu. Nay cờ chỉ còn
+        // là dấu đã chuẩn hoá: mọi config đều qua merge mặc định + clamp như thường.
+        const raw = {
+            _isNormalized: true,
+            customKey: 'hello',
+            forum: { defaults: { minWidth: 99999 } },
+            gestures: { desktop: { enabled: true, lpress: { enabled: true, mode: 'bg', ms: 500 } } }
+        };
         const config = normalizeConfig(raw);
-        assert.equal(config, raw);
+        assert.notEqual(config, raw);
+        assert.equal(config._isNormalized, true);
+        assert.ok(config.gestures.mobile, 'subkey thiếu được merge mặc định');
+        assert.ok(config.forum.defaults.minWidth <= 4000, 'giá trị vượt trần bị clamp thay vì giữ nguyên');
     });
 
     runTest('getGestureSettings: chịu được config cũ chưa có closeTab', () => {

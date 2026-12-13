@@ -75,6 +75,9 @@
         const items = getDirectItems(container, itemSelector);
         if (items.length < 2) return null;
 
+        // Snapshot thứ tự con gốc của container để rollback khi lỗi giữa chừng làm bài bị kẹt trong cột.
+        const originalChildren = Array.from(container.childNodes || container.children || []);
+
         const wrapper = document.createElement('div');
         wrapper.className = 'fs-wrapper';
 
@@ -85,29 +88,43 @@
         const columns = [left, right];
         wrapper.append(left, right);
 
-        container.parentNode?.insertBefore(wrapper, container);
-
-        // Vòng ghi 1: trải đều items vào 2 cột để chúng đạt đúng chiều rộng cột cuối cùng.
-        items.forEach((item, index) => moveNode(columns[index % 2], item));
-
-        // Vòng đọc: đo chiều cao hàng loạt — chỉ flush layout một lần thay vì mỗi item.
-        const targets = assignColumns(items.map((item) => item.offsetHeight));
-
-        // Vòng ghi 2: đặt lại theo thứ tự gốc để mỗi cột giữ đúng thứ tự bài, không chỉ dời bài sai cột.
-        items.forEach((item, index) => moveNode(columns[targets[index]], item));
-
-        const scheduleFit = () => requestAnimationFrame(() => fitWrapperToViewport(wrapper));
-        scheduleFit();
-
         let resizeObserver = null;
-        if (typeof ResizeObserver !== 'undefined') {
-            resizeObserver = new ResizeObserver(() => scheduleFit());
-            resizeObserver.observe(wrapper);
-            resizeObserver.observe(left);
-            resizeObserver.observe(right);
-        }
+        const scheduleFit = () => requestAnimationFrame(() => fitWrapperToViewport(wrapper));
 
-        container.classList.add('fs-original-hidden');
+        try {
+            container.parentNode?.insertBefore(wrapper, container);
+
+            // Vòng ghi 1: trải đều items vào 2 cột để chúng đạt đúng chiều rộng cột cuối cùng.
+            items.forEach((item, index) => moveNode(columns[index % 2], item));
+
+            // Vòng đọc: đo chiều cao hàng loạt — chỉ flush layout một lần thay vì mỗi item.
+            const targets = assignColumns(items.map((item) => item.offsetHeight));
+
+            // Vòng ghi 2: đặt lại theo thứ tự gốc để mỗi cột giữ đúng thứ tự bài, không chỉ dời bài sai cột.
+            items.forEach((item, index) => moveNode(columns[targets[index]], item));
+
+            scheduleFit();
+
+            if (typeof ResizeObserver !== 'undefined') {
+                resizeObserver = new ResizeObserver(() => scheduleFit());
+                resizeObserver.observe(wrapper);
+                resizeObserver.observe(left);
+                resizeObserver.observe(right);
+            }
+
+            container.classList.add('fs-original-hidden');
+        } catch (error) {
+            console.warn('[GestureExtension] forum layout failed, restoring original items', error);
+            resizeObserver?.disconnect();
+            try {
+                originalChildren.forEach((node) => container.appendChild(node));
+            } catch (restoreError) {
+                console.warn('[GestureExtension] forum layout rollback failed', restoreError);
+            }
+            wrapper.remove();
+            container.classList.remove('fs-original-hidden');
+            return null;
+        }
 
         return {
             wrapper,
@@ -118,7 +135,10 @@
 
             // Bài mới XenForo chèn vào container đang ẩn: nối cuối cột ngắn hơn, chỉ đo chiều cao cột một lần.
             absorbNewItems() {
-                const fresh = getDirectItems(container, itemSelector);
+                if (!wrapper.isConnected || !container.isConnected) return 0;
+                const fresh = getDirectItems(container, itemSelector).filter(
+                    (item) => item.parentElement?.isConnected !== false && item.isConnected !== false
+                );
                 if (!fresh.length) return 0;
 
                 const heights = columns.map((column) => column.offsetHeight);

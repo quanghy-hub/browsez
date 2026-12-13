@@ -29,20 +29,18 @@
         return { endpoint, headers };
     };
 
+    // No links/groups/pinned/selected: those are homepage template leftovers the
+    // gesture app never populates; the worker preserves existing values when absent.
     const buildPayload = (config, baseRevision, profileId) => ({
         version: 1,
         appId: stateManager.APP_ID,
         profileId: profileId || 'macbook',
         baseRevision,
-        links: [],
-        groups: { list: [] },
         profile: {
             settings: {
                 schema: 1,
                 config: normalizeConfig(config)
-            },
-            pinned: [],
-            selected: ''
+            }
         }
     });
 
@@ -96,11 +94,21 @@
             ...overrideSettings
         };
         const { endpoint, headers } = assertConfigured(settings);
-        const res = await fetch(endpoint, {
-            method,
-            headers,
-            body: body ? JSON.stringify(body) : undefined
-        });
+        // 15s abort so a hung request cannot wedge auto-sync (autoSyncRunning) forever.
+        const FETCH_TIMEOUT_MS = 15000;
+        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timeoutTimer = controller ? setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS) : 0;
+        let res;
+        try {
+            res = await fetch(endpoint, {
+                method,
+                headers,
+                body: body ? JSON.stringify(body) : undefined,
+                ...(controller ? { signal: controller.signal } : {})
+            });
+        } finally {
+            if (timeoutTimer) clearTimeout(timeoutTimer);
+        }
 
         if (res.status === 409) {
             const err = new Error('Revision conflict');
@@ -108,6 +116,7 @@
             throw err;
         }
         if (res.status === 401) {
+            await stateManager.setAuthFailed?.(true);
             const err = new Error(
                 'HTTP 401 Unauthorized: Mã API Code không chính xác hoặc không trùng khớp với SYNC_API_KEY trên Cloudflare Worker.'
             );
@@ -118,6 +127,7 @@
             throw new Error(`HTTP ${res.status}`);
         }
 
+        await stateManager.setAuthFailed?.(false);
         const state = await res.json();
         if (Number.isSafeInteger(state?.revision)) {
             await stateManager.saveRevision(state.revision);
@@ -169,24 +179,33 @@
         const localConfig = normalizeConfig(config);
         let pushed = localConfig;
         let state;
-        try {
-            state = await requestState('PUT', buildPayload(localConfig, settings.revision, settings.profile), settings);
-        } catch (error) {
-            if (error.status !== 409) throw error;
-            // Máy khác đã đẩy bản mới hơn: merge thay vì ghi đè mất thay đổi của máy đó.
-            const latest = await requestState('GET', null, settings);
-            const base = await stateManager.loadBaseConfig(settings.profile);
-            if (base && hasProfileConfig(latest, settings.profile)) {
-                pushed = normalizeConfig(mergeConfigs(base, localConfig, extractConfig(latest, settings.profile)));
+        let mergedWithRemote = false;
+        // Up to 3 merge-retries: another machine may keep pushing between our GET and PUT.
+        const MAX_MERGE_RETRIES = 3;
+        let putSettings = settings;
+        let putConfig = localConfig;
+        for (let attempt = 0; ; attempt++) {
+            try {
+                state = await requestState('PUT', buildPayload(putConfig, putSettings.revision, settings.profile), putSettings);
+                break;
+            } catch (error) {
+                if (error.status !== 409 || attempt >= MAX_MERGE_RETRIES) throw error;
+                // Máy khác đã đẩy bản mới hơn: merge thay vì ghi đè mất thay đổi của máy đó.
+                const latest = await requestState('GET', null, settings);
+                const base = await stateManager.loadBaseConfig(settings.profile);
+                if (base && hasProfileConfig(latest, settings.profile)) {
+                    pushed = normalizeConfig(mergeConfigs(base, localConfig, extractConfig(latest, settings.profile)));
+                    mergedWithRemote = true;
+                } else {
+                    pushed = putConfig;
+                }
+                putConfig = pushed;
+                putSettings = { ...settings, revision: latest.revision };
             }
-            state = await requestState('PUT', buildPayload(pushed, latest.revision, settings.profile), {
-                ...settings,
-                revision: latest.revision
-            });
-            if (!sameValue(pushed, localConfig)) {
-                await stateManager.setLocal({ [stateManager.KEYS.skipNextConfigChange]: true });
-                await ext.shared.storage.saveConfig(pushed);
-            }
+        }
+        if (mergedWithRemote && !sameValue(pushed, localConfig)) {
+            await stateManager.setLocal({ [stateManager.KEYS.skipNextConfigChange]: true });
+            await ext.shared.storage.saveConfig(pushed);
         }
         await stateManager.markReady(state.revision, settings.profile);
         await stateManager.saveBaseConfig(settings.profile, pushed);

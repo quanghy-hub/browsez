@@ -4,9 +4,24 @@
 
     const cache = new Map();
     const CACHE_TTL_MS = 30 * 60 * 1000;
+    const MAX_CACHE_ENTRIES = 24;
     // Lỗi tải chỉ giữ 5 giây: không dồn request khi lỗi lặp lại, nhưng đủ ngắn để
     // thử lại gần như ngay khi player phát URL timedtext mới.
     const FAILED_RETRY_MS = 5 * 1000;
+    // Response OK nhưng rỗng (thiếu pot/chưa sẵn sàng) không được đóng băng cả TTL:
+    // sau cửa sổ này thì thử lại, và URL mới luôn thử lại ngay.
+    const EMPTY_RETRY_MS = 30 * 1000;
+    const FETCH_TIMEOUT_MS = 8 * 1000;
+
+    // SPA chạy lâu: giới hạn số video trong map, đuổi entry cũ nhất theo thứ tự ghi.
+    const remember = (map, key, value) => {
+        if (map.has(key)) map.delete(key);
+        map.set(key, value);
+        while (map.size > MAX_CACHE_ENTRIES) {
+            map.delete(map.keys().next().value);
+        }
+        return value;
+    };
 
     // videoId -> URL timedtext gần nhất do CHÍNH player gọi. URL này mang pot token;
     // URL tự dựng từ baseUrl của caption track không có pot nên body trả về rỗng.
@@ -126,7 +141,7 @@
             }))
             .filter((cue) => Number.isFinite(cue.startTime) && cue.text)
             .sort((a, b) => a.startTime - b.startTime);
-        cache.set(videoId, { cues: clean, fetchedAt: Date.now(), failed: false, pending: null, ...meta });
+        remember(cache, videoId, { cues: clean, fetchedAt: Date.now(), failed: false, pending: null, ...meta });
         return clean;
     };
 
@@ -163,21 +178,35 @@
     const getCueEnd = (cues, index) => {
         const cue = cues[index];
         if (cue.endTime > cue.startTime) return cue.endTime;
-        const next = cues.find((other, otherIndex) => otherIndex > index && other.startTime > cue.startTime);
-        return next ? next.startTime : Infinity;
+        for (let nextIndex = index + 1; nextIndex < cues.length; nextIndex += 1) {
+            if (cues[nextIndex].startTime > cue.startTime) return cues[nextIndex].startTime;
+        }
+        return Infinity;
     };
 
     // Cue hiển thị tại `time`. Khi nhiều cue chồng nhau (ASR), lấy cue bắt đầu muộn nhất
-    // vì đó là dòng mới nhất.
+    // vì đó là dòng mới nhất. Tìm nhị phân cue cuối có startTime <= time rồi đi ngược
+    // qua các cue chồng nhau (thường chỉ cần cue đầu tiên chạm được) thay vì quét từ 0.
     const getCueAt = (videoId, time) => {
         const at = Number(time);
         if (!Number.isFinite(at)) return null;
         const cues = getCachedCues(videoId);
-        let match = null;
-        for (let index = 0; index < cues.length && cues[index].startTime <= at; index += 1) {
-            if (at < getCueEnd(cues, index)) match = cues[index];
+        let low = 0;
+        let high = cues.length - 1;
+        let found = -1;
+        while (low <= high) {
+            const mid = (low + high) >> 1;
+            if (cues[mid].startTime <= at) {
+                found = mid;
+                low = mid + 1;
+            } else {
+                high = mid - 1;
+            }
         }
-        return match;
+        for (let index = found; index >= 0; index -= 1) {
+            if (at < getCueEnd(cues, index)) return cues[index];
+        }
+        return null;
     };
 
     const notifyCaptureChange = (videoId, track) => {
@@ -200,7 +229,7 @@
             // Buffer buffered:true của observer gửi lại entry đã thấy: bỏ qua để không báo trùng.
             if (captured.get(videoId)?.url === urlParts.url) continue;
             const track = { ...urlParts, capturedAt: Date.now() };
-            captured.set(videoId, track);
+            remember(captured, videoId, track);
             // Đổi track (lang/kind/tlang): bỏ cues của track cũ để không hiển thị hay dịch nhầm ngôn ngữ.
             const cached = cache.get(videoId);
             if (cached && (cached.sourceKey ?? cached.trackKey) !== trackKeyOf(track)) cache.delete(videoId);
@@ -241,9 +270,18 @@
 
     // Tải transcript đầy đủ bằng đúng URL timedtext mà player đã gọi (ép fmt=json3).
     const requestCues = async (url) => {
-        const response = await fetch(url, { credentials: 'include' });
-        if (!response?.ok) throw new Error(`timedtext ${response?.status || 'failed'}`);
-        return parseTimedTextEvents(await response.json());
+        const controller = typeof AbortController === 'function' ? new AbortController() : null;
+        const timer = controller && typeof globalThis.setTimeout === 'function' ? globalThis.setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS) : 0;
+        try {
+            const response = await fetch(url, {
+                credentials: 'include',
+                ...(controller ? { signal: controller.signal } : {})
+            });
+            if (!response?.ok) throw new Error(`timedtext ${response?.status || 'failed'}`);
+            return parseTimedTextEvents(await response.json());
+        } finally {
+            if (timer && typeof globalThis.clearTimeout === 'function') globalThis.clearTimeout(timer);
+        }
     };
 
     // Track player đang hiện đã bằng ngôn ngữ đích thì thử các track gốc; không có track nào có cue thì giữ track đang hiện.
@@ -257,7 +295,8 @@
                 try {
                     const cues = await requestCues(candidateUrl);
                     if (cues.length) return { cues, trackKey: [candidate.lang, candidate.kind, ''].join('|') };
-                } catch {
+                } catch (error) {
+                    console.warn('[gesture-timedtext] original-track candidate failed:', error);
                     // Video không có track này: thử track kế tiếp.
                 }
             }
@@ -278,14 +317,21 @@
         const sourceKey = trackKeyOf(track);
         if ((current?.sourceKey ?? current?.trackKey) === sourceKey) {
             if (current.pending) return current.pending;
-            if (!current.failed) return Promise.resolve(current.cues);
-            // Cùng URL vừa lỗi: chờ đủ 5 giây mới thử lại. URL mới (player vừa cấp pot mới) thì thử ngay.
-            if (current.url === url && Date.now() - current.fetchedAt < FAILED_RETRY_MS) return Promise.resolve([]);
+            if (!current.failed) {
+                // Thành công nhưng rỗng: chỉ giữ trong EMPTY_RETRY_MS với cùng URL;
+                // URL mới (pot mới) hoặc quá cửa sổ thì tải lại thay vì chết cả TTL.
+                if (current.cues?.length || (current.url === url && Date.now() - current.fetchedAt < EMPTY_RETRY_MS)) {
+                    return Promise.resolve(current.cues || []);
+                }
+            } else if (current.url === url && Date.now() - current.fetchedAt < FAILED_RETRY_MS) {
+                // Cùng URL vừa lỗi: chờ đủ 5 giây mới thử lại. URL mới (player vừa cấp pot mới) thì thử ngay.
+                return Promise.resolve([]);
+            }
         }
 
         // sourceKey: track player đang gọi (để biết khi nào đổi track); trackKey: track thật sự đã lấy cue (có thể là track gốc).
         const entry = { cues: [], fetchedAt: Date.now(), failed: false, pending: null, trackKey: sourceKey, sourceKey, url };
-        cache.set(videoId, entry);
+        remember(cache, videoId, entry);
         entry.pending = loadCues(track, url).then(
             ({ cues, trackKey }) => {
                 // Trong lúc tải, track đã đổi hoặc cache đã bị xoá: không ghi đè kết quả mới hơn.

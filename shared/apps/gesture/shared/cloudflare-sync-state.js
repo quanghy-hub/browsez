@@ -18,7 +18,8 @@
         status: 'gestureSyncStatus',
         statusType: 'gestureSyncStatusType',
         skipNextConfigChange: 'gestureSyncSkipNextConfigChange',
-        baseConfigs: 'gestureSyncBaseConfigs'
+        baseConfigs: 'gestureSyncBaseConfigs',
+        authFailed: 'gestureSyncAuthFailed'
     };
 
     const getLocal = (keys) => ext.shared.storage.getLocal(keys);
@@ -91,7 +92,8 @@
             KEYS.ready,
             KEYS.readyProfiles,
             KEYS.revision,
-            KEYS.profile
+            KEYS.profile,
+            KEYS.authFailed
         ]);
         const profile = normalizeProfileId(result[KEYS.profile]);
         const readyProfiles = normalizeReadyProfiles(result[KEYS.readyProfiles], result[KEYS.ready], profile);
@@ -103,7 +105,8 @@
             ready: readyProfiles[profile] === true,
             readyProfiles,
             revision: isSafeRevision(result[KEYS.revision]),
-            profile
+            profile,
+            authFailed: result[KEYS.authFailed] === true
         };
     };
 
@@ -125,13 +128,21 @@
             (Object.prototype.hasOwnProperty.call(patch, 'workerUrl') && next.workerUrl !== current.workerUrl) ||
             (Object.prototype.hasOwnProperty.call(patch, 'apiCode') && next.apiCode !== current.apiCode);
 
+        // Changing credentials is the user's fix for a 401: clear the auth-failed latch.
+        next.authFailed = Object.prototype.hasOwnProperty.call(patch, 'authFailed')
+            ? patch.authFailed === true
+            : resetReady
+              ? false
+              : current.authFailed === true;
+
         const payload = {
             [KEYS.workerUrl]: next.workerUrl,
             [KEYS.apiCode]: next.apiCode,
             [KEYS.mode]: next.mode,
             [KEYS.ready]: resetReady ? false : next.ready,
             [KEYS.readyProfiles]: resetReady ? {} : next.readyProfiles,
-            [KEYS.profile]: next.profile
+            [KEYS.profile]: next.profile,
+            [KEYS.authFailed]: next.authFailed
         };
 
         if (resetReady) {
@@ -145,6 +156,11 @@
 
         await setLocal(payload);
         return next;
+    };
+
+    const setAuthFailed = async (failed) => {
+        await setLocal({ [KEYS.authFailed]: failed === true });
+        return failed === true;
     };
 
     const saveRevision = async (revision) => {
@@ -201,6 +217,7 @@
         loadSettings,
         saveSettings,
         saveRevision,
+        setAuthFailed,
         markReady,
         consumeSkipNextConfigChange,
         loadBaseConfig,

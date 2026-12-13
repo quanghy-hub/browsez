@@ -8,6 +8,8 @@
         const { videoManager, setFloatingActive, channel } = deps;
         // Child frames that reported videos: iframe element -> { key, count }.
         const childFrames = new Map();
+        // First accepted routing key per source Window, for hijack pinning (see fvp-iframe-videos).
+        const childFrameKeysBySource = new WeakMap();
         // Who is driving this frame: the controller's key (`replyTo`) and the floated frame the session
         // belongs to (`root`, which may be an ancestor of this frame). Null while not floated.
         let session = null;
@@ -63,7 +65,12 @@
 
         const announceTo = (targetOrigin, count) => {
             try {
-                window.parent.postMessage({ type: 'fvp-iframe-videos', count, key: channel.key }, targetOrigin);
+                // Never leak the routing key to an opaque/'*' origin: a wildcard hello reply is
+                // count-only. Receivers tolerate a missing key (top controller updates count
+                // without adopting a key; a parent bridge simply cannot route to this frame
+                // until a keyed report arrives on a known origin).
+                const payload = targetOrigin === '*' ? { type: 'fvp-iframe-videos', count } : { type: 'fvp-iframe-videos', count, key: channel.key };
+                window.parent.postMessage(payload, targetOrigin);
             } catch {
                 // Parent may be gone while the iframe is unloading.
             }
@@ -212,8 +219,25 @@
                 if (event.source === window) return;
                 const frame = findFrameElement(event.source);
                 if (!frame) return;
+                // Pin the first accepted key per source Window (see core/controller.js): a later
+                // differing key from the same Window is ignored (key and count), so page JS inside
+                // a child iframe cannot hijack routing. Reload = new Window = accepted again.
+                const incomingKey = event.data.key;
+                const sourceIsObject = !!event.source && (typeof event.source === 'object' || typeof event.source === 'function');
+                if (videoFloating.isFrameKey(incomingKey) && sourceIsObject) {
+                    const pinnedKey = childFrameKeysBySource.get(event.source);
+                    if (pinnedKey && pinnedKey !== incomingKey) {
+                        try {
+                            console?.warn?.('[browsez] ignoring fvp-iframe-videos with a differing key from an already-keyed child window');
+                        } catch {
+                            // Warning is best-effort.
+                        }
+                        return;
+                    }
+                    if (!pinnedKey) childFrameKeysBySource.set(event.source, incomingKey);
+                }
                 const count = Math.max(0, Math.min(1000, Number(event.data.count) || 0));
-                if (count > 0 && videoFloating.isFrameKey(event.data.key)) childFrames.set(frame, { key: event.data.key, count });
+                if (count > 0 && videoFloating.isFrameKey(incomingKey)) childFrames.set(frame, { key: incomingKey, count });
                 else childFrames.delete(frame);
                 postVideoCount();
             }

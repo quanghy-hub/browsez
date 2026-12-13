@@ -30,10 +30,23 @@
 
     const sendRuntimeMessage = (type, payload = {}) => ext.shared.messaging.sendRuntimeMessage(type, payload, { unwrapResult: true });
 
+    const createAbortError = (signal) => {
+        const reason = signal?.reason;
+        if (reason instanceof Error) return reason;
+        const error = new Error(reason?.message || 'Translation aborted');
+        error.name = 'AbortError';
+        return error;
+    };
+
+    const throwIfAborted = (signal) => {
+        if (signal?.aborted) throw createAbortError(signal);
+    };
+
     const translateDetailed = async (
         text,
-        { cache, provider, targetLanguage, cleanResult = false, offlineBudgetMs, sourceLanguage } = {}
+        { cache, provider, targetLanguage, cleanResult = false, offlineBudgetMs, sourceLanguage, signal } = {}
     ) => {
+        throwIfAborted(signal);
         const key = String(text || '').trim();
         if (!key) {
             return {
@@ -62,13 +75,32 @@
             }
         }
 
-        const payload = await sendRuntimeMessage('gesture-ext/translate-text', {
+        // chrome.runtime không truyền AbortSignal qua message được: đua với tín hiệu huỷ ở phía
+        // content để đóng khung dịch dừng chờ ngay; background tự áp tổng deadline của nó.
+        const request = sendRuntimeMessage('gesture-ext/translate-text', {
             text: key,
             ...(provider ? { provider } : {}),
             ...(targetLanguage ? { targetLanguage } : {}),
             ...(sourceLanguage ? { sourceLanguage } : {}),
             ...(Number.isFinite(offlineBudgetMs) ? { offlineBudgetMs } : {})
         });
+        let payload;
+        if (signal) {
+            let onAbort;
+            const aborted = new Promise((_, reject) => {
+                onAbort = () => reject(createAbortError(signal));
+                if (signal.aborted) onAbort();
+                else signal.addEventListener?.('abort', onAbort, { once: true });
+            });
+            try {
+                payload = await Promise.race([request, aborted]);
+            } finally {
+                signal.removeEventListener?.('abort', onAbort);
+            }
+        } else {
+            payload = await request;
+        }
+        throwIfAborted(signal);
 
         let result = payload?.translatedText ?? '';
 
