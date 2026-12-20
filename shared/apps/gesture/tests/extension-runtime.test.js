@@ -131,7 +131,7 @@ module.exports = async ({ runTest, assert }) => {
         // Manager chỉ đọc track showing, KHÔNG đụng vào mode của track (giữ
         // nhịp bơm ASR của YouTube) và vẫn có fallback DOM khi thiếu TextTrack.
         assert.match(managerSource, /getActiveCaptionTrack\(video\)/);
-        assert.match(managerSource, /hasDomCaptionText\(\)/);
+        assert.match(managerSource, /extractCaptionText\(video, null\)/);
         assert.doesNotMatch(managerSource, /\.mode\s*=\s*'hidden'/);
         assert.match(captionSourceSource, /extractCaptionTextFromDom/);
         assert.match(captionSourceSource, /\.caption-visual-line,\s*\.ytp-caption-segment/);

@@ -122,7 +122,6 @@
         getForumConfig,
         updateForumHostConfig,
         normalizeHost,
-        normalizeExcludedHosts,
         isHostExcluded,
         setHostExcluded,
         isVideoFloatingBackgroundSeekExcluded,

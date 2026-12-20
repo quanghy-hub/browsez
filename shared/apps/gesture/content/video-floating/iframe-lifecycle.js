@@ -144,7 +144,6 @@
         };
 
         return {
-            resetIframePlaybackState,
             restoreFloatedIframe,
             floatIframe,
             adoptFrameKey,

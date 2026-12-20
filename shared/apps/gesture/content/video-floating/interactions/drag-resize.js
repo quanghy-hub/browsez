@@ -106,8 +106,6 @@
 
         return {
             beginBoxInteraction,
-            handleBoxPointerMove,
-            handleBoxPointerEnd,
             destroy: teardownBoxInteraction
         };
     };

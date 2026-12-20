@@ -296,9 +296,15 @@
         if (orphanObserver && !getBoxes().length) stopOrphanObserver();
     };
 
+    const findTranslationBox = (node) => {
+        return (
+            node.querySelector(`:scope > ${BOX_SELECTOR}`) ||
+            (node.nextElementSibling?.classList.contains('gesture-inline-translate-box') ? node.nextElementSibling : null)
+        );
+    };
+
     inlineTranslate.dom = {
         hasMeaningfulText: detector.hasMeaningfulText,
-        normalizeBlockText: detector.normalizeBlockText,
         getTextKey: detector.getTextKey,
         ensureStyles,
         setAppearance,
@@ -382,14 +388,8 @@
             }
             watchOrphanBoxes();
         },
-        findTranslationBox(node) {
-            return (
-                node.querySelector(`:scope > ${BOX_SELECTOR}`) ||
-                (node.nextElementSibling?.classList.contains('gesture-inline-translate-box') ? node.nextElementSibling : null)
-            );
-        },
         findRelatedTranslationBox(node, textKey) {
-            const direct = this.findTranslationBox(node);
+            const direct = findTranslationBox(node);
             if (direct) return direct;
             if (!textKey) return null;
             for (const box of document.querySelectorAll(`${BOX_SELECTOR}[data-text-key="${CSS.escape(getTextKey(textKey))}"]`)) {
@@ -405,10 +405,8 @@
         showEditableSelectionLoading: selectionPanel.showEditableSelectionLoading.bind(selectionPanel),
         showEditableSelectionResult: selectionPanel.showEditableSelectionResult.bind(selectionPanel),
         showEditableSelectionError: selectionPanel.showEditableSelectionError.bind(selectionPanel),
-        repositionEditableSelectionPanel: selectionPanel.repositionEditableSelectionPanel.bind(selectionPanel),
         hideEditableSelectionPanel: selectionPanel.hideEditableSelectionPanel.bind(selectionPanel),
         isEventInsideEditableSelectionPanel: selectionPanel.isEventInsideEditableSelectionPanel.bind(selectionPanel),
-        getTextBlock: detector.getTextBlock,
         hitTestTextBlock: detector.hitTestTextBlock,
         isInVideoZone: detector.isInVideoZone
     };

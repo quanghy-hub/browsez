@@ -75,6 +75,4 @@
             }
         };
     };
-
-    videoFloating.FRAME_RELAY = Object.freeze({ RELAY_TYPE, DELIVER_TYPE });
 })();

@@ -445,7 +445,6 @@
             invalidatePendingLoads();
             if (videoId) cache.delete(videoId);
             else cache.clear();
-        },
-        _cache: cache
+        }
     };
 })();

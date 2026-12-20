@@ -324,7 +324,6 @@
         return {
             startRegionMode,
             downloadRegion,
-            removeRegionOverlay,
             cancelRegionMode,
             canUseRegionScreenshot,
             isRegionModeActive

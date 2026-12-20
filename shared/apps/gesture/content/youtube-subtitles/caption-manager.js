@@ -34,18 +34,6 @@
             return ext.shared.domUtils.queryDeep('.ytp-subtitles-button');
         };
 
-        const isNativeCaptionEnabled = (video = getCurrentVideo(), knownDomText) => {
-            if (getNativeCaptionButton()?.getAttribute('aria-pressed') === 'true') {
-                return true;
-            }
-            // Mobile YouTube không có nút CC desktop: dựa vào track đang showing hoặc caption trong DOM.
-            if (captionSource().getActiveCaptionTrack(video)) {
-                return true;
-            }
-            if (knownDomText !== undefined) return !!knownDomText;
-            return captionSource().hasDomCaptionText();
-        };
-
         const sourceKeyOfTrack = (track) =>
             track ? ['track', track.src || '', track.language || track.lang || '', track.label || '', track.kind || ''].join('|') : 'dom';
 
@@ -342,7 +330,6 @@
 
         return {
             getCurrentVideo,
-            isNativeCaptionEnabled,
             resetCaptionState,
             renderCurrentCaption
         };

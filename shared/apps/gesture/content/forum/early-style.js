@@ -8,7 +8,7 @@
     // that never starts the forum layout is not left invisible.
     const EARLY_HIDE_MAX_MS = 1500;
 
-    forumEarlyStyle.inject = (fadeTime) => {
+    const inject = (fadeTime) => {
         if (document.getElementById(forumEarlyStyle.EARLY_STYLE_ID)) return;
         const style = document.createElement('style');
         style.id = forumEarlyStyle.EARLY_STYLE_ID;
@@ -22,16 +22,16 @@
     };
 
     // Extension storage is async, so this resolves after document_start.
-    forumEarlyStyle.getCachedConfig = () => {
+    const getCachedConfig = () => {
         if (!isHttpPage()) {
             return Promise.resolve(null);
         }
         return ext.forumCache.read(location.host);
     };
 
-    forumEarlyStyle.getCachedConfig().then((cachedForumConfig) => {
+    getCachedConfig().then((cachedForumConfig) => {
         if (!cachedForumConfig?.enabled || ext.forum?.started) return;
-        forumEarlyStyle.inject(cachedForumConfig.fadeTime || 150);
+        inject(cachedForumConfig.fadeTime || 150);
         document.documentElement.classList.add('fs-loading');
         setTimeout(() => {
             if (!ext.forum?.started) forumEarlyStyle.remove();

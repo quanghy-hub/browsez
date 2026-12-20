@@ -223,7 +223,6 @@
             getMaxBoxWidth,
             getBoxViewportInsets,
             clampBoxPosition,
-            getNormalizedLayout,
             updateLeftPanelLayout,
             applyBoxLayout,
             persistCurrentBoxLayout

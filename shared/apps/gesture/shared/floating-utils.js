@@ -34,13 +34,8 @@
     ext.shared.floatingUtils = {
         isNodeLike,
         hasStyleApi,
-        isHtmlDocument,
         getFloatingRoot,
         appendHtmlFragment,
-        clamp: (value, min, max) => {
-            const vp = ext.shared?.viewportCore || viewport;
-            return vp?.clamp?.(value, min, max) ?? Math.min(max, Math.max(min, value));
-        },
         clampFixedPosition: (rect) => {
             const vp = ext.shared?.viewportCore || viewport;
             return (

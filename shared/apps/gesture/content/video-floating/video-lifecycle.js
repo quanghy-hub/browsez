@@ -276,7 +276,6 @@
             showFloatingShell,
             applyTransform,
             stopProgressLoop,
-            startProgressLoop,
             clearWrapper,
             activateCurrentVideo,
             unbindCurrentVideo: () => unbindCurrentVideo(),

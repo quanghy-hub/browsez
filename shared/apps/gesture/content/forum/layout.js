@@ -202,7 +202,6 @@
     ext.features.forumLayout = {
         selectors: SELECTORS,
         createMasonry,
-        destroyMasonry,
-        fitWrapperToViewport
+        destroyMasonry
     };
 })();

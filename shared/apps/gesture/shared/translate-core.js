@@ -139,5 +139,5 @@
         return result.translatedText || '';
     };
 
-    ext.shared.translateCore = { createMemoryCache, sendRuntimeMessage, translate, translateDetailed };
+    ext.shared.translateCore = { createMemoryCache, translate, translateDetailed };
 })();

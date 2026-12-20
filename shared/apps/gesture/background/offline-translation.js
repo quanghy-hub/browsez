@@ -548,7 +548,6 @@
 
     ext.background.offlineTranslation = {
         isEnabled,
-        isReady,
         isPairSupported,
         getStatus,
         getLastFailure,

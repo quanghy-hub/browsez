@@ -189,7 +189,6 @@ declare global {
             deepClone<T>(value: T): T;
             normalizeConfig(config?: unknown): GestureConfig;
             normalizeHost(host: unknown): string;
-            normalizeExcludedHosts(value: unknown): string[];
             isHostExcluded(configOrHosts: unknown, host: string): boolean;
             setHostExcluded(config: GestureConfig, host: string, excluded: boolean): GestureConfig;
             isVideoFloatingBackgroundSeekExcluded(config: unknown, host: string): boolean;

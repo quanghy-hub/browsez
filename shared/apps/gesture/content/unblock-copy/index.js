@@ -147,8 +147,6 @@
         return new Set(blocked);
     };
 
-    unblockCopy.detectCopyProtection = detectCopyProtection;
-
     unblockCopy.createController = ({ getConfig }) => {
         const listeners = [];
         let observer = null;

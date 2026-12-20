@@ -39,8 +39,6 @@
     // Sau khi một key prefetch thất bại, chờ khoảng này mới thử lại để không
     // dập provider khi có lỗi tạm thời.
     youtubeSubtitles.PREFETCH_FAIL_COOLDOWN_MS = 8000;
-    // Ngân sách chờ kết quả dịch offline mỗi câu: quá hạn → fallback online.
-    youtubeSubtitles.OFFLINE_TRANSLATE_FAST_BUDGET_MS = 1200;
     // Trần chờ kết quả dịch trên đường hiển thị: request bị treo (provider
     // chậm/bị chặn) không được phép đóng băng phụ đề vĩnh viễn.
     youtubeSubtitles.LIVE_TRANSLATE_TIMEOUT_MS = 15000;

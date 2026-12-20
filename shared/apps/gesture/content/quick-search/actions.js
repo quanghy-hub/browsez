@@ -164,10 +164,8 @@
 
         return {
             openSearchTab,
-            translateBoxes,
             destroy: removeAllTranslateBoxes,
             cleanupTranslateBoxes: removeAllTranslateBoxes,
-            removeAllTranslateBoxes,
             async downloadImage(url, x, y) {
                 const toast = (message, duration) => ext.shared.toastCore.createToast(message, x, y, duration);
                 if (!isAllowedResourceUrl(url)) {

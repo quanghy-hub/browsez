@@ -135,8 +135,6 @@
         return state;
     };
 
-    const verify = async (overrideSettings = {}) => requestState('GET', null, overrideSettings);
-
     const pullConfig = async (overrideSettings = {}) => {
         const settings = {
             ...(await stateManager.loadSettings()),
@@ -213,7 +211,6 @@
     };
 
     ext.shared.cloudflareSyncApi = {
-        verify,
         pullConfig,
         bootstrapProfile,
         pushConfig,

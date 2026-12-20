@@ -342,16 +342,9 @@
         normalizeBlockText,
         normalizeTranslatableText,
         getTextKey,
-        getElementText,
-        getMeaningfulChildBlocks,
-        isParagraphLikeCandidate,
-        pickBetterBlock,
         isClippedContainer,
-        pointInElement,
         getTextBlock,
         hitTestTextBlock,
-        isInVideoZone,
-        isFlairElement,
-        getRedditCommentBlock
+        isInVideoZone
     };
 })();

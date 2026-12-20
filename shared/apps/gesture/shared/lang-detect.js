@@ -17,8 +17,6 @@
 
     ext.shared = ext.shared || {};
     ext.shared.langDetect = {
-        VI_ACCENTED_WORD,
-        VI_DISTINCT_WORD,
         isMostlyVietnamese
     };
 })();

@@ -188,9 +188,7 @@
         return {
             hideEditableSelectionPanel,
             syncEditableSelectionPanel,
-            applyEditableSelectionTranslation,
             evaluateEditableSelection,
-            requestTranslation,
             scheduleEditableSelectionEvaluation
         };
     };

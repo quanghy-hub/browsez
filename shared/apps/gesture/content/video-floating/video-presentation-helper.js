@@ -84,7 +84,6 @@
 
     videoFloating.presentationHelper = {
         captureVideoPresentation,
-        resetVideoPresentation,
         restoreVideoPresentation,
         moveNode,
         restoreNode,

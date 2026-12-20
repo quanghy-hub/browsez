@@ -555,20 +555,11 @@
 
         const isRecording = () => !!recorder;
 
-        // Config-watcher hook: controller.onConfigChange already calls stopScreenRecording
-        // on disable; this lets any watcher stop directly from here too.
-        const onConfigChange = () => {
-            if (ctx.isFeatureEnabled?.() === false) {
-                stopScreenRecording();
-            }
-        };
-
         return {
             toggleScreenRecording,
             stopScreenRecording,
             canUseScreenRecorder,
-            isRecording,
-            onConfigChange
+            isRecording
         };
     };
 })();

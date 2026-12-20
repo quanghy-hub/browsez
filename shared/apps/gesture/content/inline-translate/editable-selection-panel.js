@@ -137,11 +137,6 @@
                 onAction: onRetry
             });
         },
-        repositionEditableSelectionPanel(anchor) {
-            if (editableSelectionPanel?.style.display === 'block') {
-                applyEditableSelectionPanelPosition(anchor);
-            }
-        },
         hideEditableSelectionPanel() {
             editableSelectionActionHandler = null;
             if (editableSelectionPanel) {
