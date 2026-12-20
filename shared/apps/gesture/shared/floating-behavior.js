@@ -62,6 +62,20 @@
                 reset();
             };
 
+            // Click chuột/cảm ứng đã được xử lý ở pointerup phía trên; click phát sinh từ bàn phím
+            // (Enter/Space trên <button>), trợ lý tiếp cận hoặc gọi .click() có detail === 0 và không
+            // bao giờ tới pointerup, nên nhận thêm ở đây. Click từ phần tử con (vd. nút trong khung kéo)
+            // thuộc về nút con, không phải onClick của khung.
+            const onNativeClick = (event) => {
+                if (!onClick || event.detail !== 0 || (event.target && event.target !== target)) return;
+                try {
+                    origin = getInitialPosition?.() || origin;
+                } catch {
+                    /* giữ origin cũ */
+                }
+                onClick({ event, origin });
+            };
+
             const onPointerDown = (event) => {
                 if (event.button !== 0) return;
                 // Nút con của khung (vd. bật/tắt đọc phụ đề): bắt pointer ở đây sẽ nuốt luôn sự kiện click của nút.
@@ -87,6 +101,7 @@
             target.addEventListener('pointermove', onPointerMove, true);
             target.addEventListener('pointerup', onPointerUp, true);
             target.addEventListener('pointercancel', onPointerCancel, true);
+            target.addEventListener('click', onNativeClick);
 
             return () => {
                 reset();
@@ -94,6 +109,7 @@
                 target.removeEventListener('pointermove', onPointerMove, true);
                 target.removeEventListener('pointerup', onPointerUp, true);
                 target.removeEventListener('pointercancel', onPointerCancel, true);
+                target.removeEventListener('click', onNativeClick);
             };
         },
         bindOutsideClickGuard: ({ isOpen, containsTarget, onOutside, eventName = 'pointerdown', capture = true }) => {

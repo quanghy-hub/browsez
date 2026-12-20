@@ -29,11 +29,14 @@
             header.textContent = filter.name;
             panel.appendChild(header);
 
+            const unitLabel = { h: 'giờ', d: 'ngày', w: 'tuần', m: 'tháng', y: 'năm' }[filter.unit];
             filter.values.forEach((value) => {
                 const button = document.createElement('button');
                 button.type = 'button';
                 button.className = 'cell';
                 button.textContent = filter.unit === 'file' ? value : `${value}${filter.unit.toUpperCase()}`;
+                // Nhãn chữ trên nút ('1H') không tự giải thích ngoài ngữ cảnh cột; đặt aria-label đầy đủ.
+                button.setAttribute('aria-label', filter.unit === 'file' ? `Lọc file ${value}` : `${value} ${unitLabel} qua`);
                 button.addEventListener('click', (event) => {
                     floating.stopFloatingEvent(event);
                     if (filter.unit === 'file') onApplyFile(value);
@@ -51,7 +54,8 @@
     const isGoogleSearchPage = () => {
         const host = window.location.hostname.toLowerCase();
         const isGoogleHost = GOOGLE_HOST_RE.test(host);
-        return isGoogleHost && window.location.pathname === '/search' && /^https?:$/i.test(window.location.protocol);
+        const { pathname } = window.location;
+        return isGoogleHost && (pathname === '/search' || pathname === '/search/') && /^https?:$/i.test(window.location.protocol);
     };
 
     // Decode một component của query (xử lý cả '+'), lỗi decode thì giữ nguyên chuỗi gốc.
@@ -99,7 +103,7 @@
         segments.forEach((segment) => {
             const eqIndex = segment.indexOf('=');
             const rawKey = eqIndex >= 0 ? segment.slice(0, eqIndex) : segment;
-            if (decodeQueryComponent(rawKey) !== 'tbs') {
+            if (decodeQueryComponent(rawKey).toLowerCase() !== 'tbs') {
                 keptSegments.push(segment);
                 return;
             }
@@ -112,7 +116,7 @@
                     const colonIndex = pairText.indexOf(':');
                     const key = colonIndex >= 0 ? pairText.slice(0, colonIndex) : pairText;
                     // Hàm này chỉ đặt qdr:; qdf và mọi filter khác được giữ nguyên.
-                    if (key === 'qdr') return;
+                    if (key.toLowerCase() === 'qdr') return;
                     pairs.push({ key, value: colonIndex >= 0 ? pairText.slice(colonIndex + 1) : null });
                 });
             pushTbsSegment();
@@ -158,6 +162,11 @@
                     textContent: '🔍',
                     hidden: true
                 });
+                // createTriggerElement không nhận aria-label/title: nút chỉ có biểu tượng 🔍 nên phải
+                // tự đặt nhãn (updateUI bổ sung aria-expanded khi mở/đóng panel).
+                triggerRef.element.title = 'Lọc kết quả tìm kiếm';
+                triggerRef.element.setAttribute('aria-label', 'Lọc kết quả tìm kiếm Google');
+                triggerRef.element.setAttribute('aria-haspopup', 'true');
 
                 const panelRef = floating.createPanelRoot({
                     className: 'gesture-google-search-panel',
@@ -240,6 +249,7 @@
                 // Escape closes the panel and returns focus to its trigger (outside click stays as is).
                 const onKeydown = (event) => {
                     if (event.key !== 'Escape' || !config.open) return;
+                    event.preventDefault?.();
                     event.stopPropagation();
                     config.open = false;
                     updateUI();

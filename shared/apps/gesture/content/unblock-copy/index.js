@@ -20,15 +20,25 @@
         beforecut: ['onbeforecut']
     };
     const ALL_TYPES = Object.keys(HANDLERS_BY_TYPE);
+    const TYPE_BY_HANDLER_NAME = Object.fromEntries(
+        Object.entries(HANDLERS_BY_TYPE).flatMap(([type, names]) => names.map((name) => [name, type]))
+    );
+    const handlerNamesForTypes = (types) => [...new Set([...(types || ALL_TYPES)].flatMap((type) => HANDLERS_BY_TYPE[type] || []))];
     const SHORTCUT_TYPES = new Map([
         ['a', 'selectstart'],
         ['c', 'copy'],
         ['x', 'cut']
     ]);
     const COPY_TYPES = ['copy', 'cut', 'beforecopy', 'beforecut'];
+    // user-select:none blocks selection (and therefore copy/cut of it), but not the context menu.
+    const CSS_BLOCKED_TYPES = ['selectstart', ...COPY_TYPES];
     const EDITABLE_TAGS = ['INPUT', 'TEXTAREA', 'SELECT'];
     // A cancelled selectstart inside these is intentional (buttons, media, form fields), not a copy block.
     const NON_TEXT_SELECTOR = 'button, [draggable="true"], canvas, svg, video, [role="slider"], [role="button"], input, textarea, select';
+    // Extension UI roots (mirrors shared/extension-ui-guard.js) are never forced selectable.
+    const EXTENSION_UI_SELECTOR =
+        '#fvp-master-icon, #fvp-menu, #fvp-container, .gesture-google-search-trigger, .gesture-google-search-panel, #gesture-quick-search-ui-host, .gesture-quick-search-bubble';
+    const STYLE_EXCLUDED_SELECTOR = `${NON_TEXT_SELECTOR}, ${EXTENSION_UI_SELECTOR}`;
     const MIN_TEXT_LENGTH = 20;
     const CONTEXT_MENU_PROBE_MS = 300;
     const BLOCKED_HANDLER_SELECTOR = BLOCKED_HANDLER_NAMES.map((name) => `[${name}]`).join(',');
@@ -36,13 +46,26 @@
     // Only inline handler ATTRIBUTES are visible from this isolated world: handlers the page assigns with
     // JavaScript (`document.oncontextmenu = …`) read as null here, so they are handled by stopping the event
     // (unblockEvent) and detected from their outcome (see the outcome handlers below).
-    const clearBlockingHandlers = (root) => {
+    // Removes only the handler attributes for `types` (default: all). Non-Element/Document roots
+    // (e.g. window, whose handler props are not visible here) are ignored.
+    const clearBlockingHandlers = (root, types = ALL_TYPES, deep = true) => {
         if (!(root instanceof Element || root instanceof Document)) return;
-        const nodes = root instanceof Element ? [root] : [];
-        root.querySelectorAll?.(BLOCKED_HANDLER_SELECTOR).forEach((node) => nodes.push(node));
+        const names = handlerNamesForTypes(types);
+        if (!names.length) return;
+        const hasHandler = (node) => node instanceof Element && names.some((name) => node.hasAttribute?.(name));
+        const nodes = [];
+        const consider = (node) => {
+            if (hasHandler(node) && !nodes.includes(node)) nodes.push(node);
+        };
+        if (root instanceof Element) consider(root);
+        else [root.documentElement, root.body].forEach(consider);
+        if (deep) {
+            const selector = names.map((name) => `[${name}]`).join(',');
+            root.querySelectorAll?.(selector).forEach(consider);
+        }
         for (const node of nodes) {
             if (UI_GUARD?.isExtensionUiTarget?.(node)) continue;
-            BLOCKED_HANDLER_NAMES.forEach((name) => node.removeAttribute(name));
+            names.forEach((name) => node.removeAttribute(name));
         }
     };
 
@@ -64,7 +87,7 @@
         style.textContent = `
             html.gesture-unblock-copy,
             html.gesture-unblock-copy body,
-            html.gesture-unblock-copy body * {
+            html.gesture-unblock-copy body *:not(${STYLE_EXCLUDED_SELECTOR}) {
                 -webkit-user-select: text !important;
                 user-select: text !important;
             }
@@ -96,19 +119,32 @@
     // Static signatures visible from this world: inline handler attributes (`oncontextmenu="return false"`)
     // and `user-select: none` on <html>/<body>. Script-assigned blockers are caught by the outcome handlers.
     // Returns the set of event types the page blocks (empty set = nothing to unblock).
+    // Cached per page load; refresh() invalidates it. Event-time callers must not re-scan the
+    // whole document (and re-run getComputedStyle) for every guarded event.
+    let detectionCache = null;
+    const invalidateDetectionCache = () => {
+        detectionCache = null;
+    };
+
     const detectCopyProtection = () => {
+        if (detectionCache) return new Set(detectionCache);
         const blocked = new Set();
         const roots = [document.documentElement, document.body];
         for (const type of ALL_TYPES) {
-            const names = HANDLERS_BY_TYPE[type];
-            const selector = names.map((name) => `[${name}]`).join(',');
-            if (roots.some((node) => hasInlineHandler(node, names)) || document.querySelector?.(selector)) blocked.add(type);
+            if (roots.some((node) => hasInlineHandler(node, HANDLERS_BY_TYPE[type]))) blocked.add(type);
         }
-        // user-select:none on the page is the other common signature: it blocks selection, copy and cut.
+        // One combined scan for the rest of the document instead of one query per type.
+        document.querySelectorAll?.(BLOCKED_HANDLER_SELECTOR).forEach((node) => {
+            for (const type of ALL_TYPES) {
+                if (HANDLERS_BY_TYPE[type].some((name) => node.hasAttribute?.(name))) blocked.add(type);
+            }
+        });
+        // user-select:none on the page blocks selection (and copy/cut of it), not the context menu.
         if (isSelectionBlockedByCss(document.body) || isSelectionBlockedByCss(document.documentElement)) {
-            ALL_TYPES.forEach((type) => blocked.add(type));
+            CSS_BLOCKED_TYPES.forEach((type) => blocked.add(type));
         }
-        return blocked;
+        detectionCache = blocked;
+        return new Set(blocked);
     };
 
     unblockCopy.detectCopyProtection = detectCopyProtection;
@@ -124,6 +160,10 @@
         const learnedTypes = new Set();
         // Last pointer position, so the toast appears where the user is working.
         let lastPointer = null;
+        let pointerMoveRegistered = false;
+        // Selection snapshot taken in capture phase, before the page's keydown handler runs,
+        // so Ctrl+A outcome detection can tell "app selected itself" from "page blocked".
+        let shortcutSelectionBefore = null;
         // The one running context-menu probe, see armContextMenuProbe.
         let probe = null;
 
@@ -137,6 +177,8 @@
 
         const shouldAllow = (event, type = event.type) => {
             if (!active || !isEnabled() || !blockedTypes.has(type)) return false;
+            // Same guards as the outcome path: synthetic page events and editable targets are never hijacked.
+            if (!isUserEvent(event) || isEditableEvent(event)) return false;
             return !UI_GUARD?.isExtensionUiTarget?.(event);
         };
 
@@ -146,13 +188,12 @@
             fresh.forEach((type) => blockedTypes.add(type));
             if (!active) {
                 active = true;
-                ensureStyle();
                 setActiveClass(true);
                 startObserver();
             }
-            clearBlockingHandlers(window);
-            clearBlockingHandlers(document);
-            clearBlockingHandlers(document.documentElement);
+            // The user-select override is only needed when selection itself is blocked.
+            if (fresh.includes('selectstart')) ensureStyle();
+            clearBlockingHandlers(document, types);
         };
 
         const deactivate = () => {
@@ -170,6 +211,7 @@
         const detectFromEvent = (event) => {
             const names = HANDLERS_BY_TYPE[event.type];
             if (!names || !isEnabled() || blockedTypes.has(event.type)) return;
+            if (!isUserEvent(event) || isEditableEvent(event)) return;
             const path = typeof event.composedPath === 'function' ? event.composedPath() : [event.target, document, window];
             if (path.some((node) => hasInlineHandler(node, names)) || detectCopyProtection().has(event.type)) {
                 activate([event.type]);
@@ -179,7 +221,7 @@
         const unblockEvent = (event) => {
             detectFromEvent(event);
             if (!shouldAllow(event)) return;
-            clearBlockingHandlers(event.target);
+            clearBlockingHandlers(event.target, [event.type], false);
             event.stopImmediatePropagation();
         };
 
@@ -187,11 +229,13 @@
         // because keyboard-driven copy blockers cancel the shortcut before any copy event fires.
         const unblockCopyShortcut = (event) => {
             if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+            shortcutSelectionBefore = selectionSnapshot();
             const type = SHORTCUT_TYPES.get(String(event.key || '').toLowerCase());
             if (!type) return;
+            if (!isUserEvent(event) || isEditableEvent(event)) return;
             if (isEnabled() && !blockedTypes.has(type) && detectCopyProtection().has(type)) activate([type]);
             if (!shouldAllow(event, type)) return;
-            clearBlockingHandlers(event.target);
+            clearBlockingHandlers(event.target, [type], false);
             event.stopImmediatePropagation();
         };
 
@@ -199,12 +243,24 @@
             if (observer || !document.documentElement) return;
             observer = new MutationObserver((records) => {
                 if (!active || !isEnabled()) return;
+                const seenRoots = new Set();
+                const visitAddedNode = (node) => {
+                    if (!node || typeof node !== 'object') return;
+                    // A node already covered by an ancestor's scan needs no second subtree scan.
+                    for (let cursor = node; cursor; cursor = cursor.parentElement || cursor.parent) {
+                        if (seenRoots.has(cursor)) return;
+                    }
+                    seenRoots.add(node);
+                    clearBlockingHandlers(node, blockedTypes, true);
+                };
                 for (const record of records) {
                     if (record.type === 'attributes') {
-                        clearBlockingHandlers(record.target);
+                        const type = TYPE_BY_HANDLER_NAME[record.attributeName];
+                        // Attribute records concern the target itself; never re-scan its subtree.
+                        if (type && blockedTypes.has(type)) clearBlockingHandlers(record.target, [type], false);
                         continue;
                     }
-                    record.addedNodes.forEach((node) => clearBlockingHandlers(node));
+                    record.addedNodes.forEach(visitAddedNode);
                 }
             });
             observer.observe(document.documentElement, {
@@ -231,10 +287,28 @@
         const canDetect = (event) => isUserEvent(event) && isEnabled() && !UI_GUARD?.isExtensionUiTarget?.(event);
 
         const trackPointer = (event) => {
+            if (!isEnabled()) return;
             lastPointer = { x: event.clientX, y: event.clientY };
         };
 
+        // Registered only once the feature is enabled (not at creation while disabled).
+        // Tracking while enabled-but-inactive is required: the toast position is captured
+        // from pointermove that happens before the first learn().
+        const ensurePointerTracking = () => {
+            if (pointerMoveRegistered || !isEnabled()) return;
+            pointerMoveRegistered = true;
+            addListener(window, 'pointermove', trackPointer, { passive: true });
+        };
+
         const selectedText = () => String(window.getSelection?.() || '');
+
+        const selectionSnapshot = () => {
+            const selection = window.getSelection?.();
+            return {
+                text: String(selection || ''),
+                ranges: selection?.rangeCount ?? selection?.ranges?.length ?? 0
+            };
+        };
 
         const learn = (types) => {
             types.forEach((type) => learnedTypes.add(type));
@@ -245,9 +319,9 @@
         // The clipboard write is awaited: the success toast only shows when the write actually
         // succeeded (domUtils.copyText resolves false / throws when the browser denies it).
         const copyUnblocked = async () => {
-            learn(COPY_TYPES);
             const text = selectedText();
             if (!text) return;
+            learn(COPY_TYPES);
             const { x, y } = lastPointer || { x: window.innerWidth / 2, y: window.innerHeight / 2 };
             try {
                 const copyText = ext.shared.domUtils?.copyText;
@@ -288,11 +362,22 @@
             if (!(event.ctrlKey || event.metaKey) || event.altKey || !event.defaultPrevented) return;
             if (!canDetect(event) || isEditableEvent(event)) return;
             const type = SHORTCUT_TYPES.get(String(event.key || '').toLowerCase());
-            if (!type || blockedTypes.has(type)) return;
+            if (!type) return;
             if (type === 'selectstart') {
+                if (blockedTypes.has('selectstart')) {
+                    selectPageText();
+                    return;
+                }
+                // Only hijack when the app did not change the selection itself.
+                const before = shortcutSelectionBefore;
+                shortcutSelectionBefore = null;
+                if (before) {
+                    const now = selectionSnapshot();
+                    if (before.text !== now.text || before.ranges !== now.ranges) return;
+                }
                 learn(['selectstart']);
                 selectPageText();
-            } else if (selectedText()) {
+            } else if (!blockedTypes.has(type) && selectedText()) {
                 copyUnblocked();
             }
         };
@@ -307,17 +392,56 @@
             probe = null;
         };
 
+        const isMenuLikeNode = (node) => {
+            for (let cursor = node; cursor; cursor = cursor.parentElement || cursor.parent) {
+                const tag = String(cursor.tagName || '').toUpperCase();
+                if (tag === 'MENU' || tag === 'DIALOG') return true;
+                const role =
+                    typeof cursor.getAttribute === 'function'
+                        ? cursor.getAttribute('role')
+                        : cursor.attributes?.get?.('role') || '';
+                if (['menu', 'menubar', 'listbox', 'dialog'].includes(String(role || '').toLowerCase())) return true;
+                if (cursor.hasAttribute?.('popover')) return true;
+                const classText =
+                    typeof cursor.className === 'string'
+                        ? cursor.className
+                        : cursor.classList?.names
+                          ? [...cursor.classList.names].join(' ')
+                          : '';
+                const id = cursor.id || '';
+                if (/menu|popover/i.test(`${classText} ${id}`)) return true;
+            }
+            return false;
+        };
+
+        // Records without any node info cannot be classified; treat them as menu-like
+        // (conservative: stop the probe) rather than learning over a real menu.
+        const isMenuLikeMutation = (records) => {
+            let sawNode = false;
+            for (const record of records || []) {
+                for (const node of [record.target, ...(record.addedNodes || [])]) {
+                    if (!node || typeof node !== 'object') continue;
+                    sawNode = true;
+                    if (isMenuLikeNode(node)) return true;
+                }
+            }
+            return !sawNode;
+        };
+
         const armContextMenuProbe = (event) => {
             stopProbe();
             if (!canDetect(event) || blockedTypes.has('contextmenu') || !document.documentElement) return;
-            const observer = new MutationObserver(() => stopProbe());
+            const observer = new MutationObserver((records) => {
+                if (isMenuLikeMutation(records)) stopProbe();
+            });
             observer.observe(document.documentElement, {
                 childList: true,
                 subtree: true,
                 attributes: true,
                 attributeFilter: ['style', 'class', 'hidden', 'open']
             });
-            probe = { observer, timer: null };
+            // Fallback: if the bubble-phase outcome never arrives, the probe must not leak.
+            probe = { observer, timer: setTimeout(() => stopProbe(), CONTEXT_MENU_PROBE_MS) };
         };
 
         const detectContextMenu = (event) => {
@@ -327,6 +451,7 @@
                 return;
             }
             const { clientX: x, clientY: y } = event;
+            clearTimeout(probe.timer);
             probe.timer = setTimeout(() => {
                 stopProbe();
                 if (!isEnabled() || blockedTypes.has('contextmenu')) return;
@@ -338,7 +463,12 @@
         // Recomputes the blocked types from scratch, so turning forceAll off drops the forced types.
         const refresh = () => {
             deactivate();
-            if (!isEnabled()) return;
+            invalidateDetectionCache();
+            if (!isEnabled()) {
+                learnedTypes.clear();
+                return;
+            }
+            ensurePointerTracking();
             const types = isForcedEverywhere() ? ALL_TYPES : [...detectCopyProtection(), ...learnedTypes];
             if (types.length) activate(types);
         };
@@ -363,7 +493,7 @@
         Object.entries(outcomeHandlers).forEach(([eventName, handler]) => {
             addListener(window, eventName, handler, { capture: false, passive: true });
         });
-        addListener(window, 'pointermove', trackPointer, { passive: true });
+        // pointermove is registered lazily by ensurePointerTracking() once enabled.
 
         // The body (and its inline handlers / CSS) usually isn't parsed yet at document_start.
         const recheck = () => refresh();

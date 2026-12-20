@@ -14,6 +14,7 @@
         const state = {
             suppressUntil: 0,
             lpFired: false,
+            lpFiredAt: 0,
             lp: { timer: null, active: false, x: 0, y: 0 },
             tap: { start: null, last: null },
             edge: {
@@ -44,6 +45,19 @@
                 return { ...cfg, enabled: false };
             }
             return cfg;
+        };
+        // Snapshot cấu hình cho đường nóng touchmove: chỉ đọc lại khi onConfigChange,
+        // tránh getConfig + kiểm tra host-excluded (kèm spread) ở mọi lần di chuyển.
+        let configSnapshot = null;
+        const refreshConfigSnapshot = () => {
+            const cfg = getConfig();
+            configSnapshot = {
+                enabled: !!cfg.enabled,
+                edgeEnabled: !!cfg.edge?.enabled,
+                closeTabEnabled: !!cfg.closeTab?.enabled,
+                speedMultiplier: Math.max(1, Number(cfg.edge?.speed) || 3)
+            };
+            return configSnapshot;
         };
         const suppress = (ms = 500) => {
             state.suppressUntil = Date.now() + ms;
@@ -80,9 +94,15 @@
             window,
             'contextmenu',
             (event) => {
-                if (state.lpFired || state.lp.active || Date.now() < state.suppressUntil) {
+                // lpFired chỉ chắn contextmenu ngay sau long-press (cửa sổ 1s) và được
+                // tiêu thụ sau lần chắn đầu tiên, tránh chắn vô thời hạn các menu khác.
+                const lpFresh = state.lpFired && Date.now() - (state.lpFiredAt || 0) <= 1000;
+                if (lpFresh || state.lp.active || Date.now() < state.suppressUntil) {
                     preventDefaultIfCancelable(event);
                     event.stopPropagation();
+                    if (lpFresh) state.lpFired = false;
+                } else if (state.lpFired) {
+                    state.lpFired = false;
                 }
             },
             true
@@ -94,6 +114,7 @@
             (event) => {
                 const cfg = getConfig();
                 state.lpFired = false;
+                state.lpFiredAt = 0;
                 stopMomentum();
                 if (touch.isExtensionUiTarget(event)) {
                     cancelLongPress();
@@ -157,8 +178,9 @@
                     const cfgNow = getConfig();
                     if (!cfgNow.enabled || !cfgNow.lpress.enabled) return;
                     state.lpFired = true;
+                    state.lpFiredAt = Date.now();
                     openTabSafe(link.href, cfgNow.lpress.mode, context, suppress);
-                }, cfg.lpress.ms);
+                }, Number(cfg.lpress.ms) || 500);
             },
             // Never cancels: long-press and tap tracking only read the touch.
             { capture: true, passive: true }
@@ -184,7 +206,16 @@
             }
 
             if (!state.edge.active || event.touches.length !== 1) {
-                clearTapStart();
+                // Chỉ huỷ tap khi di chuyển thật (>12px) hoặc đa ngón tay; rung nhẹ dưới
+                // ngưỡng vẫn giữ để double-tap đóng tab hoạt động.
+                if (event.touches.length !== 1) {
+                    clearTapStart();
+                } else if (
+                    state.tap.start &&
+                    dist(event.touches[0].clientX, event.touches[0].clientY, state.tap.start.x, state.tap.start.y) > 12
+                ) {
+                    clearTapStart();
+                }
                 return;
             }
 
@@ -203,13 +234,19 @@
                 clearTapStart();
                 return;
             }
+            // Chưa khoá hướng (chưa đủ 8px): không cuộn dọc, không preventDefault, để OS
+            // tự xử lý các cử chỉ ngang sớm ở mép.
+            if (edge.lock !== 'y') {
+                edge.lastY = touchPoint.clientY;
+                edge.lastTime = Date.now();
+                return;
+            }
 
             const deltaY = edge.lastY - touchPoint.clientY;
             const now = Date.now();
             const deltaTime = Math.max(1, now - edge.lastTime);
 
-            const cfg = getConfig();
-            const speedMultiplier = Math.max(1, Number(cfg.edge.speed) || 3);
+            const speedMultiplier = (configSnapshot || refreshConfigSnapshot()).speedMultiplier;
             // Độ mạnh lấy lúc touchstart: ngón tay trôi khỏi mép giữa chừng vẫn cuộn tiếp.
             const scrollDelta = deltaY * edge.strength * speedMultiplier;
             edge.targetScrollTop += scrollDelta;
@@ -231,8 +268,8 @@
         const touchMoveListeners = [];
         let touchMoveActive = null;
         const syncTouchMoveListener = () => {
-            const cfg = getConfig();
-            const active = !!(cfg.enabled && cfg.edge.enabled);
+            const snapshot = refreshConfigSnapshot();
+            const active = !!(snapshot.enabled && snapshot.edgeEnabled);
             if (active === touchMoveActive) return;
             touchMoveActive = active;
             if (!active) state.edge.active = false;
@@ -247,49 +284,64 @@
         };
         syncTouchMoveListener();
 
-        addListener(
-            window,
-            'touchend',
-            (event) => {
-                cancelLongPress();
-                if (state.edge.active) {
-                    state.edge.active = false;
-                    const velocityAge = Date.now() - (state.edge.velocityTime || 0);
-                    if (Math.abs(state.edge.velocity) > 120 && velocityAge <= 120) {
-                        startMomentum(state.edge.velocity);
-                    }
+        const onTouchEnd = (event) => {
+            cancelLongPress();
+            if (state.edge.active) {
+                state.edge.active = false;
+                const velocityAge = Date.now() - (state.edge.velocityTime || 0);
+                if (Math.abs(state.edge.velocity) > 120 && velocityAge <= 120) {
+                    startMomentum(state.edge.velocity);
                 }
+            }
 
-                const start = state.tap.start;
-                clearTapStart();
-                if (!start || start.cancelled || Date.now() - start.time > 250) {
-                    return;
-                }
+            const start = state.tap.start;
+            clearTapStart();
+            if (!start || start.cancelled || Date.now() - start.time > 250) {
+                return;
+            }
 
-                const cfg = getConfig();
-                if (!cfg.enabled || !cfg.closeTab?.enabled) return;
+            const cfg = getConfig();
+            if (!cfg.enabled || !cfg.closeTab?.enabled) return;
 
-                const target = start.target;
-                if (isEditable(target) || isInteractive(target)) {
-                    return;
-                }
-                if (!isUserEvent(event)) return;
+            const target = start.target;
+            if (isEditable(target) || isInteractive(target)) {
+                return;
+            }
+            if (!isUserEvent(event)) return;
 
-                const now = Date.now();
-                const lastTap = state.tap.last;
-                const maxMs = Number(cfg.closeTab.ms) || 150;
-                if (lastTap && now - lastTap.time <= maxMs && dist(start.x, start.y, lastTap.x, lastTap.y) <= 40) {
-                    preventDefaultIfCancelable(event);
-                    event.stopPropagation();
-                    state.tap.last = null;
-                    closeCurrentTab(context, suppress);
-                    return;
-                }
+            const now = Date.now();
+            const lastTap = state.tap.last;
+            const maxMs = Number(cfg.closeTab.ms) || 150;
+            if (lastTap && now - lastTap.time <= maxMs && dist(start.x, start.y, lastTap.x, lastTap.y) <= 40) {
+                preventDefaultIfCancelable(event);
+                event.stopPropagation();
+                state.tap.last = null;
+                closeCurrentTab(context, suppress);
+                return;
+            }
 
-                state.tap.last = { x: start.x, y: start.y, time: now };
-            },
-            { capture: true, passive: false }
-        );
+            state.tap.last = { x: start.x, y: start.y, time: now };
+        };
+
+        // Non-passive chỉ khi double-tap closeTab bật (nơi duy nhất cần preventDefault ở touchend);
+        // còn lại passive để trình duyệt không phải chờ main thread, giống touchmove ở trên.
+        const touchEndListeners = [];
+        let touchEndActive = null;
+        const syncTouchEndListener = () => {
+            const snapshot = refreshConfigSnapshot();
+            const active = !!(snapshot.enabled && snapshot.closeTabEnabled);
+            if (active === touchEndActive) return;
+            touchEndActive = active;
+            touchEndListeners.splice(0).forEach((remove) => remove());
+            addListenerHelper(
+                touchEndListeners,
+                window,
+                'touchend',
+                onTouchEnd,
+                active ? { capture: true, passive: false } : { capture: true, passive: true }
+            );
+        };
+        syncTouchEndListener();
 
         addListener(
             window,
@@ -304,7 +356,21 @@
 
         return {
             onConfigChange() {
+                const snapshot = refreshConfigSnapshot();
                 syncTouchMoveListener();
+                syncTouchEndListener();
+                // Tắt giữa cử chỉ: dừng các RAF đã xếp hàng (edge render/momentum) và
+                // long-press đang chờ, không chỉ đổi trạng thái listener.
+                if (!snapshot.enabled) {
+                    state.edge.active = false;
+                    stopMomentum();
+                    stopEdgeRender();
+                    cancelLongPress();
+                } else if (!snapshot.edgeEnabled) {
+                    state.edge.active = false;
+                    stopMomentum();
+                    stopEdgeRender();
+                }
             },
             destroy() {
                 cancelLongPress();
@@ -312,6 +378,7 @@
                 stopEdgeRender();
                 clearTapStart();
                 touchMoveListeners.splice(0).forEach((remove) => remove());
+                touchEndListeners.splice(0).forEach((remove) => remove());
                 listeners.splice(0).forEach((remove) => remove());
             }
         };

@@ -49,6 +49,12 @@
             noticeUI.showSeekNotice(video, Math.round(nextTime - wheel.baseTime));
             return true;
         };
+        const getDeltaPixels = (event, value) => {
+            const delta = Number(value) || 0;
+            if (event?.deltaMode === 1) return delta * 16; // DOM_DELTA_LINE
+            if (event?.deltaMode === 2) return delta * Math.max(1, window.innerHeight || 0); // DOM_DELTA_PAGE
+            return delta;
+        };
         const stopSeekEvent = (event) => {
             if (event.cancelable) event.preventDefault();
             event.stopPropagation();
@@ -82,18 +88,36 @@
             pointer.x = event.clientX || 0;
             pointer.y = event.clientY || 0;
         };
-        const blurFocusedControl = () => {
-            const active = document.activeElement;
-            if (!(active instanceof HTMLElement) || targetFinder.isVideoSeekEditableTarget(active)) return;
-            if (active.matches('button, a, label, [role="button"], [tabindex]')) {
-                active.blur();
-            }
+        // Never blur the focused control on seek: arrow keys must not destroy the keyboard focus
+        // position. Seek is simply skipped when the event starts on an editable/interactive target
+        // (a focused media element itself still counts as the seek target).
+        const isInteractiveSeekTarget = (target) => {
+            const node = target instanceof Element ? target : null;
+            if (!node) return false;
+            if (node.tagName === 'VIDEO' || node.tagName === 'AUDIO') return false;
+            return Boolean(node.matches?.('button, a, label, [role="button"]'));
+        };
+        const invalidatePointerPosition = () => {
+            pointer.active = false;
+        };
+        const getFallbackSeekMedia = () => {
+            const focused = document.activeElement;
+            const candidates = [
+                focused instanceof Element && (focused.tagName === 'VIDEO' || focused.tagName === 'AUDIO') ? focused : null,
+                targetFinder.getFloatingActiveVideo?.(getFloatingWrapper()),
+                videoFloating.media?.detector?.getFullscreenMedia?.()
+            ];
+            return (
+                candidates.find((media) => media?.isConnected !== false && Number.isFinite(media?.duration) && media.duration > 0) ||
+                null
+            );
         };
         const onWheel = (event) => {
             if (!videoFloating.core.config.isFeatureEnabled()) return;
             if (targetFinder.isVideoSeekWheelBlockedTarget(event.target)) return;
-            const absX = Math.abs(event.deltaX || 0);
-            const absY = Math.abs(event.deltaY || 0);
+            const deltaXPixels = getDeltaPixels(event, event.deltaX);
+            const absX = Math.abs(deltaXPixels);
+            const absY = Math.abs(getDeltaPixels(event, event.deltaY));
             if (!absX || absX < absY * 0.8) return;
 
             const video =
@@ -104,52 +128,62 @@
                 if (!bridge || !targetFinder.isPointInFloatingUI(event.clientX || 0, event.clientY || 0)) return;
                 stopSeekEvent(event);
                 scheduleWheelReset();
-                seekFloatedIframeFromWheel(bridge, event.deltaX || 0);
+                seekFloatedIframeFromWheel(bridge, deltaXPixels);
                 return;
             }
             if (videoFloating.core.config.isBackgroundSeekExcluded() && !video.closest?.('#fvp-wrapper')) return;
 
             stopSeekEvent(event);
             scheduleWheelReset();
-            seekVideoFromWheel(video, event.deltaX || 0);
+            seekVideoFromWheel(video, deltaXPixels);
         };
         const onKeyDown = (event) => {
             if (!videoFloating.core.config.isFeatureEnabled() || videoFloating.core.config.getFeatureConfig().hotkeys === false) return;
             if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
             if (event.altKey || event.ctrlKey || event.metaKey) return;
-            if (!pointer.active || targetFinder.isVideoSeekEditableTarget(event.target)) return;
+            if (targetFinder.isVideoSeekEditableTarget(event.target) || isInteractiveSeekTarget(event.target)) return;
 
-            const video =
-                targetFinder.getSeekableVideoAtPoint(pointer.x, pointer.y, { includeFloating: true }) ||
-                targetFinder.getPlayingBackgroundAudio();
+            // With a live pointer the media under it (or playing background audio) wins. Without one
+            // (keyboard-only use, or the pointer position was invalidated on scroll/blur) fall back to
+            // the focused/floating/fullscreen media instead of stale coordinates or giving up.
+            const video = pointer.active
+                ? targetFinder.getSeekableVideoAtPoint(pointer.x, pointer.y, { includeFloating: true }) ||
+                  targetFinder.getPlayingBackgroundAudio()
+                : getFallbackSeekMedia() || targetFinder.getPlayingBackgroundAudio();
+            const step = Math.max(1, Number(videoFloating.core.config.getFeatureConfig().forwardStep) || 5);
             if (!video) {
                 const bridge = targetFinder.getFloatedIframeSeekBridge?.();
-                if (!bridge || !targetFinder.isPointInFloatingUI(pointer.x, pointer.y)) return;
-                const step = Math.max(1, Number(videoFloating.core.config.getFeatureConfig().forwardStep) || 5);
+                if (!bridge || (pointer.active && !targetFinder.isPointInFloatingUI(pointer.x, pointer.y))) return;
                 stopSeekEvent(event);
-                blurFocusedControl();
                 seekFloatedIframeBy(bridge, event.key === 'ArrowRight' ? step : -step);
                 return;
             }
             if (videoFloating.core.config.isBackgroundSeekExcluded() && !video.closest?.('#fvp-wrapper')) return;
 
-            const step = Math.max(1, Number(videoFloating.core.config.getFeatureConfig().forwardStep) || 5);
             stopSeekEvent(event);
-            blurFocusedControl();
             seekVideoBy(video, event.key === 'ArrowRight' ? step : -step);
         };
 
+        const PASSIVE_CAPTURE = { capture: true, passive: true };
+
         const install = () => {
-            window.addEventListener('pointermove', updatePointerPosition, { capture: true, passive: true });
-            window.addEventListener('pointerdown', updatePointerPosition, { capture: true, passive: true });
+            window.addEventListener('pointermove', updatePointerPosition, PASSIVE_CAPTURE);
+            window.addEventListener('pointerdown', updatePointerPosition, PASSIVE_CAPTURE);
+            // Cached pointer coordinates go stale on scroll / window blur: invalidate so arrow
+            // seeks fall back to focused/floating/fullscreen media instead of hitting whatever
+            // now sits at the old point.
+            window.addEventListener('scroll', invalidatePointerPosition, PASSIVE_CAPTURE);
+            window.addEventListener('blur', invalidatePointerPosition, PASSIVE_CAPTURE);
             // Non-passive on purpose: a horizontal wheel over a seekable video is cancelled so the page
             // does not scroll or trigger history navigation while seeking.
             window.addEventListener('wheel', onWheel, { capture: true, passive: false });
             document.addEventListener('keydown', onKeyDown, true);
 
             return () => {
-                window.removeEventListener('pointermove', updatePointerPosition, { capture: true, passive: true });
-                window.removeEventListener('pointerdown', updatePointerPosition, { capture: true, passive: true });
+                window.removeEventListener('pointermove', updatePointerPosition, PASSIVE_CAPTURE);
+                window.removeEventListener('pointerdown', updatePointerPosition, PASSIVE_CAPTURE);
+                window.removeEventListener('scroll', invalidatePointerPosition, PASSIVE_CAPTURE);
+                window.removeEventListener('blur', invalidatePointerPosition, PASSIVE_CAPTURE);
                 window.removeEventListener('wheel', onWheel, { capture: true, passive: false });
                 document.removeEventListener('keydown', onKeyDown, true);
                 clearTimeout(wheel.resetTimer);

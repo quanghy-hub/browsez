@@ -164,7 +164,8 @@
             typeof config.inlineTranslate.mutedColor === 'string' && config.inlineTranslate.mutedColor.trim()
                 ? config.inlineTranslate.mutedColor.trim()
                 : '#00bfff';
-        config.inlineTranslate.dedupeSeconds = clampNumber(config.inlineTranslate.dedupeSeconds, 0.7, 0.1, 10);
+        // Khoá cũ không còn nơi tiêu thụ (chặn trùng đã nằm ở translator/manager), xoá khỏi config đã lưu.
+        delete config.inlineTranslate.dedupeSeconds;
 
         config.youtubeSubtitles = config.youtubeSubtitles && typeof config.youtubeSubtitles === 'object' ? config.youtubeSubtitles : {};
         config.youtubeSubtitles.targetLang =

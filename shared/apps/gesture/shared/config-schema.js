@@ -104,8 +104,7 @@
             swipeMaxDurationMs: 500,
             swipeSlopeMax: 0.4,
             fontScale: 0.95,
-            mutedColor: '#00bfff',
-            dedupeSeconds: 0.7
+            mutedColor: '#00bfff'
         },
         youtubeSubtitles: {
             targetLang: 'vi',

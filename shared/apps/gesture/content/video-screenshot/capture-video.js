@@ -39,7 +39,12 @@
 
         const findActiveVideo = () => {
             const light = pickLargestVisible(document.querySelectorAll('video'));
-            if (light) return light;
+            if (light) {
+                // Light DOM có video: dọn cache shadow cũ để không giữ video đã detached.
+                lastDeepVideos = [];
+                lastDeepLookupAt = 0;
+                return light;
+            }
             const now = Date.now();
             if (now - lastDeepLookupAt >= DEEP_LOOKUP_INTERVAL_MS) {
                 lastDeepLookupAt = now;
@@ -48,14 +53,23 @@
             return pickLargestVisible(lastDeepVideos);
         };
 
+        const MAX_CAPTURE_DIMENSION = 2560;
+
         const captureVideoFrame = async (video) => {
             if (!video?.videoWidth || !video?.videoHeight) {
                 return false;
             }
+            // readyState < 2 (HAVE_CURRENT_DATA): chưa có frame → vẽ sẽ ra ảnh trắng.
+            if (!video.readyState || video.readyState < 2) {
+                showCaptureToast('Video chưa sẵn sàng để chụp', video);
+                return false;
+            }
 
+            // Cap kích thước để video 4K/8K không tốn bộ nhớ khổng lồ khi toDataURL PNG.
+            const scale = Math.min(1, MAX_CAPTURE_DIMENSION / Math.max(video.videoWidth, video.videoHeight));
             const canvas = document.createElement('canvas');
-            canvas.width = video.videoWidth;
-            canvas.height = video.videoHeight;
+            canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+            canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
             const canvasContext = canvas.getContext('2d');
             if (!canvasContext) {
                 throw new Error('Canvas 2D context unavailable');
@@ -73,7 +87,17 @@
                 // Fall through to anchor download below.
             }
 
-            fallbackDownload(url, filename);
+            // Chỉ coi là thành công khi fallback không báo thất bại tường minh (mặc định
+            // anchor-click không trả giá trị vẫn tính là đã tải).
+            try {
+                if (fallbackDownload(url, filename) === false) {
+                    showCaptureToast('Chụp ảnh video thất bại', video);
+                    return false;
+                }
+            } catch {
+                showCaptureToast('Chụp ảnh video thất bại', video);
+                return false;
+            }
             return true;
         };
 
@@ -87,8 +111,10 @@
                 return;
             }
             captureVideoFrame(activeVideo)
-                .then(() => {
-                    showCaptureToast('Đã lưu ảnh chụp video', activeVideo);
+                .then((saved) => {
+                    if (saved) {
+                        showCaptureToast('Đã lưu ảnh chụp video', activeVideo);
+                    }
                 })
                 .catch((error) => {
                     // Canvas bị "taint" khi video cross-origin thiếu CORS header.

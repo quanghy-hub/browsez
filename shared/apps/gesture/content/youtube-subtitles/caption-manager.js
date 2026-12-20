@@ -14,6 +14,7 @@
 
         let lastDeepVideoLookupAt = 0;
         let lastDeepButtonLookupAt = 0;
+        let activeSourceKey = null;
 
         const getCurrentVideo = () => {
             const video = document.querySelector('#movie_player video, .html5-video-player video') || document.querySelector('video');
@@ -33,7 +34,7 @@
             return ext.shared.domUtils.queryDeep('.ytp-subtitles-button');
         };
 
-        const isNativeCaptionEnabled = (video = getCurrentVideo()) => {
+        const isNativeCaptionEnabled = (video = getCurrentVideo(), knownDomText) => {
             if (getNativeCaptionButton()?.getAttribute('aria-pressed') === 'true') {
                 return true;
             }
@@ -41,10 +42,27 @@
             if (captionSource().getActiveCaptionTrack(video)) {
                 return true;
             }
+            if (knownDomText !== undefined) return !!knownDomText;
             return captionSource().hasDomCaptionText();
         };
 
+        const sourceKeyOfTrack = (track) =>
+            track ? ['track', track.src || '', track.language || track.lang || '', track.label || '', track.kind || ''].join('|') : 'dom';
+
+        // Đổi ngôn ngữ/track (hoặc transcript) giữa chừng: phần đã tiêu thụ và carry của ngôn ngữ cũ
+        // không được áp lên ngôn ngữ mới (sẽ bỏ mất từ đầu câu mới và chèn từ cũ vào trước).
+        const syncSourceIdentity = (key) => {
+            if (!key || key === activeSourceKey) return;
+            const hadPrevious = activeSourceKey !== null;
+            if (hadPrevious) resetCaptionState();
+            activeSourceKey = key;
+        };
+
         const resetCaptionState = () => {
+            // Vô hiệu hoá mọi bản dịch/chunk đang bay của nguồn cũ.
+            state.chunkToken = (Number(state.chunkToken) || 0) + 1;
+            state.renderGeneration = (Number(state.renderGeneration) || 0) + 1;
+            activeSourceKey = null;
             state.lastSource = '';
             state.lastRenderedSource = '';
             if (typeof captionSource().resetChunkState === 'function') captionSource().resetChunkState(state);
@@ -67,20 +85,25 @@
             const videoId = source?.getVideoId?.(video);
             if (!videoId || typeof source?.hasCues !== 'function' || !source.hasCues(videoId)) return null;
             const cue = source.getCueAt(videoId, Number(video.currentTime) || 0);
-            return { text: cue ? captionSource().normalizeCueText(cue.text) : '' };
+            const lang = source.getTrackLanguage?.(videoId) || '';
+            return { text: cue ? captionSource().normalizeCueText(cue.text) : '', key: `transcript:${videoId}|${lang}` };
         };
 
-        const getLiveSource = (video) => {
-            const captionTrack = captionSource().getActiveCaptionTrack(video);
+        const getLiveSource = (video, knownTrack, loadDomText) => {
+            const captionTrack = knownTrack !== undefined ? knownTrack : captionSource().getActiveCaptionTrack(video);
             if (captionTrack) {
                 // CỐ TÌNH KHÔNG đổi track.mode: YouTube chỉ bơm ASR đều khi track đang 'showing'. Phụ đề
                 // native được ẩn bằng CSS (.yt-translating).
-                return { text: captionSource().extractCaptionText(video, captionTrack), track: captionTrack };
+                return {
+                    text: captionSource().extractCaptionText(video, captionTrack),
+                    track: captionTrack,
+                    key: sourceKeyOfTrack(captionTrack)
+                };
             }
-            if (!captionSource().getSubtitleTracks(video).length) {
-                return { text: captionSource().extractCaptionText(video, null), track: null };
-            }
-            return null;
+            // Không có track showing (kể cả khi vẫn còn track disabled khác): đọc caption trong DOM
+            // (đường mobile). loadDomText tái dùng chuỗi đã trích một lần ở đầu lượt render.
+            const text = loadDomText ? loadDomText() : captionSource().extractCaptionText(video, null);
+            return { text, track: null, key: 'dom' };
         };
 
         // Theo dõi vị trí phát ở mọi lần render và phát hiện tua bằng độ lệch giữa thời gian video và
@@ -117,18 +140,35 @@
         const translateChunk = async (chunk, token, renderGeneration, translatedNode) => {
             state.liveTranslatePending = (Number(state.liveTranslatePending) || 0) + 1;
             let translation;
+            let timerId;
             try {
+                // Translator reject/throw phải thành kết quả lỗi để hiện thông điệp lỗi, không nuốt mất.
+                let translationPromise;
+                try {
+                    translationPromise = youtubeSubtitles.translator.translateCaption(chunk, settings());
+                } catch (error) {
+                    translationPromise = Promise.reject(error);
+                }
+                const guardedTranslation = Promise.resolve(translationPromise).catch((error) => ({
+                    text: '',
+                    error: String(error?.message || error || 'Lỗi dịch tạm thời, thử lại sau.')
+                }));
                 // Trần chờ an toàn: request bị treo (provider chậm/bị rate-limit) phải thoát sau timeout.
+                // Giới hạn seam: translateCaption(text, settings) chưa nhận AbortSignal nên request quá
+                // hạn không huỷ được phía provider; timer chỉ giúp ngừng chờ (và được clear ở finally).
                 translation = await Promise.race([
-                    youtubeSubtitles.translator.translateCaption(chunk, settings()),
+                    guardedTranslation,
                     new Promise((resolve) => {
-                        window.setTimeout(
+                        timerId = window.setTimeout(
                             () => resolve({ text: '', error: 'Dịch quá chậm, thử lại…' }),
                             youtubeSubtitles.LIVE_TRANSLATE_TIMEOUT_MS || 15000
                         );
                     })
                 ]);
+            } catch (error) {
+                translation = { text: '', error: String(error?.message || error || 'Lỗi dịch tạm thời, thử lại sau.') };
             } finally {
+                if (timerId !== undefined) window.clearTimeout?.(timerId);
                 // Bỏ cờ TRƯỚC khi ghi DOM để prefetch được phép chạy lại ngay.
                 state.liveTranslatePending = Math.max(0, (Number(state.liveTranslatePending) || 1) - 1);
             }
@@ -153,6 +193,7 @@
         };
 
         const showChunk = (chunk) => {
+            if (!state.enabled) return;
             const container = dom().ensureSubtitleContainer();
             dom().makeContainerDraggable(container, persistSettings);
             const originalNode = container.querySelector('.sub-original');
@@ -179,8 +220,30 @@
         const doRenderCurrentCaption = () => {
             // Chỉ đọc (không hiện khung phụ đề dịch): không vẽ gì, phụ đề gốc của YouTube giữ nguyên.
             if (state.display === false) return;
+            if (!state.enabled) {
+                clearSubtitles();
+                return;
+            }
             const video = state.video || getCurrentVideo();
-            if (!video || !isNativeCaptionEnabled(video)) {
+            if (!video) {
+                clearSubtitles();
+                return;
+            }
+            // Một lần trích DOM duy nhất mỗi lượt render: dùng luôn làm tín hiệu native-caption bật
+            // (mobile) và tái dùng cho getLiveSource thay vì quét DOM hai lần.
+            let domText = '';
+            let domTextLoaded = false;
+            const loadDomText = () => {
+                if (!domTextLoaded) {
+                    domTextLoaded = true;
+                    domText = captionSource().extractCaptionText(video, null) || '';
+                }
+                return domText;
+            };
+            const buttonPressed = getNativeCaptionButton()?.getAttribute('aria-pressed') === 'true';
+            const activeTrack = captionSource().getActiveCaptionTrack(video);
+            const nativeEnabled = buttonPressed || !!activeTrack || !!loadDomText();
+            if (!nativeEnabled) {
                 clearSubtitles();
                 return;
             }
@@ -190,6 +253,7 @@
             let hasTrack = false;
             const transcript = getTranscriptSource(video);
             if (transcript) {
+                syncSourceIdentity(transcript.key);
                 // Transcript: hiện nguyên cue, không chia chunk (không bao giờ mất chữ).
                 source = transcript.text;
                 if (source && source !== state.lastSource) {
@@ -197,11 +261,12 @@
                     chunk = source;
                 }
             } else {
-                const live = getLiveSource(video);
+                const live = getLiveSource(video, activeTrack, loadDomText);
                 if (!live) {
                     clearSubtitles();
                     return;
                 }
+                syncSourceIdentity(live.key);
                 hasTrack = !!live.track;
                 source = live.text;
                 if (source) {

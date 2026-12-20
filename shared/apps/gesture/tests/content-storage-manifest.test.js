@@ -22,6 +22,16 @@ module.exports = async ({ runTest, assert }) => {
         assert.equal(sandbox.memory[forumCache.STORAGE_PREFIX + 'forum.test'].minWidth, 900);
         const cached = await forumCache.read('forum.test');
         assert.equal(cached.fadeTime, 120);
+
+        // fadeTime 0 là giá trị hợp lệ sau normalize, không được bị đổi thành mặc định 150.
+        await forumCache.write('forum.test', { enabled: true, wide: false, minWidth: 900, gap: 0, fadeTime: 0, initDelay: 0 });
+        const zeroCached = await forumCache.read('forum.test');
+        assert.equal(zeroCached.fadeTime, 0);
+        assert.equal(zeroCached.gap, 0);
+
+        // Tắt forum thì cache bị xóa qua shared storage, không để lại cấu hình bật cũ cho early-hide.
+        await forumCache.write('forum.test', { enabled: false });
+        assert.equal(await forumCache.read('forum.test'), null);
     });
 
     await runTest('floating config: layout khung chỉ lưu trong extension storage, không đụng localStorage của trang', () => {

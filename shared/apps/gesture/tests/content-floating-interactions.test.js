@@ -327,6 +327,32 @@ module.exports = async ({ runTest, assert }) => {
         ctx.cleanup.forEach((fn) => fn());
     });
 
+    await runTest('floating drag: click bàn phím (.click()/detail=0) vẫn gọi onClick, click chuột không gọi trùng qua đường pointerup', () => {
+        const sandbox = createSandbox({ innerWidth: 1200, innerHeight: 800 });
+        load(sandbox, 'shared/viewport-core.js');
+        load(sandbox, 'shared/floating-utils.js');
+        load(sandbox, 'shared/floating-behavior.js');
+        const behavior = sandbox.GestureExtension.shared.floatingBehavior;
+        const button = new FakeElement('button');
+        let clicks = 0;
+        const unbind = behavior.bindDragBehavior({
+            target: button,
+            getInitialPosition: () => ({ left: 10, top: 20 }),
+            onClick: () => clicks++
+        });
+
+        button.emit('click', { detail: 0, target: button });
+        assert.equal(clicks, 1, 'click từ Enter/Space (detail=0) mở panel như click chuột');
+        button.emit('click', { detail: 1, target: button });
+        assert.equal(clicks, 1, 'click chuột (detail>=1) đã xử lý qua pointerup, không gọi trùng');
+        button.emit('pointerdown', { button: 0, pointerId: 1, clientX: 15, clientY: 25 });
+        sandbox.emit('pointerup', { pointerId: 1, buttons: 0, clientX: 15, clientY: 25 });
+        assert.equal(clicks, 2, 'click chuột thường vẫn qua pointerup');
+        unbind();
+        button.emit('click', { detail: 0, target: button });
+        assert.equal(clicks, 2, 'sau khi unbind, click bàn phím không còn gọi onClick');
+    });
+
     await runTest('floating box: resize không dính chuột, bỏ qua pointermove lạc (buttons=0) của Firefox', () => {
         const sandbox = createSandbox({ innerHeight: 800 });
         sandbox.GestureExtension.shared.touchCore = {

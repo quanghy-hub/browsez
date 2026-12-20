@@ -148,7 +148,6 @@ declare global {
             swipeSlopeMax?: number;
             fontScale?: number;
             mutedColor?: string;
-            dedupeSeconds?: number;
         };
         youtubeSubtitles?: {
             targetLang?: string;
@@ -223,6 +222,7 @@ declare global {
         storage?: {
             getLocal(keys: string | string[]): Promise<Record<string, unknown>>;
             setLocal(payload: Record<string, unknown>): Promise<void>;
+            removeLocal(keys: string | string[]): Promise<void>;
             getConfig(): Promise<GestureConfig>;
             saveConfig(config: GestureConfig): Promise<GestureConfig>;
             updateConfig(updater: (draft: GestureConfig) => GestureConfig | unknown): Promise<GestureConfig>;

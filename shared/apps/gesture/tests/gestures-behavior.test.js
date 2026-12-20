@@ -112,6 +112,9 @@ const createEnv = () => {
     return { sandbox, document, body, html, listeners, registrations, load, emit, flushFrames };
 };
 
+// Pager nay tích lũy hops rồi navigate một lần khi debounce timer bắn (xem gestures-desktop-fixes.test.js).
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 // Sự kiện giả: preventDefault đếm số lần gọi để biết trình duyệt có bị chặn cuộn hay không.
 const makeEvent = (fields = {}) => ({
     cancelable: true,
@@ -251,12 +254,14 @@ module.exports = async ({ runTest, assert }) => {
         }
     );
 
-    await runTest('gestures pager: ArrowRight bình thường lật trang, listener đăng ký ở bubble phase (capture false)', () => {
+    await runTest('gestures pager: ArrowRight bình thường lật trang sau debounce, listener đăng ký ở bubble phase (capture false)', async () => {
         const env = createDesktop();
         const event = keyDown(env, 'ArrowRight');
         env.emit('keydown', event);
-        assert.deepEqual(env.goPageCalls, [[1, 1, false]]);
+        assert.deepEqual(env.goPageCalls, [], 'chưa navigate ngay — chờ debounce timer');
         assert.equal(event.defaultPrevented, true);
+        await wait(280);
+        assert.deepEqual(env.goPageCalls, [[1, 1, false]]);
 
         const keydown = env.registrations.filter((registration) => registration.type === 'keydown');
         assert.equal(keydown.length, 1);
@@ -271,7 +276,7 @@ module.exports = async ({ runTest, assert }) => {
 
     await runTest(
         'gestures pager: đang mở lightbox/modal thì phím mũi tên thuộc về trang; dialog ẩn đứng trước không che dialog mở',
-        () => {
+        async () => {
             const env = createDesktop();
             env.document.overlays = [new FakeElement('dialog', { visible: false }), new FakeElement('div', { visible: true })];
             env.emit('keydown', keyDown(env, 'ArrowLeft'));
@@ -279,6 +284,8 @@ module.exports = async ({ runTest, assert }) => {
 
             env.document.overlays = [new FakeElement('dialog', { visible: false })];
             env.emit('keydown', keyDown(env, 'ArrowLeft'));
+            assert.deepEqual(env.goPageCalls, [], 'chưa navigate ngay — chờ debounce timer');
+            await wait(280);
             assert.deepEqual(env.goPageCalls, [[-1, 1, false]]);
         }
     );

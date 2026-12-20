@@ -7,33 +7,76 @@
 
         const createCaptionObserver = (onChange) => {
             let mutationObserver = null;
+            let target = null;
             let debounceTimer = 0;
+            let maxWaitTimer = 0;
+            let pollTimer = 0;
+            const PLAYER_POLL_MS = 300;
+            const OBSERVE_OPTIONS = {
+                childList: true,
+                subtree: true,
+                attributes: true,
+                attributeFilter: ['aria-pressed', 'class'],
+                characterData: true
+            };
+            const flushOnChange = () => {
+                window.clearTimeout(debounceTimer);
+                window.clearTimeout(maxWaitTimer);
+                debounceTimer = 0;
+                maxWaitTimer = 0;
+                onChange();
+            };
             // Gom nhiều mutation phát trong một nhịp trước khi render lại,
             // tránh pipeline dịch chạy hàng chục lần/giây khi player tự mutation.
+            // Debounce thuần bị đói vô hạn khi mutation đến liên tục <100ms một nhịp:
+            // thêm maxWait (kể từ mutation đầu tiên chưa flush) để onChange vẫn bắn
+            // đều, rồi đợt mutation tiếp theo mở cửa sổ mới.
             const scheduleOnChange = () => {
+                const delay = youtubeSubtitles.CAPTION_MUTATION_DEBOUNCE_MS || 100;
                 window.clearTimeout(debounceTimer);
-                debounceTimer = window.setTimeout(() => onChange(), youtubeSubtitles.CAPTION_MUTATION_DEBOUNCE_MS || 100);
+                debounceTimer = window.setTimeout(flushOnChange, delay);
+                if (!maxWaitTimer) {
+                    maxWaitTimer = window.setTimeout(flushOnChange, delay);
+                }
+            };
+            const bindToCurrentPlayer = () => {
+                const player = document.querySelector('#movie_player, .html5-video-player');
+                if (player === target) {
+                    return;
+                }
+                mutationObserver?.disconnect();
+                target = player;
+                if (target) {
+                    mutationObserver = mutationObserver || new MutationObserver(scheduleOnChange);
+                    mutationObserver.observe(target, OBSERVE_OPTIONS);
+                }
+            };
+            const stopPolling = () => {
+                window.clearInterval(pollTimer);
+                pollTimer = 0;
             };
             return {
                 start() {
-                    if (mutationObserver) {
+                    if (mutationObserver || pollTimer) {
                         return;
                     }
                     mutationObserver = new MutationObserver(scheduleOnChange);
-                    const target = document.querySelector('#movie_player, .html5-video-player') || document.body;
-                    mutationObserver.observe(target, {
-                        childList: true,
-                        subtree: true,
-                        attributes: true,
-                        attributeFilter: ['aria-pressed', 'class'],
-                        characterData: true
-                    });
+                    // Chỉ observe khi player thật sự tồn tại (không fallback cả
+                    // document.body); chưa có thì poll nhẹ chờ player xuất hiện,
+                    // và poll cũng bắt nhịp khi player bị thay thế (target cũ
+                    // disconnected hoặc một node mới là first match).
+                    bindToCurrentPlayer();
+                    pollTimer = window.setInterval(bindToCurrentPlayer, PLAYER_POLL_MS);
                 },
                 stop() {
+                    stopPolling();
                     mutationObserver?.disconnect();
                     mutationObserver = null;
+                    target = null;
                     window.clearTimeout(debounceTimer);
+                    window.clearTimeout(maxWaitTimer);
                     debounceTimer = 0;
+                    maxWaitTimer = 0;
                 }
             };
         };
@@ -77,7 +120,22 @@
             video.addEventListener('timeupdate', state.videoSyncHandler);
             video.addEventListener('seeked', state.videoSyncHandler);
             video.addEventListener('loadedmetadata', state.videoSyncHandler);
-            state.detachTrackListener = youtubeSubtitles.captionSource.bindTrackCueChange(video, state.videoSyncHandler);
+            // Chỉ coi là đã bind khi gắn track listener thành công: nếu hàm này
+            // vắng mặt thì bỏ qua (optional), nếu ném lỗi thì rollback toàn bộ
+            // để lần bind sau không bị isSameVideo guard chặn nửa chừng.
+            try {
+                state.detachTrackListener =
+                    youtubeSubtitles.captionSource?.bindTrackCueChange?.(video, state.videoSyncHandler) || null;
+            } catch {
+                video.removeEventListener('timeupdate', state.videoSyncHandler);
+                video.removeEventListener('seeked', state.videoSyncHandler);
+                video.removeEventListener('loadedmetadata', state.videoSyncHandler);
+                state.detachTrackListener = null;
+                if (state.video === video) {
+                    state.video = null;
+                    state.videoSyncHandler = null;
+                }
+            }
         };
 
         return {

@@ -48,7 +48,7 @@
             if (now - lastAutoSyncAt < 350) return;
             lastAutoSyncAt = now;
 
-            floatingSession.float(preferredVideo);
+            floatingSession?.float(preferredVideo);
         };
 
         // Only follow playback the user started. Feeds autoplay (muted) clips as they scroll into view, and
@@ -76,16 +76,24 @@
         };
         const isFeedHandoff = () => !!ctx.curVid?.paused && performance.now() - floatedStoppedAt < FEED_HANDOFF_MS;
 
+        // The 80ms decision delay must not outlive destroy: pending timers are tracked here and
+        // cleared by the cleanup registered in bindEvents; the callback also re-checks liveness.
+        let syncAlive = true;
+        const pendingSyncTimers = new Set();
+
         const onDirectVideoPlayback = (event) => {
-            if (!videoFloating.core.config.isFeatureEnabled()) return;
+            if (!syncAlive || !videoFloating.core.config.isFeatureEnabled()) return;
             const video = getPlaybackEventVideo(event);
             if (!video || !video.isConnected || video.closest('#fvp-wrapper')) return;
             if (!ctx.curVid) return;
             const userStarted = isUserStartedPlayback(video);
             // The feed may stop the floated clip just after starting the next one, so decide a moment later.
-            window.setTimeout(() => {
+            const timer = window.setTimeout(() => {
+                pendingSyncTimers.delete(timer);
+                if (!syncAlive) return;
                 if (userStarted || isFeedHandoff()) syncFloatingWithPlayingDirectVideo(video);
             }, 80);
+            pendingSyncTimers.add(timer);
         };
 
         // Event-driven only: media events (captured on window) are the sole trigger, so no periodic
@@ -101,6 +109,11 @@
                 window.addEventListener(eventName, listener, true);
                 ctx.cleanup.push(() => window.removeEventListener(eventName, listener, true));
             }
+            ctx.cleanup.push(() => {
+                syncAlive = false;
+                for (const timer of pendingSyncTimers) window.clearTimeout(timer);
+                pendingSyncTimers.clear();
+            });
         };
 
         return { bindEvents, setFloatingSession };

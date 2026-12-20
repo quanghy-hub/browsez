@@ -16,6 +16,7 @@
         const { isFeatureEnabled } = videoFloating.core.config;
 
         const getAvailableMediaItems = () => {
+            if (!floatingSession) return [];
             const detector = videoFloating.media.detector;
             const videos = floatingSession.getVideos();
             const videoItems = videos.map((video, index) => ({
@@ -23,7 +24,7 @@
                 key: `video-${index}`,
                 label: `Video ${index + 1}`,
                 active: video === ctx.curVid,
-                onSelect: () => floatingSession.float(video)
+                onSelect: () => floatingSession?.float(video)
             }));
             const trackedIframes = detector.getTrackedIframeEntries(ctx.iframeVideoMap, videos).map(([iframe]) => iframe);
             let fallbackIframes = [];
@@ -45,7 +46,7 @@
                     key: `iframe-${index}`,
                     label: `iFrame: ${domain}`,
                     active: iframe === ctx.floatedIframe,
-                    onSelect: () => floatingSession.floatIframe(iframe)
+                    onSelect: () => floatingSession?.floatIframe(iframe)
                 };
             });
             return [...videoItems, ...iframeItems];
@@ -84,17 +85,37 @@
             ctx.menuRef.element.style.maxHeight = '';
 
             const clamp = videoFloating.core.utils.clamp;
-            ctx.menuRef.setPosition(clamp(rect.left, 10, innerWidth - 206), innerHeight - rect.bottom < 300 ? 'auto' : rect.bottom + 10);
-            if (innerHeight - rect.bottom < 300) ctx.menuRef.element.style.bottom = `${innerHeight - rect.top + 10}px`;
-            else ctx.menuRef.element.style.bottom = 'auto';
+            const menuEl = ctx.menuRef.element;
+            const left = clamp(rect.left, 10, innerWidth - 206);
+            // Provisional placement below the anchor; corrected below once the rendered
+            // menu height is known (a fixed threshold ignores tall menus).
+            ctx.menuRef.setPosition(left, rect.bottom + 10);
+            menuEl.style.bottom = 'auto';
 
             renderMenu();
             ctx.menuRef.show('flex');
+            const menuHeight =
+                menuEl.getBoundingClientRect?.().height || menuEl.offsetHeight || menuEl.clientHeight || menuEl.scrollHeight || 0;
+            const spaceBelow = innerHeight - rect.bottom;
+            if (menuHeight > 0 && spaceBelow < menuHeight + 10) {
+                if (rect.top >= menuHeight + 10) {
+                    ctx.menuRef.setPosition(left, 'auto');
+                    menuEl.style.bottom = `${innerHeight - rect.top + 10}px`;
+                } else {
+                    // Neither side fits the whole menu: clamp to what is below the anchor.
+                    menuEl.style.maxHeight = `${Math.max(40, spaceBelow)}px`;
+                }
+            } else if (menuHeight === 0 && spaceBelow < 300) {
+                // Height unmeasurable (e.g. display:none styles): keep the legacy guess.
+                ctx.menuRef.setPosition(left, 'auto');
+                menuEl.style.bottom = `${innerHeight - rect.top + 10}px`;
+            }
         };
 
         // Icon tap: the best direct video, else the first player iframe in the menu.
         const floatFirstAvailableMedia = () => {
             if (!isFeatureEnabled()) return;
+            if (!floatingSession) return;
             ctx.menuRef?.hide();
             const preferredVideo = videoFloating.media.detector.getDirectVideos()[0];
             if (preferredVideo) {

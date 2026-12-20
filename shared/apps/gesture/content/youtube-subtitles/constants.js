@@ -52,5 +52,18 @@
     youtubeSubtitles.TTS_MAX_RATE = 2.5;
     youtubeSubtitles.TTS_DEFAULT_CHARS_PER_SECOND = 12;
     youtubeSubtitles.TTS_START_TIMEOUT_MS = 4000;
-    youtubeSubtitles.isWatchPage = () => /\/watch|[?&]v=/.test(window.location.href);
+    youtubeSubtitles.isWatchPage = () => {
+        try {
+            const url = new URL(window.location.href);
+            const host = url.hostname;
+            const isYoutubeHost =
+                host === 'youtube.com' ||
+                host.endsWith('.youtube.com') ||
+                host === 'youtube-nocookie.com' ||
+                host.endsWith('.youtube-nocookie.com');
+            return isYoutubeHost && url.pathname === '/watch' && !!url.searchParams.get('v');
+        } catch {
+            return false;
+        }
+    };
 })();

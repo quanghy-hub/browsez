@@ -13,7 +13,6 @@
             lastRenderedSource: '',
             consumedWordCount: 0,
             renderGeneration: 0,
-            mounted: false,
             pageEventsBound: false,
             video: null,
             detachTrackListener: null,
@@ -26,7 +25,17 @@
             state.renderGeneration += 1;
         };
 
+        // storage.updateConfig đã enqueue tuần tự ở tầng storage (updater áp
+        // lên draft tươi khi tới lượt), nên controller chỉ cần chốt thứ tự
+        // reconcile: mỗi lần ghi nhận một seq tăng dần, kết quả của ghi cũ
+        // resolve sau không được ghi đè settings lạc quan của ghi mới hơn
+        // (và không rollback đè lên ghi mới hơn khi lỗi). Ghi lỗi khi còn là
+        // ghi mới nhất thì rollback settings lạc quan về snapshot trước ghi.
+        let persistSeq = 0;
+        let enginePrimeTimer = 0;
         const persistSettings = async (partial) => {
+            const seq = ++persistSeq;
+            const before = settings;
             settings = {
                 ...settings,
                 ...partial,
@@ -35,19 +44,30 @@
                     ...(partial.containerPosition ?? {})
                 }
             };
-            const nextConfig = await storage.updateConfig((draft) => {
-                draft.youtubeSubtitles = {
-                    ...draft.youtubeSubtitles,
-                    ...partial,
-                    containerPosition: {
-                        ...draft.youtubeSubtitles.containerPosition,
-                        ...(partial.containerPosition ?? {})
-                    }
-                };
-                return draft;
-            });
-            settings = nextConfig.youtubeSubtitles;
-            youtubeSubtitles.dom.applySettingsStyles(settings);
+            try {
+                const nextConfig = await storage.updateConfig((draft) => {
+                    draft.youtubeSubtitles = {
+                        ...draft.youtubeSubtitles,
+                        ...partial,
+                        containerPosition: {
+                            ...draft.youtubeSubtitles.containerPosition,
+                            ...(partial.containerPosition ?? {})
+                        }
+                    };
+                    return draft;
+                });
+                if (seq === persistSeq) {
+                    settings = nextConfig.youtubeSubtitles;
+                    youtubeSubtitles.dom.applySettingsStyles(settings);
+                }
+                return settings;
+            } catch (error) {
+                if (seq === persistSeq) {
+                    settings = before;
+                    youtubeSubtitles.dom.applySettingsStyles(settings);
+                }
+                throw error;
+            }
         };
 
         const captionManager = youtubeSubtitles.createCaptionManager({
@@ -107,7 +127,9 @@
         youtubeSubtitles.dom.setTtsRateHandler(() => {
             const current = Number(settings?.ttsRate) || 1.5;
             const next = TTS_RATE_STEPS.find((step) => step > current + 0.01) ?? TTS_RATE_STEPS[0];
-            persistSettings({ ttsRate: next }).catch(() => {});
+            persistSettings({ ttsRate: next }).catch(() =>
+                youtubeSubtitles.dom.setTtsButtonState({ rate: Number(settings?.ttsRate) || 1.5 })
+            );
             youtubeSubtitles.dom.setTtsButtonState({ rate: next });
         });
 
@@ -165,7 +187,9 @@
             videoSync.bindVideoSync(video);
             // Track/cues nạp bất đồng bộ sau khi bật: quét prefetch sớm thêm
             // một nhịp nữa để dịch được trước đoạn sắp phát.
-            window.setTimeout(() => {
+            window.clearTimeout(enginePrimeTimer);
+            enginePrimeTimer = window.setTimeout(() => {
+                enginePrimeTimer = 0;
                 if (state.enabled) {
                     prefetcher.pump({ force: true });
                 }
@@ -209,13 +233,16 @@
 
         const startTranslationMode = applyMode;
 
+        // Áp dụng lạc quan ngay để UI phản hồi tức thì; persistSettings tự
+        // rollback settings khi ghi lỗi, catch ở đây chạy lại applyMode để đưa
+        // engine/UI về đúng settings đã rollback thay vì lệch lạc quan.
         const toggleTranslationMode = () => {
-            persistSettings({ enabled: !settings?.enabled }).catch(() => {});
+            persistSettings({ enabled: !settings?.enabled }).catch(() => applyMode());
             applyMode();
         };
 
         const toggleTts = () => {
-            persistSettings({ ttsEnabled: !settings?.ttsEnabled }).catch(() => {});
+            persistSettings({ ttsEnabled: !settings?.ttsEnabled }).catch(() => applyMode());
             applyMode();
         };
 
@@ -298,12 +325,19 @@
                 }
             },
             destroy() {
+                window.clearTimeout(enginePrimeTimer);
+                enginePrimeTimer = 0;
                 stopTranslationMode();
                 observer?.stop();
                 pageEvents.destroy();
                 unbindOverlayHost();
                 unsubscribeCapture();
                 timedtext?.stopCapture?.();
+                // Gỡ các handler đã đăng ký chéo khi tạo controller, không để
+                // closure của instance đã huỷ sống sót qua các setter dùng chung.
+                youtubeSubtitles.translator.setSourceLanguageProvider(null);
+                youtubeSubtitles.dom.setTtsRateHandler?.(null);
+                youtubeSubtitles.dom.setTtsToggleHandler?.(null);
             }
         };
     };

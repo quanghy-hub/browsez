@@ -96,8 +96,16 @@
                     title: 'Trích xuất văn bản từ ảnh',
                     glyph: QUICK_GLYPHS.ocr,
                     onClick: () => {
-                        actions.runOcr(session.url, session.x, session.y);
-                        sessionManager.hideImageBubble();
+                        try {
+                            const result = actions.runOcr(session.url, session.x, session.y);
+                            result?.catch?.(() => {
+                                ext.shared.toastCore?.createToast?.('Không trích xuất được văn bản từ ảnh', session.x, session.y, 1800);
+                            });
+                        } catch {
+                            ext.shared.toastCore?.createToast?.('Không trích xuất được văn bản từ ảnh', session.x, session.y, 1800);
+                        } finally {
+                            sessionManager.hideImageBubble();
+                        }
                     }
                 },
                 {

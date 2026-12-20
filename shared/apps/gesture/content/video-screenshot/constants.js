@@ -31,9 +31,22 @@
         return `${base}_${Date.now()}.png`;
     };
 
-    videoScreenshot.buildRecordingFilename = () => {
+    // Accepts a MIME type ('video/mp4;codecs=...') or a bare extension ('mp4');
+    // defaults to webm so existing callers without an argument keep .webm names.
+    videoScreenshot.buildRecordingFilename = (mimeTypeOrExtension = '') => {
         const base = ext.shared.domUtils.sanitizeFilename(document.title || 'screen-recording') || 'screen-recording';
-        return `${base}_${Date.now()}.webm`;
+        const raw = String(mimeTypeOrExtension || '').toLowerCase();
+        let extension = 'webm';
+        if (raw.startsWith('video/mp4') || raw === 'mp4') {
+            extension = 'mp4';
+        } else if (raw.startsWith('video/quicktime') || raw === 'mov') {
+            extension = 'mov';
+        } else if (raw.startsWith('video/webm') || raw === 'webm') {
+            extension = 'webm';
+        } else if (raw && !raw.includes('/')) {
+            extension = raw.replace(/[^a-z0-9]/g, '') || 'webm';
+        }
+        return `${base}_${Date.now()}.${extension}`;
     };
 
     videoScreenshot.fallbackDownload = (url, filename) => {

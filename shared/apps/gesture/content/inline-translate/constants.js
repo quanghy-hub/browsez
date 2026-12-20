@@ -3,7 +3,8 @@
     const inlineTranslate = (ext.inlineTranslate = ext.inlineTranslate || {});
 
     inlineTranslate.JUNK = /[\s\d\p{P}\p{S}\p{M}\p{C}\u200B-\u200D\uFEFF]/gu;
-    inlineTranslate.IS_REDDIT = window.location.hostname.includes('reddit.com');
+    inlineTranslate.IS_REDDIT =
+        window.location.hostname === 'reddit.com' || window.location.hostname.endsWith('.reddit.com');
     inlineTranslate.REDDIT_SELECTORS = Object.freeze([
         'div[id$="-post-rtjson-content"]',
         '.md',

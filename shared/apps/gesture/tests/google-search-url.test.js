@@ -30,6 +30,13 @@ module.exports = async ({ runTest, assert }) => {
         assert.equal(at('https://www.google.com/maps').isGoogleSearchPage(), false);
         assert.equal(at('https://www.google.com/').isGoogleSearchPage(), false);
         assert.equal(at('https://example.com/search?q=mèo').isGoogleSearchPage(), false);
+        assert.equal(at('https://www.google.co.uk/search?q=mèo').isGoogleSearchPage(), true, 'google.co.uk');
+        assert.equal(at('https://www.google.com.vn/search?q=mèo').isGoogleSearchPage(), true, 'google.com.vn');
+        assert.equal(at('https://www.google.com/search/?q=mèo').isGoogleSearchPage(), true, 'dấu / cuối sau /search');
+        assert.equal(at('https://evilgoogle.com/search?q=mèo').isGoogleSearchPage(), false, 'host giả mạo tiền tố');
+        assert.equal(at('https://notgoogle.com/search?q=mèo').isGoogleSearchPage(), false, 'host giả mạo tiền tố');
+        assert.equal(at('https://google.com.evil.com/search?q=mèo').isGoogleSearchPage(), false, 'host giả mạo hậu tố');
+        assert.equal(at('http://www.google.com/search?q=mèo').isGoogleSearchPage(), true, 'http vẫn nhận diện');
     });
 
     await runTest('googleSearch: buildTimeFilterUrl thay qdr: cũ nhưng giữ li:1 và các tham số khác', () => {
@@ -45,5 +52,16 @@ module.exports = async ({ runTest, assert }) => {
             'qdr:m3',
             'no stray comma when tbs was missing'
         );
+    });
+
+    await runTest('googleSearch: buildTimeFilterUrl gộp tbs lặp, bỏ QDR cũ viết hoa/mã hoá, giữ hash', () => {
+        const { buildTimeFilterUrl } = loadGoogleSearch('https://www.google.com/search?q=x');
+        // Hai tham số tbs lặp nhau (%2C/%3A đã mã hoá) phải gộp thành một, qdr cũ bị thay đúng một lần.
+        const merged = buildTimeFilterUrl('https://www.google.com/search?q=x&tbs=li%3A1&tbs=QDR%3Ad#frag', 'm', 3);
+        const mergedUrl = new URL(merged);
+        assert.equal(mergedUrl.searchParams.get('tbs'), 'li:1,qdr:m3');
+        assert.equal(mergedUrl.searchParams.getAll('tbs').length, 1, 'chỉ còn một tham số tbs');
+        assert.equal(mergedUrl.hash, '#frag', 'hash được giữ nguyên');
+        assert.equal(mergedUrl.searchParams.get('q'), 'x', 'tham số khác giữ nguyên');
     });
 };

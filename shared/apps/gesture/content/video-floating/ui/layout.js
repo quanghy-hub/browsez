@@ -112,21 +112,53 @@
             };
         };
 
-        const updateLeftPanelLayout = () => {
+        // Cached panel metrics/visibility: applyBoxLayout runs per drag/resize move, so the
+        // getComputedStyle storm is paid once and only redone when children/visibility change.
+        let cachedMetrics = null;
+        let cachedVisibilityKey = null;
+        let cachedItemCount = 0;
+        let lastPanelLayoutKey = '';
+        let panelRafId = 0;
+
+        const visibilityKeyOf = (children) =>
+            [...children]
+                .map((node) =>
+                    [
+                        node?.id || '',
+                        node?.hidden === true ? '1' : '',
+                        node?.style?.display || '',
+                        node?.style?.position || '',
+                        typeof node?.className === 'string' ? node.className : ''
+                    ].join(':')
+                )
+                .join('|');
+
+        const computeLeftPanelLayout = () => {
             const panel = $('fvp-left-panel');
             if (!panel || !ctx.box || ctx.box.style.display === 'none') return;
-            const visibleItems = [...panel.children].filter((node) => {
-                if (!(node instanceof HTMLElement)) return false;
-                if (node.id === 'fvp-res-popup') return false;
-                const style = getComputedStyle(node);
-                return style.display !== 'none' && style.position !== 'absolute';
-            });
-            const itemCount = visibleItems.length;
+            const key = visibilityKeyOf(panel.children);
+            if (key !== cachedVisibilityKey) {
+                cachedVisibilityKey = key;
+                cachedItemCount = [...panel.children].filter((node) => {
+                    if (!(node instanceof HTMLElement)) return false;
+                    if (node.id === 'fvp-res-popup') return false;
+                    if (node.hidden) return false;
+                    const style = getComputedStyle(node);
+                    return style.display !== 'none' && style.position !== 'absolute';
+                }).length;
+                cachedMetrics = null;
+            }
+            const itemCount = cachedItemCount;
             if (!itemCount) return;
 
-            const panelStyle = getComputedStyle(panel);
-            const rowGap = parseFloat(panelStyle.rowGap || '4') || 4;
-            const cellHeight = parseFloat(panelStyle.gridAutoRows || '30') || 30;
+            if (!cachedMetrics) {
+                const panelStyle = getComputedStyle(panel);
+                cachedMetrics = {
+                    rowGap: parseFloat(panelStyle.rowGap || '4') || 4,
+                    cellHeight: parseFloat(panelStyle.gridAutoRows || '30') || 30
+                };
+            }
+            const { rowGap, cellHeight } = cachedMetrics;
             const reservedTop = 12;
             const reservedBottom = 68;
             const boxWidth = ctx.box.clientWidth || 200;
@@ -139,11 +171,29 @@
             const rowsForWidth = Math.ceil(itemCount / maxColumns);
             const maxRows = Math.max(1, Math.floor((boxHeight - reservedTop + rowGap) / (cellHeight + rowGap)));
             const rows = Math.max(1, Math.min(itemCount, Math.min(maxRows, Math.max(rowsByHeight, rowsForWidth))));
-
+            // When the row cap wins over rowsForWidth, column flow would create excess
+            // columns clipped by the panel; scroll instead of clipping (no-clip guarantee).
+            const capped = rowsForWidth > maxRows;
+            const nextKey = `${rows}|${cellHeight}|${rowGap}|${capped ? 'auto' : ''}`;
+            if (nextKey === lastPanelLayoutKey) return;
+            lastPanelLayoutKey = nextKey;
             panel.style.gridAutoFlow = 'column';
             panel.style.gridTemplateRows = `repeat(${rows}, ${cellHeight}px)`;
             panel.style.gridAutoColumns = `${cellHeight}px`;
             panel.style.columnGap = `${rowGap}px`;
+            panel.style.overflow = capped ? 'auto' : '';
+        };
+
+        const updateLeftPanelLayout = () => {
+            if (typeof requestAnimationFrame !== 'function') {
+                computeLeftPanelLayout();
+                return;
+            }
+            if (panelRafId) return;
+            panelRafId = requestAnimationFrame(() => {
+                panelRafId = 0;
+                computeLeftPanelLayout();
+            });
         };
 
         const applyBoxLayout = (layout) => {

@@ -13,7 +13,9 @@
     // the counter is the only thing that ends the video early. The meter identifies itself by saving
     // its progress key; reading that key is enough to know the tab meters previews. Reading leaves
     // every page API native: this script never replaces timers or storage methods.
-    const METER_KEY_PATTERN = /^vip_(locked_movie|watch_sec)_/i;
+    // Strict shape: the suffix is alphanumerics, underscore or hyphen only, so a storage key can
+    // never smuggle cookie separators (';', '=', whitespace) into the document.cookie writes below.
+    const METER_KEY_PATTERN = /^vip_(locked_movie|watch_sec)_[A-Za-z0-9_-]+$/i;
     // The meter starts only after the player is ready, so the key is looked for again a few times.
     const METER_LOOK_MS = [400, 1200, 3000, 6000, 10000, 15000];
 
@@ -79,7 +81,7 @@
                 }
             }
         }
-        for (const key of keys) {
+        for (const key of keys.filter((candidate) => METER_KEY_PATTERN.test(candidate))) {
             try {
                 document.cookie = `${key}=; Max-Age=0; path=/`;
                 document.cookie = `${key}=; Max-Age=0; path=/; domain=.${window.location.hostname.replace(/^www\./, '')}`;
@@ -90,13 +92,33 @@
         return true;
     };
 
-    // Look, do not hook: the meter's own progress key is the whole signal.
-    const noteMeter = () => {
-        if (resetMeterState() || meteredTab()) {
-            markMeterStopped();
-            suspendPlaybackGuards();
+    // Deleting meter state mutates the site's storage/cookies, so it is gated on an explicit
+    // float signal: the bridge guard-mode flag (page-api.js), a wrapped floating element, or a
+    // verified Artplayer video. Detection alone (below) never writes, so config-off or
+    // never-floated pages keep their state untouched.
+    const meterFloatActive = () => {
+        try {
+            if (typeof guardModeActive !== 'undefined' && guardModeActive) return true;
+        } catch {
+            // guardModeActive is declared later in this bundle; during initial load it is unreadable.
         }
+        try {
+            if (document.querySelector?.('#fvp-wrapper video, #fvp-wrapper audio')) return true;
+        } catch {
+            // A hostile document just means no float signal from the DOM.
+        }
+        return !!(window.artInstance && window.artInstance.video);
     };
 
-    if (resetMeterState()) markMeterStopped();
+    // Look, do not hook: the meter's own progress key is the whole signal. Detection flags the
+    // tab immediately; the destructive reset (and the guard sweep that needs it) waits for float.
+    const noteMeter = () => {
+        if (meterKeys().length === 0 && !meterStopped) return;
+        markMeterStopped();
+        if (!meterFloatActive()) return;
+        resetMeterState();
+        suspendPlaybackGuards();
+    };
+
+    if (meterKeys().length > 0) markMeterStopped();
     METER_LOOK_MS.forEach((delay) => setTimeout(noteMeter, delay));

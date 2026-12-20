@@ -20,6 +20,7 @@
             return '';
         }
         if (target.host === current.host) return '';
+        if (target.protocol !== current.protocol) return '';
         if (target.pathname !== current.pathname) return '';
         return target.href;
     };
@@ -28,6 +29,12 @@
 
     videoFloating.createIframeController = () => {
         let isFloatingActive = false;
+        let runtimeInstalled = false;
+        let controllerDestroyed = false;
+        let mirrorRecoveryTimers = [];
+        let uninstallMessageBridge = null;
+        let uninstallGestures = null;
+        let detection = null;
         // Inline object-fit/object-position overridden while floated, restored when the frame is put back
         // (with Element.moveBefore the document survives the round trip, so nothing may leak).
         const forcedVideoStyles = new Map();
@@ -53,6 +60,10 @@
         ];
         const forceContainOnVideos = () => {
             try {
+                // Drop styles for videos the page has removed so the map does not retain them.
+                for (const video of [...forcedVideoStyles.keys()]) {
+                    if (!video.isConnected) forcedVideoStyles.delete(video);
+                }
                 document.querySelectorAll('video').forEach((video) => {
                     if (!forcedVideoStyles.has(video)) {
                         forcedVideoStyles.set(
@@ -127,6 +138,7 @@
         const getFloatingActive = () => isFloatingActive;
 
         const recoverFromDeadMirror = () => {
+            if (!runtimeInstalled || !isFloatingActive) return;
             const body = document.body;
             if (!body || typeof body.textContent !== 'string') return;
             if (!MIRROR_FAILURE_PATTERN.test(body.textContent)) return;
@@ -155,8 +167,6 @@
             }
         };
 
-        const mirrorRecoveryTimers = MIRROR_RECOVERY_TRIES.map((delay) => setTimeout(recoverFromDeadMirror, delay));
-
         const channel = videoFloating.createFrameChannel();
 
         const videoManager = videoFloating.createIframeVideoManager({
@@ -175,32 +185,65 @@
             postIframeState: () => messageBridge.postIframeState()
         });
 
-        const uninstallMessageBridge = messageBridge.install();
-        const uninstallGestures = gestures.install();
-
         const onVideoPlay = (event) => {
             const video = event.target;
             if (!(video instanceof HTMLMediaElement) || !video.isConnected) return;
             videoManager.setActiveIframeVideo(video);
+            // Sites swap/add player elements after activation; re-force containment on play so
+            // late videos get the same object-fit treatment (idempotent, prunes disconnected).
+            if (isFloatingActive) forceContainOnVideos();
             messageBridge.postIframeState();
         };
-        window.addEventListener('play', onVideoPlay, true);
 
-        // Event-driven (DOM/media changes) plus a slow heartbeat; paused while the tab is hidden.
-        const detection = videoFloating.core.utils.createDetectionScheduler(() => messageBridge.reportVideos({ force: true }));
-        messageBridge.reportVideos();
+        const resolveEnabled = (nextConfig) => {
+            if (nextConfig?.videoFloating) return nextConfig.videoFloating.enabled !== false;
+            try {
+                return videoFloating.core?.config?.isFeatureEnabled?.() !== false;
+            } catch {
+                return true;
+            }
+        };
+
+        const installRuntime = () => {
+            if (runtimeInstalled || controllerDestroyed) return;
+            runtimeInstalled = true;
+            mirrorRecoveryTimers = MIRROR_RECOVERY_TRIES.map((delay) => setTimeout(recoverFromDeadMirror, delay));
+            uninstallMessageBridge = messageBridge.install();
+            uninstallGestures = gestures.install();
+            window.addEventListener('play', onVideoPlay, true);
+            // Event-driven (DOM/media changes) plus a slow heartbeat; paused while the tab is hidden.
+            detection = videoFloating.core.utils.createDetectionScheduler(() => messageBridge.reportVideos({ force: true }));
+            messageBridge.reportVideos();
+        };
+
+        const uninstallRuntime = () => {
+            mirrorRecoveryTimers.forEach((timer) => clearTimeout(timer));
+            mirrorRecoveryTimers = [];
+            setFloatingActive(false);
+            if (!runtimeInstalled) return;
+            runtimeInstalled = false;
+            videoManager.unbindActiveIframeState();
+            uninstallMessageBridge?.();
+            uninstallMessageBridge = null;
+            uninstallGestures?.();
+            uninstallGestures = null;
+            window.removeEventListener('play', onVideoPlay, true);
+            detection?.destroy();
+            detection = null;
+        };
+
+        if (resolveEnabled()) installRuntime();
 
         return {
-            onConfigChange() {},
+            onConfigChange(nextConfig) {
+                if (controllerDestroyed) return;
+                if (!resolveEnabled(nextConfig)) uninstallRuntime();
+                else installRuntime();
+            },
             destroy() {
-                mirrorRecoveryTimers.forEach((timer) => clearTimeout(timer));
-                setFloatingActive(false);
-                videoManager.unbindActiveIframeState();
-                uninstallMessageBridge();
-                uninstallGestures();
+                controllerDestroyed = true;
+                uninstallRuntime();
                 channel.destroy();
-                window.removeEventListener('play', onVideoPlay, true);
-                detection.destroy();
             }
         };
     };

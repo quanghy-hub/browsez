@@ -41,9 +41,20 @@
             }
         };
 
-        const runSelectionCleanup = () => {
+        const runSelectionCleanup = (expected = null) => {
             try {
                 const activeElement = document.activeElement;
+                if (expected) {
+                    // Retry chỉ dọn lại đúng ô đã chụp cùng selection gốc: người dùng đã focus ô khác
+                    // hoặc tự chọn chữ mới trong lúc chờ thì không cướp focus/giữ nguyên selection đó.
+                    if (activeElement !== expected.element) return;
+                    if (
+                        expected.selectionStart !== null &&
+                        (activeElement.selectionStart !== expected.selectionStart || activeElement.selectionEnd !== expected.selectionEnd)
+                    ) {
+                        return;
+                    }
+                }
                 // Chỉ ô nhập mới được thu gọn selection và blur; focus ở nút/link khác của trang thì giữ nguyên.
                 if (activeElement instanceof HTMLInputElement || activeElement instanceof HTMLTextAreaElement) {
                     const hasRange = typeof activeElement.selectionStart === 'number' && typeof activeElement.selectionEnd === 'number';
@@ -59,13 +70,30 @@
             }
         };
 
+        const captureCleanupTarget = () => {
+            try {
+                const element = document.activeElement;
+                if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
+                    return {
+                        element,
+                        selectionStart: typeof element.selectionStart === 'number' ? element.selectionStart : null,
+                        selectionEnd: typeof element.selectionEnd === 'number' ? element.selectionEnd : null
+                    };
+                }
+            } catch {
+                // Trang hạn chế: không chụp được target thì retry bỏ qua thay vì blur bừa.
+            }
+            return null;
+        };
+
         const clearActiveSelection = () => {
             window.clearTimeout(timers.selectionCleanup);
+            const expected = captureCleanupTarget();
             runSelectionCleanup();
             timers.selectionCleanup = window.setTimeout(() => {
-                runSelectionCleanup();
+                if (expected) runSelectionCleanup(expected);
                 timers.selectionCleanup = window.setTimeout(() => {
-                    runSelectionCleanup();
+                    if (expected) runSelectionCleanup(expected);
                 }, CONFIG.selectionCleanupRetryMs);
             }, CONFIG.selectionCleanupDelayMs);
         };
@@ -126,11 +154,25 @@
                 return;
             }
 
+            // Selection/vị trí không đổi thì giữ nguyên bubble: show lại vô ích sẽ rebuild nút + favicon.
+            if (
+                state.textSession &&
+                state.textSession.text === snapshot.text &&
+                state.textSession.key === snapshot.key &&
+                state.textSession.x === snapshot.x &&
+                state.textSession.y === snapshot.y
+            ) {
+                return;
+            }
             state.textSession = { text: snapshot.text, key: snapshot.key, x: snapshot.x, y: snapshot.y };
             actionMenu.showTextActions(state.textSession);
         };
 
         const syncTextBubbleToSelection = () => {
+            if (getFeatureConfig().enabled === false) {
+                hideTextBubble();
+                return;
+            }
             const session = state.textSession;
             if (!session) {
                 return;
@@ -149,11 +191,25 @@
                 hideImageBubble();
                 return;
             }
+            if (
+                state.imageSession &&
+                state.imageSession.image === image &&
+                state.imageSession.url === url &&
+                state.imageSession.x === anchor.x &&
+                state.imageSession.y === anchor.y
+            ) {
+                return;
+            }
             state.imageSession = { image, url, x: anchor.x, y: anchor.y };
             actionMenu.showImageActions(state.imageSession);
         };
 
         const syncImageBubble = () => {
+            const featureCfg = getFeatureConfig();
+            if (featureCfg.enabled === false || featureCfg.imageSearchEnabled === false) {
+                hideImageBubble();
+                return;
+            }
             const session = state.imageSession;
             if (!session?.image?.isConnected) {
                 hideImageBubble();
@@ -189,9 +245,13 @@
             updateTextSession(snapshot);
         };
 
-        const scheduleSelectionEvaluation = (delay = getFeatureConfig().selectionDelay || 300) => {
+        const scheduleSelectionEvaluation = (delay) => {
+            // ?? giữ config 0 hợp lệ; chỉ thiếu/sai thì mới về mặc định 300.
+            const raw = delay ?? getFeatureConfig().selectionDelay ?? 300;
+            const parsed = Number(raw);
+            const ms = Number.isFinite(parsed) && parsed >= 0 ? parsed : 300;
             window.clearTimeout(timers.selection);
-            timers.selection = window.setTimeout(evaluateSelection, delay);
+            timers.selection = window.setTimeout(evaluateSelection, ms);
         };
 
         const scheduleSelectionEvaluationSoon = (delay = 80) => {
@@ -249,6 +309,7 @@
         const getTouchCandidate = () => state.touchCandidate;
 
         const setLongPressTimer = (handler, ms) => {
+            window.clearTimeout(timers.longPress);
             timers.longPress = window.setTimeout(handler, ms);
         };
 
@@ -260,6 +321,13 @@
             window.clearTimeout(timers.hide);
             window.clearTimeout(timers.longPress);
             window.clearTimeout(timers.selectionCleanup);
+            hideAllBubbles();
+            state.textSession = null;
+            state.imageSession = null;
+            state.hoverImage = null;
+            state.touchCandidate = null;
+            state.suppressSelectionKey = '';
+            state.suppressSelectionUntil = 0;
         };
 
         return {

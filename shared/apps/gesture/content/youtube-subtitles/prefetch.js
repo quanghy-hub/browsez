@@ -20,9 +20,42 @@
         let activeCount = 0;
         let generation = 0;
         let lastScanAt = 0;
+        // Cache candidate timedtext đã map (key+startTime) theo cues array của video:
+        // scan chỉ phân vùng ahead/past theo playhead, không map/filter/sort lại mỗi lần.
+        let timedtextCandidateCache = null;
 
-        const lookaheadSeconds = () => youtubeSubtitles.PREFETCH_LOOKAHEAD_SECONDS || 90;
-        const maxConcurrent = () => youtubeSubtitles.PREFETCH_MAX_CONCURRENT || 2;
+        // ?? + finite validation: explicit 0 là hợp lệ (tắt lead/lookahead/concurrency), || sẽ nuốt mất.
+        const finiteSetting = (value, fallback) => {
+            if (value == null) return fallback;
+            const number = Number(value);
+            return Number.isFinite(number) && number >= 0 ? number : fallback;
+        };
+        const lookaheadSeconds = () => finiteSetting(youtubeSubtitles.PREFETCH_LOOKAHEAD_SECONDS, 90);
+        const maxConcurrent = () => Math.floor(finiteSetting(youtubeSubtitles.PREFETCH_MAX_CONCURRENT, 2));
+        const maxQueue = () => Math.floor(finiteSetting(youtubeSubtitles.PREFETCH_MAX_QUEUE, 200));
+        const maxFailedKeys = () => Math.floor(finiteSetting(youtubeSubtitles.PREFETCH_MAX_FAILED_KEYS, 500));
+        const failCooldownMs = () => finiteSetting(youtubeSubtitles.PREFETCH_FAIL_COOLDOWN_MS, 8000);
+
+        const pruneFailedAt = (nowMs) => {
+            const cooldown = failCooldownMs();
+            for (const [key, failedTime] of failedAt) {
+                if (nowMs - failedTime >= cooldown) failedAt.delete(key);
+            }
+            while (failedAt.size > maxFailedKeys()) failedAt.delete(failedAt.keys().next().value);
+        };
+        const rememberFailure = (key) => {
+            pruneFailedAt(Date.now());
+            failedAt.delete(key);
+            failedAt.set(key, Date.now());
+            while (failedAt.size > maxFailedKeys()) failedAt.delete(failedAt.keys().next().value);
+        };
+
+        // Bỏ pending queue (key đang chạy vẫn nằm trong queuedKeys tới khi settle):
+        // dùng khi phát hiện state.enabled đã tắt qua getter hiện có (state là object dùng chung).
+        const dropPendingQueue = () => {
+            for (const item of queue) queuedKeys.delete(item.key);
+            queue = [];
+        };
 
         // Thu thập text cần dịch trước, theo thứ tự phát. Khoá phải là CHÍNH XÁC text mà đường hiển
         // thị sẽ dịch, nếu không bản dịch prefetch trượt cache:
@@ -34,7 +67,7 @@
         const collectCandidates = (video) => {
             const currentTime = Number(video.currentTime) || 0;
             // Có khung phụ đề: chừa vùng cue đang hiện (ASR hay viết lại text). Chỉ đọc: cần cả cue đang phát.
-            const lead = state.display === false ? 0 : youtubeSubtitles.PREFETCH_MIN_LEAD_SECONDS || 4;
+            const lead = state.display === false ? 0 : finiteSetting(youtubeSubtitles.PREFETCH_MIN_LEAD_SECONDS, 4);
             const fromTime = currentTime + lead;
             // Model offline chạy trên máy: dịch luôn cả transcript một lần (phần phía sau vị trí phát trước,
             // rồi tới phần đã qua để tua lại vẫn có sẵn). Provider online giữ cửa sổ hẹp để không dập quota.
@@ -44,17 +77,37 @@
             const videoId = timedtext?.getVideoId?.(video);
 
             if (videoId && timedtext?.hasCues?.(videoId)) {
-                const seenKeys = new Set();
-                return timedtext
-                    .getCuesForWindow(wholeVideo ? 0 : fromTime, toTime, { videoId, video })
-                    .map((cue) => ({ key: normalizeCueText(cue.text), startTime: Number(cue.startTime) || 0 }))
-                    .filter((candidate) => candidate.key && !seenKeys.has(candidate.key) && seenKeys.add(candidate.key))
-                    .sort((a, b) => {
-                        // Phía trước vị trí phát trước (tăng dần), phần đã qua sau.
-                        const aAhead = a.startTime >= fromTime;
-                        const bAhead = b.startTime >= fromTime;
-                        return aAhead === bAhead ? a.startTime - b.startTime : aAhead ? -1 : 1;
-                    });
+                const allCues =
+                    typeof timedtext.getCachedCues === 'function'
+                        ? timedtext.getCachedCues(videoId)
+                        : timedtext.getCuesForWindow(0, Number.MAX_SAFE_INTEGER, { videoId, video });
+                const lastCue = allCues[allCues.length - 1];
+                const signature = `${allCues.length}|${allCues[0]?.startTime}|${allCues[0]?.text}|${lastCue?.startTime}|${lastCue?.text}`;
+                if (
+                    !timedtextCandidateCache ||
+                    timedtextCandidateCache.videoId !== videoId ||
+                    timedtextCandidateCache.cuesRef !== allCues ||
+                    timedtextCandidateCache.signature !== signature
+                ) {
+                    const seenKeys = new Set();
+                    const mapped = [];
+                    for (const cue of allCues) {
+                        const key = normalizeCueText(cue.text);
+                        if (!key || seenKeys.has(key)) continue;
+                        seenKeys.add(key);
+                        mapped.push({ key, startTime: Number(cue.startTime) || 0 });
+                    }
+                    mapped.sort((a, b) => a.startTime - b.startTime);
+                    timedtextCandidateCache = { videoId, cuesRef: allCues, signature, mapped };
+                }
+                // mapped đã sắp theo startTime: phía trước vị trí phát trước (tăng dần), phần đã qua sau — không sort lại.
+                const ahead = [];
+                const past = [];
+                for (const candidate of timedtextCandidateCache.mapped) {
+                    if (candidate.startTime >= fromTime && candidate.startTime <= toTime) ahead.push(candidate);
+                    else if (wholeVideo && candidate.startTime < fromTime) past.push(candidate);
+                }
+                return ahead.concat(past);
             }
             if (videoId && timedtext?.ensureCuesForVideo) {
                 Promise.resolve(timedtext.ensureCuesForVideo(video, { videoId }))
@@ -98,6 +151,12 @@
 
         const drainQueue = () => {
             while (activeCount < maxConcurrent() && queue.length) {
+                // Đã tắt qua config (state.enabled là getter dùng chung): bỏ pending, không khởi request mới.
+                // Seam reset-on-config-off nằm ở caller đổi state.enabled (controller.js:139,164; ngoài phạm vi sửa).
+                if (!state.enabled) {
+                    dropPendingQueue();
+                    break;
+                }
                 // Bản dịch live (đường hiển thị) đang chờ thì KHÔNG khởi request
                 // prefetch mới — nhường trọn băng thông cho phụ đề hiển thị.
                 if (shouldDefer && shouldDefer()) {
@@ -110,41 +169,56 @@
                 }
                 activeCount += 1;
                 const myGeneration = generation;
-                // Request treo không được giữ slot mãi: quá hạn thì nhả slot (request nền vẫn chạy).
-                const translateWithTimeout = () => {
-                    let timer = 0;
-                    const timeoutMs = youtubeSubtitles.PREFETCH_TRANSLATE_TIMEOUT_MS || 15000;
-                    const timeout = new Promise((resolve) => {
-                        timer =
-                            typeof globalThis.setTimeout === 'function'
-                                ? globalThis.setTimeout(() => resolve({ text: '', error: 'prefetch translate timeout' }), timeoutMs)
-                                : 0;
-                    });
-                    return Promise.race([
-                        Promise.resolve().then(() => translator.translateCaption(item.key, settings())),
-                        timeout
-                    ]).finally(() => {
-                        if (timer && typeof globalThis.clearTimeout === 'function') globalThis.clearTimeout(timer);
-                    });
+                // Timeout chỉ kết thúc phía "chờ kết quả": abort signal được truyền qua settings
+                // (và arg thứ 3) cho translator nếu seam nhận; translator thật hiện chưa nhận
+                // (translator.js:75 chỉ có (text, settings)) nên slot chỉ nhả khi promise gốc
+                // settle — request treo không tích lũy vượt PREFETCH_MAX_CONCURRENT.
+                const controller = typeof AbortController === 'function' ? new AbortController() : null;
+                let timer = 0;
+                const timeoutMs = finiteSetting(youtubeSubtitles.PREFETCH_TRANSLATE_TIMEOUT_MS, 15000);
+                const timeout = new Promise((resolve) => {
+                    timer =
+                        typeof globalThis.setTimeout === 'function'
+                            ? globalThis.setTimeout(() => {
+                                  controller?.abort();
+                                  resolve({ text: '', error: 'prefetch translate timeout' });
+                              }, timeoutMs)
+                            : 0;
+                });
+                const signalOption = controller ? { signal: controller.signal } : undefined;
+                const underlying = Promise.resolve().then(() =>
+                    translator.translateCaption(item.key, { ...settings(), ...signalOption }, signalOption)
+                );
+                const clearTimer = () => {
+                    if (timer && typeof globalThis.clearTimeout === 'function') globalThis.clearTimeout(timer);
                 };
-                translateWithTimeout()
+                let released = false;
+                const releaseSlot = () => {
+                    clearTimer();
+                    // Completion của generation cũ (sau reset) không đụng bộ đếm/mới enqueue.
+                    if (released || myGeneration !== generation) return;
+                    released = true;
+                    queuedKeys.delete(item.key);
+                    activeCount = Math.max(0, activeCount - 1);
+                    drainQueue();
+                };
+                // Slot nhả theo underlying settle (kể cả khi timeout đã thắng race), không theo race.
+                underlying.then(releaseSlot, releaseSlot);
+                Promise.race([underlying, timeout])
                     .then((result) => {
+                        clearTimer();
                         if (myGeneration !== generation) return;
-                        if ((!result?.text || result?.error) && !translator.hasCached(item.key)) {
-                            failedAt.set(item.key, Date.now());
+                        if (result?.text && !result?.error) {
+                            failedAt.delete(item.key);
+                        } else if (!translator.hasCached(item.key)) {
+                            rememberFailure(item.key);
                         }
                     })
                     .catch((error) => {
+                        clearTimer();
                         if (myGeneration !== generation) return;
                         console.warn('[gesture-prefetch] translateCaption failed:', error);
-                        failedAt.set(item.key, Date.now());
-                    })
-                    .finally(() => {
-                        // Completion của generation cũ (sau reset) không đụng bộ đếm/mới enqueue.
-                        if (myGeneration !== generation) return;
-                        queuedKeys.delete(item.key);
-                        activeCount = Math.max(0, activeCount - 1);
-                        drainQueue();
+                        rememberFailure(item.key);
                     });
             }
         };
@@ -154,16 +228,23 @@
         // khi track vừa load...). Key đã queued/đã cache/đang cooldown sẽ bị bỏ qua.
         const pump = ({ force } = {}) => {
             const video = state.video;
-            if (!video || !state.enabled) {
+            if (!video) {
+                return;
+            }
+            if (!state.enabled) {
+                dropPendingQueue();
                 return;
             }
             const nowMs = Date.now();
-            if (!force && nowMs - lastScanAt < (youtubeSubtitles.PREFETCH_SCAN_INTERVAL_MS || 800)) {
+            if (!force && nowMs - lastScanAt < finiteSetting(youtubeSubtitles.PREFETCH_SCAN_INTERVAL_MS, 800)) {
                 return;
             }
             lastScanAt = nowMs;
-            const cooldown = youtubeSubtitles.PREFETCH_FAIL_COOLDOWN_MS || 8000;
+            pruneFailedAt(nowMs);
+            const cooldown = failCooldownMs();
+            const queueCap = maxQueue();
             for (const candidate of collectCandidates(video)) {
+                if (queue.length >= queueCap) break;
                 if (queuedKeys.has(candidate.key) || translator.hasCached(candidate.key)) {
                     continue;
                 }
@@ -183,6 +264,7 @@
             queue = [];
             queuedKeys.clear();
             failedAt.clear();
+            timedtextCandidateCache = null;
             lastScanAt = 0;
         };
 

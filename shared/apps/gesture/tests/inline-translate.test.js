@@ -157,6 +157,7 @@ const createDom = () => {
 const createSandbox = ({ sendRuntimeMessage, selectionCore } = {}) => {
     const { document, FakeElement, FakeNode, all } = createDom();
     const sent = [];
+    const mutationObservers = [];
     const window = new FakeEventTarget();
     const sandbox = Object.assign(window, {
         console: { log() {}, warn() {}, error() {} },
@@ -181,8 +182,15 @@ const createSandbox = ({ sendRuntimeMessage, selectionCore } = {}) => {
             lineHeight: '24px'
         }),
         MutationObserver: class {
+            constructor(callback) {
+                this.callback = callback;
+                this.disconnected = false;
+                mutationObservers.push(this);
+            }
             observe() {}
-            disconnect() {}
+            disconnect() {
+                this.disconnected = true;
+            }
         },
         GestureExtension: {
             features: {},
@@ -203,7 +211,7 @@ const createSandbox = ({ sendRuntimeMessage, selectionCore } = {}) => {
     sandbox.window = sandbox;
     vm.createContext(sandbox);
     const load = (file) => vm.runInContext(fs.readFileSync(path.join(ROOT, file), 'utf8'), sandbox, { filename: file });
-    return { sandbox, document, FakeElement, all, sent, load };
+    return { sandbox, document, FakeElement, all, sent, load, mutationObservers };
 };
 
 const loadInlineTranslate = (env) => {
@@ -235,8 +243,7 @@ const SETTINGS = {
     swipeMaxDurationMs: 500,
     swipeSlopeMax: 0.4,
     fontScale: 0.95,
-    mutedColor: '#00bfff',
-    dedupeSeconds: 0.7
+    mutedColor: '#00bfff'
 };
 
 const deferred = () => {
@@ -410,5 +417,153 @@ module.exports = async ({ runTest, assert }) => {
         assert.equal(toggles, 1, 'auto-repeat is ignored');
         uninstall();
         await flush();
+    });
+
+    await runTest('inline translate: tắt enabled lúc runtime đóng box đang mở và chặn mọi lần dịch mới', async () => {
+        const env = createSandbox();
+        const inlineTranslate = loadInlineTranslate(env);
+        const { dom } = inlineTranslate;
+        const { document, FakeElement } = env;
+        const paragraph = document.body.appendChild(new FakeElement('p'));
+        paragraph.text = 'Researchers reported a significant drop in new cases today.';
+        dom.hitTestTextBlock = () => ({ text: paragraph.text, node: paragraph });
+        const feature = env.sandbox.GestureExtension.features.inlineTranslate;
+        const instance = feature.init({ getConfig: () => ({ inlineTranslate: SETTINGS }) });
+        const pressHotkey = () =>
+            document.emit('keydown', { key: 'd', code: 'KeyD', ctrlKey: true, preventDefault() {} });
+
+        pressHotkey();
+        await flush();
+        assert.equal(paragraph.children.length, 1, 'box mở khi đang bật');
+        assert.equal(env.sent.length, 1);
+
+        instance.onConfigChange({ inlineTranslate: { ...SETTINGS, enabled: false } });
+        assert.equal(paragraph.children.length, 0, 'tắt enabled đóng box đang mở ngay');
+
+        pressHotkey();
+        await flush();
+        assert.equal(paragraph.children.length, 0, 'tắt enabled thì phím tắt không dịch nữa');
+        assert.equal(env.sent.length, 1, 'không gửi thêm request nào');
+        instance.destroy();
+    });
+
+    await runTest('inline translate: tắt enabled thì bôi đen tiếng Việt trong ô soạn thảo không hiện panel', () => {
+        const snapshot = { target: {}, key: 'k1', text: 'Bệnh nhân giảm 50% triệu chứng', anchor: { x: 10, y: 10 } };
+        const env = createSandbox({ selectionCore: { getEditableSelectionSnapshot: () => snapshot } });
+        const inlineTranslate = loadInlineTranslate(env);
+        const shown = [];
+        const dom = {
+            showEditableSelectionOffer: (args) => shown.push({ mode: 'offer', ...args }),
+            showEditableSelectionLoading: () => shown.push({ mode: 'loading' }),
+            showEditableSelectionResult: (args) => shown.push({ mode: 'result', ...args }),
+            showEditableSelectionError: (args) => shown.push({ mode: 'error', ...args }),
+            hideEditableSelectionPanel: () => shown.push({ mode: 'hidden' })
+        };
+        const manager = inlineTranslate.createEditableSelectionManager({
+            getSettings: () => ({ ...SETTINGS, enabled: false }),
+            dom,
+            hideEditableSelectionPanelRef: {},
+            getEditableSelectionState: () => ({
+                editableSelectionTimer: 0,
+                editableSelectionRequestId: 0,
+                snapshot: null,
+                translatedText: '',
+                error: '',
+                loading: false
+            })
+        });
+
+        manager.evaluateEditableSelection();
+        assert.equal(shown.at(-1).mode, 'hidden', 'enabled=false thì không hiện offer');
+        assert.equal(env.sent.length, 0);
+    });
+
+    await runTest('inline translate: fontScale áp cho box mới và tính lại cả box đang mở', () => {
+        const env = createSandbox();
+        const inlineTranslate = loadInlineTranslate(env);
+        const { dom } = inlineTranslate;
+        const { document, FakeElement } = env;
+        const paragraph = document.body.appendChild(new FakeElement('p'));
+        paragraph.text = 'Some reasonably long source paragraph for typography sampling.';
+        const near = (actual, expected) => Math.abs(parseFloat(actual) - expected) < 1e-9;
+
+        const box = dom.createTranslationBox({ textKey: 'k', targetNode: paragraph });
+        paragraph.appendChild(box);
+        const content = box.firstElementChild;
+        assert.ok(near(content.style.fontSize, 15.2), `mặc định 0.95 * 16px, được ${content.style.fontSize}`);
+
+        dom.setAppearance({ ...SETTINGS, fontScale: 2 });
+        assert.ok(near(content.style.fontSize, 32), 'box đang mở được tính lại theo fontScale mới');
+        assert.ok(parseFloat(content.style.lineHeight) > 49, 'line-height cũng giãn theo fontScale');
+
+        const secondBox = dom.createTranslationBox({ textKey: 'k2', targetNode: paragraph });
+        assert.ok(near(secondBox.firstElementChild.style.fontSize, 32), 'box tạo sau cũng theo fontScale');
+
+        dom.setAppearance({ ...SETTINGS, fontScale: 0.5 });
+        assert.ok(near(content.style.fontSize, 12), 'fontScale nhỏ bị chặn ở sàn đọc được 12px');
+    });
+
+    await runTest('inline translate: box đóng được bằng phím Enter/Space như một cú click', () => {
+        const env = createSandbox();
+        const inlineTranslate = loadInlineTranslate(env);
+        const { dom } = inlineTranslate;
+        const { document, FakeElement } = env;
+        const paragraph = document.body.appendChild(new FakeElement('p'));
+        paragraph.text = 'Source paragraph for keyboard dismissal.';
+
+        const box = dom.createTranslationBox({ textKey: 'k', targetNode: paragraph });
+        paragraph.appendChild(box);
+        assert.equal(box.getAttribute('role'), 'button');
+        assert.equal(box.getAttribute('aria-label'), 'Đóng bản dịch');
+        assert.equal(box.tabIndex, 0, 'box nhận được focus bằng phím Tab');
+
+        let prevented = false;
+        let stopped = false;
+        box.emit('keydown', {
+            key: 'Enter',
+            preventDefault: () => {
+                prevented = true;
+            },
+            stopPropagation: () => {
+                stopped = true;
+            }
+        });
+        assert.ok(prevented && stopped, 'Enter bị chặn mặc định và không nổi bọt');
+        assert.equal(box.parentNode, null, 'Enter đóng box dù không có cú click chuột nào');
+
+        const secondBox = dom.createTranslationBox({ textKey: 'k2', targetNode: paragraph });
+        paragraph.appendChild(secondBox);
+        secondBox.emit('keydown', { key: 'a', preventDefault() {}, stopPropagation() {} });
+        assert.equal(secondBox.parentNode, paragraph, 'phím khác không đóng box');
+        secondBox.emit('keydown', { key: ' ', preventDefault() {}, stopPropagation() {} });
+        assert.equal(secondBox.parentNode, null, 'Space cũng đóng box');
+    });
+
+    await runTest('inline translate: đợt mutation dồn dập chỉ quét orphan một lần mỗi frame', async () => {
+        const env = createSandbox();
+        const inlineTranslate = loadInlineTranslate(env);
+        const { dom } = inlineTranslate;
+        const { document, FakeElement } = env;
+        const paragraph = document.body.appendChild(new FakeElement('p'));
+        // Nhiều element con → box chèn dạng afterend (anh em của node nguồn), nên box vẫn còn
+        // trong document khi node nguồn bị gỡ — đúng nhánh orphan sweep cần dọn.
+        paragraph.appendChild(new FakeElement('span'));
+        paragraph.appendChild(new FakeElement('span'));
+
+        const box = dom.createTranslationBox({ textKey: 'k', targetNode: paragraph });
+        dom.insertTranslationBox(paragraph, box);
+        assert.equal(box.parentNode, document.body, 'box nằm ngoài node nguồn');
+        assert.equal(env.mutationObservers.length, 1, 'chèn box thì bật orphan observer');
+        const observer = env.mutationObservers[0];
+
+        paragraph.remove();
+        observer.callback();
+        observer.callback();
+        assert.equal(box.parentNode, document.body, 'quét bị trì hoãn sang frame kế tiếp, không dọn ngay trong đợt mutation');
+
+        await flush();
+        await flush();
+        assert.equal(box.parentNode, null, 'orphan bị dọn sau frame');
+        assert.equal(observer.disconnected, true, 'hết box thì ngắt observer');
     });
 };

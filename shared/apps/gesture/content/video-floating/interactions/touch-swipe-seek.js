@@ -92,7 +92,7 @@
                     const activeMedia = targetFinder.getVideo();
                     if (activeMedia) {
                         const isAudio = activeMedia.tagName === 'AUDIO';
-                        const isYtMusic = location.hostname.includes('music.youtube.com');
+                        const isYtMusic = location.hostname === 'music.youtube.com';
                         const isPlaying = !activeMedia.paused && activeMedia.currentTime > 0;
                         // Audio / YouTube Music have no visual target, so swipe-anywhere is the intended UX,
                         // but only while it plays (a paused element must not hijack carousel swipes). A video
@@ -132,7 +132,7 @@
                         : videoFloating.core.utils.getRect(video);
 
                 const isAudioOrHidden =
-                    video.tagName === 'AUDIO' || location.hostname.includes('music.youtube.com') || !rect.width || !rect.height;
+                    video.tagName === 'AUDIO' || location.hostname === 'music.youtube.com' || !rect.width || !rect.height;
                 if (!isAudioOrHidden) {
                     if (!rect.width || !rect.height) return;
                     if (!startedInsideFloatingBox && !isPointInsideRect(point, rect)) return;
@@ -232,25 +232,27 @@
             }
             if (!swipe.cancelled && swipe.gesture === 'switch' && swipe.pendingSwitchDir) {
                 emitTouchSwitchVideo(swipe.pendingSwitchDir);
-            } else if (!swipe.cancelled && !vfConfig.realtimePreview) {
+            } else if (!swipe.cancelled && swipe.gesture === 'seek' && swipe.lastDelta) {
+                // Always land the final clamped position: in realtime mode the last move may have
+                // fallen inside the throttle window and never been applied to the video/bridge.
                 if (swipe.bridge) {
                     const duration = swipe.bridge.getDuration();
                     if (duration > 0)
                         swipe.bridge.seekToRatio(
-                            videoFloating.core.utils.clamp(swipe.startTime + (swipe.lastDelta || 0), 0, duration) / duration
+                            videoFloating.core.utils.clamp(swipe.startTime + swipe.lastDelta, 0, duration) / duration
                         );
                 } else if (swipe.video?.isConnected) {
                     swipe.video.currentTime = videoFloating.core.utils.clamp(
-                        swipe.startTime + (swipe.lastDelta || 0),
+                        swipe.startTime + swipe.lastDelta,
                         0,
                         swipe.video.duration
                     );
                 }
-            } else if (!swipe.cancelled && swipe.bridge && swipe.lastDelta) {
-                const duration = swipe.bridge.getDuration();
-                if (duration > 0)
-                    swipe.bridge.seekToRatio(videoFloating.core.utils.clamp(swipe.startTime + swipe.lastDelta, 0, duration) / duration);
             }
+            resetSwipe();
+        };
+
+        const onTouchCancel = () => {
             resetSwipe();
         };
 
@@ -261,11 +263,14 @@
             document.addEventListener('touchstart', onTouchStart, START_OPTIONS);
             document.addEventListener('touchmove', onTouchMove, MOVE_END_OPTIONS);
             document.addEventListener('touchend', onTouchEnd, MOVE_END_OPTIONS);
+            document.addEventListener('touchcancel', onTouchCancel, MOVE_END_OPTIONS);
 
             return () => {
                 document.removeEventListener('touchstart', onTouchStart, START_OPTIONS);
                 document.removeEventListener('touchmove', onTouchMove, MOVE_END_OPTIONS);
                 document.removeEventListener('touchend', onTouchEnd, MOVE_END_OPTIONS);
+                document.removeEventListener('touchcancel', onTouchCancel, MOVE_END_OPTIONS);
+                resetSwipe();
             };
         };
 

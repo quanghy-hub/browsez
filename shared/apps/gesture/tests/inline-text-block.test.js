@@ -208,6 +208,14 @@ module.exports = async ({ runTest, assert }) => {
         assert.equal(block.text, 'Tiêu đề bài viết\nphụ đề dài');
     });
 
+    await runTest('IS_REDDIT: chỉ reddit.com và subdomain thật, không khớp hostname giả mạo', () => {
+        const isReddit = (hostname) => createTextBlockSandbox({ hostname }).GestureExtension.inlineTranslate.IS_REDDIT;
+        assert.equal(isReddit('www.reddit.com'), true);
+        assert.equal(isReddit('reddit.com'), true);
+        assert.equal(isReddit('notreddit.com'), false);
+        assert.equal(isReddit('reddit.com.evil.com'), false);
+    });
+
     await runTest('replaceSelectionSnapshot (input): dùng execCommand insertText để giữ undo, code không tự bắn thêm event', () => {
         const { sandbox, replaceSelectionSnapshot, snapshotOf } = createSelectionSandbox();
         const input = new FakeInput('Hello World', 6, 11);

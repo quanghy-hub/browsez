@@ -46,10 +46,41 @@
     };
 
     // The <iframe> element in this document whose window is `source` (light DOM first, then open shadow roots).
-    const findFrameElement = (source) => {
+    // Window messages arrive constantly, so cache Window -> element: repeat messages hit the cache and
+    // skip both scans. `expectedOrigin` gates before any deep walk — a light-DOM or cached match whose
+    // src origin differs is dropped without walking shadow roots. Invalidated on frame load (controller).
+    const frameElementCache = new WeakMap();
+    const frameOriginOf = (iframe) => getOriginOf(iframe?.src || iframe?.getAttribute?.('src'));
+    const originMismatches = (iframe, expectedOrigin) => {
+        if (!expectedOrigin) return false;
+        const origin = frameOriginOf(iframe);
+        return !!origin && origin !== expectedOrigin;
+    };
+    const findFrameElement = (source, expectedOrigin) => {
         if (!source) return null;
+        const cached = frameElementCache.get(source);
+        if (cached) {
+            if (cached.contentWindow === source && cached.isConnected !== false) {
+                return originMismatches(cached, expectedOrigin) ? null : cached;
+            }
+            frameElementCache.delete(source);
+        }
         const match = (list) => Array.from(list).find((iframe) => iframe.contentWindow === source) || null;
-        return match(document.querySelectorAll('iframe')) || match(queryAllDeep('iframe'));
+        const light = match(document.querySelectorAll('iframe'));
+        if (light) {
+            if (originMismatches(light, expectedOrigin)) return null;
+            frameElementCache.set(source, light);
+            return light;
+        }
+        const deep = match(queryAllDeep('iframe'));
+        if (deep) {
+            if (originMismatches(deep, expectedOrigin)) return null;
+            frameElementCache.set(source, deep);
+        }
+        return deep;
+    };
+    const invalidateFrameElementCache = (source) => {
+        if (source) frameElementCache.delete(source);
     };
 
     const QUALITY_LEVEL_TYPES = new Set(['yt', 'videojs', 'hls', 'shaka', 'plyr', 'src']);
@@ -93,7 +124,15 @@
         return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${secs}` : `${minutes}:${secs}`;
     };
 
-    const clamp = (value, min, max) => viewport?.clamp?.(value, min, max) ?? Math.max(min, Math.min(max, value));
+    // Non-finite input (NaN seek ratio from a stateless agent) falls back to the finite min instead of
+    // propagating NaN into commands/DOM styles.
+    const clamp = (value, min, max) => {
+        const fallback = Number.isFinite(min) ? min : 0;
+        const numeric = Number(value);
+        if (!Number.isFinite(numeric)) return fallback;
+        const result = viewport?.clamp?.(numeric, min, max) ?? Math.max(min, Math.min(max, numeric));
+        return Number.isFinite(result) ? result : fallback;
+    };
 
     const getRect = (node) => node?.getBoundingClientRect?.() || { width: 0, height: 0, left: 0, right: 0, top: 0, bottom: 0 };
 
@@ -119,20 +158,28 @@
     const SHADOW_ROOT_CACHE_MS = 1000;
     let shadowRootCache = { at: 0, roots: [] };
 
+    // Iterative walk with depth/node budgets: a hostile page nesting shadow hosts thousands deep must
+    // not overflow the stack (recursive walk) or hang detection (unbounded scan).
+    const SHADOW_WALK_MAX_DEPTH = 32;
+    const SHADOW_WALK_MAX_NODES = 10000;
+    const SHADOW_WALK_MAX_ROOTS = 500;
     const collectShadowRoots = (root) => {
         const roots = [];
         const visited = new Set();
-        const walk = (currentRoot) => {
-            if (!currentRoot || visited.has(currentRoot) || typeof currentRoot.querySelectorAll !== 'function') return;
+        let budget = SHADOW_WALK_MAX_NODES;
+        const stack = [{ currentRoot: root, depth: 0 }];
+        while (stack.length && budget > 0 && roots.length < SHADOW_WALK_MAX_ROOTS) {
+            const { currentRoot, depth } = stack.pop();
+            if (!currentRoot || visited.has(currentRoot) || typeof currentRoot.querySelectorAll !== 'function') continue;
             visited.add(currentRoot);
             for (const host of currentRoot.querySelectorAll('*')) {
-                if (host.shadowRoot) {
+                if (--budget < 0 || roots.length >= SHADOW_WALK_MAX_ROOTS) break;
+                if (host.shadowRoot && !visited.has(host.shadowRoot)) {
                     roots.push(host.shadowRoot);
-                    walk(host.shadowRoot);
+                    if (depth < SHADOW_WALK_MAX_DEPTH) stack.push({ currentRoot: host.shadowRoot, depth: depth + 1 });
                 }
             }
-        };
-        walk(root);
+        }
         return roots;
     };
 
@@ -342,6 +389,7 @@
         postToPageWorld,
         getOriginOf,
         findFrameElement,
+        invalidateFrameElementCache,
         createDetectionScheduler,
         DETECTION_POLL_SCHEDULE,
         sanitizeQualityLevels,

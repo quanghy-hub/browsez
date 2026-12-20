@@ -25,6 +25,10 @@
             cursor: pointer;
             animation: gesture-inline-translate-fade-in 0.2s ease;
         }
+        .gesture-inline-translate-box:focus-visible {
+            outline: 2px solid var(--gesture-ilt-fg);
+            outline-offset: 2px;
+        }
         .gesture-inline-translate-text {
             color: var(--gesture-ilt-fg);
             white-space: pre-wrap;
@@ -91,15 +95,27 @@
             0%, 100% { opacity: 0.6; }
             50% { opacity: 0.2; }
         }
+        @media (prefers-reduced-motion: reduce) {
+            .gesture-inline-translate-box,
+            .gesture-inline-translate-selection-panel,
+            .gesture-inline-translate-meta {
+                animation: none;
+            }
+        }
     `;
 
     let appearance = DEFAULT_APPEARANCE;
 
     const isCssColor = (value) => typeof value === 'string' && typeof CSS !== 'undefined' && CSS.supports?.('color', value) === true;
 
+    const getFontScale = () => {
+        const value = Number(appearance.fontScale);
+        return Number.isFinite(value) && value > 0 ? value : DEFAULT_APPEARANCE.fontScale;
+    };
+
     // Custom properties live on the boxes themselves, not on the page's <html> element.
     const buildStyleText = () => {
-        const fontScale = Number(appearance.fontScale) || DEFAULT_APPEARANCE.fontScale;
+        const fontScale = getFontScale();
         const color = isCssColor(appearance.mutedColor) ? appearance.mutedColor : DEFAULT_APPEARANCE.mutedColor;
         return `${BASE_CSS}
         .gesture-inline-translate-box { --gesture-ilt-fs: ${fontScale}em; --gesture-ilt-fg: ${color}; }`;
@@ -118,29 +134,68 @@
         appearance = { ...DEFAULT_APPEARANCE, ...(settings || {}) };
         const style = document.getElementById(STYLE_ID);
         if (style) style.textContent = buildStyleText();
+        // Box đã mở mang fontSize inline theo typography của block gốc nên đổi fontScale phải tính lại
+        // từ cỡ gốc đã lưu, nếu không setting chỉ có hiệu lực với box tạo sau.
+        const fontScale = getFontScale();
+        for (const box of getBoxes()) {
+            const content = box.firstElementChild;
+            const baseFontSize = content?.__gestureBaseFontSize;
+            if (Number.isFinite(baseFontSize)) {
+                content.style.fontSize = `${Math.max(baseFontSize * fontScale, 12)}px`;
+            }
+            const baseLineHeight = content?.__gestureBaseLineHeight;
+            if (Number.isFinite(baseLineHeight)) {
+                content.style.lineHeight = `${Math.max(
+                    baseLineHeight * (fontScale / DEFAULT_APPEARANCE.fontScale) * 0.98,
+                    baseFontSize || 0
+                )}px`;
+            }
+        }
     };
 
     // Boxes whose source node the page removed (SPA navigation, feed recycling) are removed too. The
     // observer only runs while at least one box exists.
     let orphanObserver = null;
+    let orphanSweepFrame = 0;
     const getBoxes = () => document.querySelectorAll(BOX_SELECTOR);
     const stopOrphanObserver = () => {
         orphanObserver?.disconnect();
         orphanObserver = null;
+        if (orphanSweepFrame) {
+            window.cancelAnimationFrame?.(orphanSweepFrame);
+            orphanSweepFrame = 0;
+        }
     };
     const sweepOrphans = () => {
-        const boxes = getBoxes();
-        for (const box of boxes) {
+        let remaining = 0;
+        for (const box of getBoxes()) {
             const source = box.__gestureSourceNode;
-            if (source instanceof Node && !source.isConnected) box.remove();
+            if (source instanceof Node && !source.isConnected) {
+                box.remove();
+            } else {
+                remaining += 1;
+            }
         }
-        if (!getBoxes().length) stopOrphanObserver();
+        if (!remaining) stopOrphanObserver();
+    };
+    // Trang bận bắn mutation liên tục: gộp mọi đợt quét thành tối đa một lần/frame thay vì quét
+    // lại toàn bộ danh sách box sau mỗi đợt. Dọn chậm một frame không ảnh hưởng gì.
+    const scheduleOrphanSweep = () => {
+        if (orphanSweepFrame) return;
+        if (typeof window.requestAnimationFrame !== 'function') {
+            sweepOrphans();
+            return;
+        }
+        orphanSweepFrame = window.requestAnimationFrame(() => {
+            orphanSweepFrame = 0;
+            sweepOrphans();
+        });
     };
     const watchOrphanBoxes = () => {
         if (orphanObserver || typeof MutationObserver === 'undefined') return;
         const target = document.body || document.documentElement;
         if (!target) return;
-        orphanObserver = new MutationObserver(sweepOrphans);
+        orphanObserver = new MutationObserver(scheduleOrphanSweep);
         orphanObserver.observe(target, { childList: true, subtree: true });
     };
 
@@ -255,6 +310,9 @@
             wrapper.className = 'gesture-inline-translate-box';
             wrapper.dataset.textKey = textKey ? getTextKey(textKey) : '';
             wrapper.title = 'Nhấn để đóng bản dịch';
+            wrapper.setAttribute('role', 'button');
+            wrapper.setAttribute('aria-label', 'Đóng bản dịch');
+            wrapper.tabIndex = 0;
             if (IS_REDDIT) {
                 const slot = targetNode?.getAttribute('slot') || 'text-body';
                 wrapper.setAttribute('slot', slot);
@@ -263,10 +321,18 @@
             content.className = 'gesture-inline-translate-text';
             const typography = getSourceTypography(targetNode);
             if (typography?.fontSize) {
-                content.style.fontSize = `${Math.max(typography.fontSize * 0.95, 12)}px`;
-            }
-            if (typography?.lineHeight) {
-                content.style.lineHeight = `${Math.max(typography.lineHeight * 0.98, typography.fontSize || 0)}px`;
+                // Cỡ chữ theo fontScale của người dùng (setting ở popup), lưu cỡ gốc để đổi setting
+                // là tính lại được cho cả box đang mở trong setAppearance.
+                const fontScale = getFontScale();
+                content.__gestureBaseFontSize = typography.fontSize;
+                content.style.fontSize = `${Math.max(typography.fontSize * fontScale, 12)}px`;
+                if (typography?.lineHeight) {
+                    content.__gestureBaseLineHeight = typography.lineHeight;
+                    content.style.lineHeight = `${Math.max(
+                        typography.lineHeight * (fontScale / DEFAULT_APPEARANCE.fontScale) * 0.98,
+                        typography.fontSize || 0
+                    )}px`;
+                }
             }
             const meta = document.createElement('span');
             meta.className = 'gesture-inline-translate-meta';
@@ -277,6 +343,15 @@
                 event.preventDefault();
                 event.stopPropagation();
                 removeTranslationBox(wrapper);
+            });
+            // Enter/Space đóng box như một cú click (kể cả listener huỷ request đang chờ của manager);
+            // trước đây box chỉ đóng được bằng chuột/chạm.
+            wrapper.addEventListener('keydown', (event) => {
+                if (event.key !== 'Enter' && event.key !== ' ') return;
+                event.preventDefault();
+                event.stopPropagation();
+                if (typeof wrapper.click === 'function') wrapper.click();
+                else removeTranslationBox(wrapper);
             });
             return wrapper;
         },

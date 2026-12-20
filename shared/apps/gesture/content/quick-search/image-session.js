@@ -62,8 +62,12 @@
             const area = width * height;
             const naturalWidth = getPositiveNumber(image.naturalWidth);
             const naturalHeight = getPositiveNumber(image.naturalHeight);
+            // Ảnh chưa tải xong (hoặc hỏng) không có kích thước tự nhiên thật; không che bằng kích thước hiển thị.
+            if (image.complete === false || naturalWidth <= 0 || naturalHeight <= 0) {
+                return false;
+            }
             const smallestSide = Math.min(width, height);
-            const smallestNaturalSide = Math.min(naturalWidth || width, naturalHeight || height);
+            const smallestNaturalSide = Math.min(naturalWidth, naturalHeight);
 
             if (smallestSide < minImageSidePx || area < minImageAreaPx) {
                 return false;
@@ -95,10 +99,22 @@
                 image.getAttribute('data-original'),
                 image.getAttribute('data-url')
             ];
-            const preferred = candidates.find(
-                (url) => typeof url === 'string' && url && !url.startsWith('data:') && !url.startsWith('blob:')
-            );
-            return preferred || candidates.find((url) => typeof url === 'string' && url) || '';
+            // Chỉ http/https mới được coi là URL ảnh tìm kiếm được: ứng viên thô từ data-* có thể là javascript:/file:.
+            const base = document?.baseURI || location?.href;
+            for (const candidate of candidates) {
+                if (typeof candidate !== 'string' || !candidate) {
+                    continue;
+                }
+                try {
+                    const parsed = new URL(candidate, base);
+                    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+                        return parsed.href;
+                    }
+                } catch {
+                    // Ứng viên không parse được thì bỏ qua, thử ứng viên kế tiếp.
+                }
+            }
+            return '';
         }
     };
 })();

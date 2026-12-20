@@ -14,14 +14,45 @@
     // Chỉ coi là link thật: http(s), href không rỗng và không phải neo '#', không trỏ về trang hiện tại,
     // và không phải nút giả lập bằng role="button". Thiếu các điều kiện này thì right-click sẽ mở trang hiện tại.
     const getValidLink = (event) => {
+        const closestAnchor = (node) => {
+            try {
+                return node?.nodeType === 1 ? node.closest?.('a[href]') || null : null;
+            } catch {
+                return null;
+            }
+        };
+        const seen = new Set();
         for (const node of event.composedPath?.() || []) {
-            if (node?.tagName !== 'A' || !node.href) continue;
-            const rawHref = (node.getAttribute('href') || '').trim();
+            // SVG <a>: tagName là 'a' thường và href là SVGAnimatedString, nên nhận qua
+            // SVGAElement/closest('a[href]') và resolve bằng getAttribute('href').
+            let anchorNode = closestAnchor(node);
+            if (!anchorNode) {
+                const isSvgLink = typeof SVGAElement !== 'undefined' && node instanceof SVGAElement;
+                if (!isSvgLink && String(node?.tagName || '').toUpperCase() !== 'A') continue;
+                anchorNode = node;
+            }
+            if (seen.has(anchorNode)) continue;
+            seen.add(anchorNode);
+            const rawHref = (anchorNode.getAttribute?.('href') || '').trim();
             if (!rawHref || rawHref.startsWith('#')) continue;
-            if (!/^https?:/i.test(node.href)) continue;
-            if (node.href.split('#')[0] === location.href.split('#')[0]) continue;
-            if (node.getAttribute('role') === 'button') continue;
-            return node;
+            let resolvedHref;
+            try {
+                resolvedHref = new URL(rawHref, location.href).href;
+            } catch {
+                continue;
+            }
+            if (!/^https?:/i.test(resolvedHref)) continue;
+            if (resolvedHref.split('#')[0] === location.href.split('#')[0]) continue;
+            if (anchorNode.getAttribute?.('role') === 'button') continue;
+            // Caller dùng link.href dạng chuỗi; với SVG href là object nên gắn chuỗi đã resolve.
+            if (typeof anchorNode.href !== 'string') {
+                try {
+                    Object.defineProperty(anchorNode, 'href', { value: resolvedHref, configurable: true });
+                } catch {
+                    // Giữ nguyên node; desktop tự resolve khi mở tab.
+                }
+            }
+            return anchorNode;
         }
         return null;
     };

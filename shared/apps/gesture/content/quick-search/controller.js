@@ -14,6 +14,28 @@
 
         const getFeatureConfig = () => featureConfig;
 
+        const isEnabled = () => featureConfig.enabled !== false;
+        const isImageSearchEnabled = () => isEnabled() && featureConfig.imageSearchEnabled !== false;
+
+        const getLongPressMs = () => {
+            const value = featureConfig.imageLongPressMs;
+            if (value !== undefined && value !== null && value !== '') {
+                const parsed = typeof value === 'number' ? value : Number(value);
+                if (Number.isFinite(parsed) && parsed >= 0) {
+                    return parsed;
+                }
+            }
+            // Chỉ mặc định khi chưa cấu hình mới khác theo nền tảng (Android giữ 160 ms);
+            // giá trị hợp lệ — kể cả 0 — áp dụng thống nhất mọi nền tảng.
+            return IS_ANDROID ? 160 : 320;
+        };
+
+        let lastFocusedElement = null;
+        let lastPointerTarget = null;
+        let lastPointerImage = null;
+        let pendingPointerEvent = null;
+        let pointerMoveFrameId = 0;
+
         let sessionManager;
 
         const bubbleManager = quickSearch.createBubbleManager(
@@ -59,17 +81,24 @@
         });
 
         const onPointerUp = () => {
+            if (!isEnabled()) {
+                return;
+            }
             if (!IS_ANDROID) {
                 sessionManager.scheduleSelectionEvaluation();
             }
         };
 
-        const onPointerMove = (event) => {
-            // Bỏ sớm trước mọi DOM query khi tính năng (hoặc image search) tắt.
-            if (featureConfig.enabled === false || featureConfig.imageSearchEnabled === false) {
-                return;
+        const handlePointerMove = (event) => {
+            // Cache theo target: pointermove liên tiếp trên cùng phần tử không phải truy vấn DOM lại.
+            let image;
+            if (event.target === lastPointerTarget) {
+                image = lastPointerImage;
+            } else {
+                image = imageSessionApi.getImageElement(event.target);
+                lastPointerTarget = event.target;
+                lastPointerImage = image;
             }
-            const image = imageSessionApi.getImageElement(event.target);
             if (image !== sessionManager.getHoverImage()) {
                 if (!image && bubbleManager.getImageBubble()) {
                     sessionManager.startHoverHideTimerByImage();
@@ -83,7 +112,35 @@
             sessionManager.scheduleImageEvaluation(image, event);
         };
 
+        const onPointerMove = (event) => {
+            // Bỏ sớm trước mọi DOM query khi tính năng (hoặc image search) tắt,
+            // rồi gom các lần di chuyển trong cùng khung hình thành một lần xử lý.
+            if (!isImageSearchEnabled()) {
+                return;
+            }
+            pendingPointerEvent = event;
+            if (pointerMoveFrameId) {
+                return;
+            }
+            const run = () => {
+                pointerMoveFrameId = 0;
+                const pending = pendingPointerEvent;
+                pendingPointerEvent = null;
+                if (pending && isImageSearchEnabled()) {
+                    handlePointerMove(pending);
+                }
+            };
+            if (typeof requestAnimationFrame === 'function') {
+                pointerMoveFrameId = requestAnimationFrame(run);
+            } else {
+                run();
+            }
+        };
+
         const onPointerDown = (event) => {
+            if (!isEnabled()) {
+                return;
+            }
             if (!bubbleManager.isEventInsideTextBubble(event)) {
                 sessionManager.hideTextBubble();
             }
@@ -93,17 +150,64 @@
         };
 
         const onScrollOrResize = () => {
+            if (!isEnabled()) {
+                return;
+            }
             sessionManager.syncTextBubbleToSelection();
             sessionManager.syncImageBubble();
+        };
+
+        const hasVisibleBubble = () => {
+            const isVisible = (bubble) => {
+                if (!bubble) {
+                    return false;
+                }
+                const display = bubble.bubble?.style?.display;
+                return display === undefined || display === 'block';
+            };
+            return isVisible(bubbleManager.getTextBubble?.()) || isVisible(bubbleManager.getImageBubble?.());
         };
 
         const onKeyDown = (event) => {
             if (event.key === 'Escape') {
                 sessionManager.hideAllBubbles();
+                const target = lastFocusedElement;
+                lastFocusedElement = null;
+                try {
+                    if (target && target.isConnected !== false && typeof target.focus === 'function') {
+                        target.focus();
+                    }
+                } catch {
+                    // Phần tử đã nhớ có thể không focus được nữa; bỏ qua.
+                }
+            }
+        };
+
+        const onFocusIn = (event) => {
+            if (!isEnabled()) {
+                return;
+            }
+            const target = event?.target;
+            if (!target || bubbleManager.isEventInsideTextBubble(event) || bubbleManager.isEventInsideImageBubble(event)) {
+                return;
+            }
+            // Nhớ phần tử focus ngoài bubble để Escape trả focus về; focus trong bubble không ghi đè.
+            if (typeof target.focus === 'function') {
+                lastFocusedElement = target;
+            }
+            if (!isImageSearchEnabled()) {
+                return;
+            }
+            const image = imageSessionApi.getImageElement(target);
+            if (image && imageSessionApi.isSearchableImage(image)) {
+                sessionManager.evaluateImageCandidate(image, null);
             }
         };
 
         const onTouchStart = (event) => {
+            if (!isEnabled()) {
+                return;
+            }
             if (
                 bubbleManager.isEventInsideTextBubble(event) ||
                 bubbleManager.isEventInsideImageBubble(event) ||
@@ -124,16 +228,25 @@
             }
             sessionManager.setLongPressTimer(
                 () => {
+                    // Kiểm tra lại config lúc timer bắn: tính năng có thể đã tắt trong lúc chờ.
+                    if (!isImageSearchEnabled()) {
+                        sessionManager.clearTouchLongPress();
+                        return;
+                    }
                     const candidate = sessionManager.getTouchCandidate();
                     if (candidate?.image?.isConnected) {
                         sessionManager.evaluateImageCandidate(candidate.image, { clientX: candidate.x, clientY: candidate.y });
                     }
                 },
-                IS_ANDROID ? 160 : featureConfig.imageLongPressMs || 320
+                getLongPressMs()
             );
         };
 
         const onTouchMove = (event) => {
+            if (!isEnabled()) {
+                sessionManager.clearTouchLongPress();
+                return;
+            }
             if (!sessionManager.getTouchCandidate() || !event.touches || event.touches.length !== 1) {
                 sessionManager.clearTouchLongPress();
                 return;
@@ -146,12 +259,18 @@
 
         const onTouchEnd = () => {
             sessionManager.clearTouchLongPress();
+            if (!isEnabled()) {
+                return;
+            }
             if (!IS_ANDROID) {
                 sessionManager.scheduleSelectionEvaluationSoon(140);
             }
         };
 
         const onSelectionChange = () => {
+            if (!isEnabled()) {
+                return;
+            }
             sessionManager.scheduleSelectionEvaluationSoon(120);
         };
 
@@ -172,29 +291,46 @@
             onSelectionChange,
             onKeyDown,
             onPageShow,
-            onScrollOrResize
+            onScrollOrResize,
+            onFocusIn,
+            hasVisibleBubble
         });
 
-        return {
+        const controller = {
             onConfigChange(nextConfig) {
                 featureConfig = window.__gestureQuickSearchConfig = nextConfig?.quickSearch || featureConfig;
                 if (featureConfig.enabled === false) {
-                    // Tắt cả tính năng: dọn sạch ngay, không đánh giá selection nữa.
+                    // Tắt cả tính năng: huỷ long-press đang chờ, thu hồi vùng chọn đang giữ và ẩn bubble,
+                    // không đánh giá selection nữa (hide cũng huỷ các timer selection/hover đã lên lịch).
                     sessionManager.clearTouchLongPress();
                     sessionManager.hideAllBubbles();
+                    sessionManager.clearActiveSelection();
+                    actions.cleanupTranslateBoxes?.();
                     return;
                 }
                 if (featureConfig.imageSearchEnabled === false) {
+                    // Chỉ tắt image search: huỷ long-press/hover ảnh đang chờ, giữ nguyên vùng chọn chữ.
+                    sessionManager.clearTouchLongPress();
                     sessionManager.hideImageBubble();
                 }
                 sessionManager.scheduleSelectionEvaluationSoon(0);
             },
             destroy() {
+                if (pointerMoveFrameId && typeof cancelAnimationFrame === 'function') {
+                    cancelAnimationFrame(pointerMoveFrameId);
+                }
+                pointerMoveFrameId = 0;
+                pendingPointerEvent = null;
+                actions.cleanupTranslateBoxes?.();
                 sessionManager.destroy();
                 eventManager.destroy();
                 ui.teardown();
+                if (window.__gestureQuickSearchController === controller) {
+                    window.__gestureQuickSearchController = null;
+                }
                 window.__gestureQuickSearchMounted = false;
             }
         };
+        return controller;
     };
 })();

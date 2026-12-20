@@ -15,11 +15,13 @@
             suppressUntil: 0,
             lpFired: false,
             rcHandled: false,
+            rcHandledAt: 0,
             closeClick: { last: null },
             lp: { timer: null, active: false, x: 0, y: 0 },
             pager: { timer: null, dir: 0, hops: 0 },
             pointer: { active: false, x: 0, y: 0 },
             lastPointerType: '',
+            lastPointerTypeAt: 0,
             pagerIndicator: null
         };
         const listeners = [];
@@ -42,11 +44,42 @@
         // Shadow-DOM events are retargeted to the host at window; use the real target.
         const realTargetOf = (event) => event.composedPath?.()[0] || event.target;
         const markRcHandled = () => {
+            // Latch tới pointerdown tiếp theo: contextmenu đến muộn (giữ chuột phải) không mở tab thứ hai.
             state.rcHandled = true;
-            // Reset promptly so a later (e.g. keyboard Menu) contextmenu is not blocked indefinitely.
-            setTimeout(() => {
-                state.rcHandled = false;
-            }, 0);
+            state.rcHandledAt = Date.now();
+        };
+        const clearRcHandled = () => {
+            state.rcHandled = false;
+            state.rcHandledAt = 0;
+        };
+        const hasNonCollapsedSelection = () => {
+            try {
+                const selection = globalThis.getSelection?.() || document.getSelection?.();
+                return !!selection && !selection.isCollapsed;
+            } catch {
+                return false;
+            }
+        };
+        const isTextTarget = (el) => {
+            if (!el) return false;
+            if (el.nodeType === 3) return true;
+            const children = el.childNodes;
+            if (children) {
+                for (const child of children) {
+                    if (child?.nodeType === 3 && String(child.nodeValue || '').trim()) return true;
+                }
+            }
+            return false;
+        };
+        const linkHref = (link) => {
+            if (!link) return '';
+            if (typeof link.href === 'string' && link.href) return link.href;
+            const raw = link.getAttribute?.('href') || link.href?.baseVal || '';
+            try {
+                return raw ? new URL(raw, location.href).href : '';
+            } catch {
+                return typeof raw === 'string' ? raw : '';
+            }
         };
         const openTabSafe = (...args) => {
             openTab(...args)?.catch?.(() => {});
@@ -70,6 +103,7 @@
             if (!state.pagerIndicator) {
                 state.pagerIndicator = document.createElement('div');
                 state.pagerIndicator.id = 'gesture-ext-pager';
+                state.pagerIndicator.setAttribute?.('aria-live', 'polite');
                 (document.body || document.documentElement).appendChild(state.pagerIndicator);
             }
 
@@ -95,7 +129,23 @@
 
         const { cancelLongPress } = longPress.createLongPressManager(state);
 
-        pager.ensurePagerStyles();
+        const resetAllState = () => {
+            cancelLongPress();
+            clearTimeout(state.pager.timer);
+            state.pager.timer = null;
+            state.pager.dir = 0;
+            state.pager.hops = 0;
+            state.lpFired = false;
+            clearRcHandled();
+            state.closeClick.last = null;
+            state.suppressUntil = 0;
+            hidePagerIcon();
+            state.pagerIndicator?.remove();
+            state.pagerIndicator = null;
+            document.getElementById('gesture-ext-pager-style')?.remove();
+        };
+
+        if (getConfig().enabled && getConfig().pager?.enabled) pager.ensurePagerStyles();
 
         ['click', 'auxclick'].forEach((eventName) => {
             addListener(
@@ -136,6 +186,17 @@
                 const realTarget = event.composedPath?.()[0] || event.target;
                 if (touch.isExtensionUiTarget(event) || isEditable(realTarget)) return;
                 if (realTarget instanceof Element && realTarget.closest('#fvp-container')) return;
+                if (hasNonCollapsedSelection()) return;
+                // Slider/tablist/carousel dùng ArrowLeft/Right của riêng chúng.
+                try {
+                    if (realTarget instanceof Element && realTarget.closest('[role="slider"], [role="tablist"]')) return;
+                } catch {
+                    // closest không hỗ trợ selector: rơi xuống kiểm tra role ở path.
+                }
+                for (const node of event.composedPath?.() || [realTarget]) {
+                    const role = node?.getAttribute?.('role');
+                    if (role === 'slider' || role === 'tablist') return;
+                }
                 if (isVideoAtPointer()) return;
 
                 const dir = event.key === 'ArrowRight' ? 1 : -1;
@@ -144,7 +205,9 @@
                 event.preventDefault();
                 event.stopPropagation();
                 clearTimeout(state.pager.timer);
-                state.pager.hops = dir !== state.pager.dir ? 1 : event.repeat ? state.pager.hops : Math.min(state.pager.hops + 1, 50);
+                // Tích lũy mọi lần nhấn (kể cả keydown repeat khi giữ phím) rồi chỉ
+                // navigate một lần khi hết đợt debounce 180ms.
+                state.pager.hops = dir !== state.pager.dir ? 1 : Math.min(state.pager.hops + 1, 50);
                 state.pager.dir = dir;
                 showPagerIcon(dir, state.pager.hops, maxHops);
 
@@ -152,13 +215,13 @@
                 const currentHops = state.pager.hops;
                 state.pager.timer = window.setTimeout(() => {
                     hidePagerIcon();
+                    const isStale = !(state.pager.dir === currentDir && state.pager.hops === currentHops);
                     if (state.pager.dir === currentDir && state.pager.hops === currentHops) {
                         state.pager.dir = 0;
                         state.pager.hops = 0;
                     }
+                    if (!isStale) pager.goPage(currentDir, Math.min(currentHops, maxHops), currentHops > maxHops);
                 }, 180);
-
-                pager.goPage(dir, Math.min(currentHops, maxHops), currentHops > maxHops);
             },
             // Bubble: trang đã tự xử lý phím (preventDefault) thì pager không can thiệp.
             false
@@ -170,11 +233,14 @@
             (event) => {
                 updatePointerPosition(event);
                 state.lpFired = false;
+                clearRcHandled();
                 state.lastPointerType = event.pointerType || '';
+                state.lastPointerTypeAt = Date.now();
                 const cfg = getConfig();
                 if (event.pointerType && event.pointerType !== 'mouse') return;
                 if (event.button !== 0) return;
                 if (!cfg.enabled || !cfg.lpress.enabled || isEditable(realTargetOf(event))) return;
+                if (hasNonCollapsedSelection()) return;
                 if (!isUserEvent(event)) return;
 
                 const link = getValidLink(event);
@@ -199,8 +265,9 @@
                     if (state.lp.buttons !== undefined && !(state.lp.buttons & 1)) return;
                     const cfgNow = getConfig();
                     if (!cfgNow.enabled || !cfgNow.lpress.enabled) return;
+                    if (hasNonCollapsedSelection()) return;
                     state.lpFired = true;
-                    openTabSafe(link.href, cfgNow.lpress.mode, context, suppress);
+                    openTabSafe(linkHref(link), cfgNow.lpress.mode, context, suppress);
                 }, getConfig().lpress.ms);
             },
             true
@@ -224,9 +291,24 @@
             true
         );
 
-        ['pointerup', 'pointercancel', 'pointerleave'].forEach((eventName) => {
+        ['pointerup', 'pointercancel'].forEach((eventName) => {
             addListener(window, eventName, cancelLongPress, true);
         });
+
+        // pointerleave ở capture trên window cũng bắn cho descendant rời phần tử con;
+        // chỉ hủy long-press khi pointer thật sự rời cửa sổ/document.
+        addListener(
+            window,
+            'pointerleave',
+            (event) => {
+                if (event.target === window || event.target === document || event.relatedTarget == null) cancelLongPress();
+            },
+            true
+        );
+
+        // Bắt đầu kéo/chọn chữ thì long-press không được cướp thao tác.
+        addListener(window, 'dragstart', cancelLongPress, true);
+        addListener(window, 'selectionchange', cancelLongPress, true);
 
         addListener(
             window,
@@ -249,6 +331,11 @@
                 if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
                 const realTarget = realTargetOf(event);
                 if (touch.isExtensionUiTarget(event) || isEditable(realTarget) || isInteractive(realTarget)) return;
+                // Double-click chọn chữ không đóng tab: chỉ cử chỉ ở vùng trống mới đóng.
+                if (hasNonCollapsedSelection() || isTextTarget(realTarget)) {
+                    state.closeClick.last = null;
+                    return;
+                }
                 if (!isUserEvent(event)) return;
 
                 const now = Date.now();
@@ -272,7 +359,7 @@
             window,
             'mousedown',
             (event) => {
-                state.rcHandled = false;
+                clearRcHandled();
                 if (event.button !== 2 || isEditable(realTargetOf(event))) return;
                 if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
                 if (!isUserEvent(event)) return;
@@ -286,7 +373,7 @@
                     event.preventDefault();
                     event.stopPropagation();
                     markRcHandled();
-                    openTabSafe(link.href, cfg.rclick.mode, context, suppress);
+                    openTabSafe(linkHref(link), cfg.rclick.mode, context, suppress);
                     return;
                 }
             },
@@ -307,8 +394,14 @@
 
                 // A touch long-press also fires contextmenu; that case belongs to the mobile
                 // controller, so opening here too would open the link twice on Android.
-                const pointerType = event.pointerType || state.lastPointerType;
-                if ((pointerType && pointerType !== 'mouse') || event.sourceCapabilities?.firesTouchEvents) return;
+                // Chỉ dùng fallback khi event không có pointerType và vừa xảy ra pointerdown
+                // đó; keyboard Menu lâu sau touch tap không bị bỏ qua oan.
+                if (event.pointerType) {
+                    if (event.pointerType !== 'mouse') return;
+                } else if (state.lastPointerType && state.lastPointerType !== 'mouse' && Date.now() - state.lastPointerTypeAt <= 1000) {
+                    return;
+                }
+                if (event.sourceCapabilities?.firesTouchEvents) return;
 
                 const cfg = getConfig();
                 if (!cfg.enabled || !cfg.rclick.enabled) return;
@@ -320,7 +413,7 @@
                 event.preventDefault();
                 event.stopPropagation();
                 markRcHandled();
-                openTabSafe(link.href, cfg.rclick.mode, context, suppress);
+                openTabSafe(linkHref(link), cfg.rclick.mode, context, suppress);
             },
             true
         );
@@ -328,7 +421,12 @@
         return {
             onConfigChange() {
                 const cfg = getConfig();
-                if (!cfg.enabled || !cfg.lpress.enabled) cancelLongPress();
+                if (!cfg.enabled) {
+                    resetAllState();
+                    return;
+                }
+                if (cfg.pager?.enabled) pager.ensurePagerStyles();
+                if (!cfg.lpress.enabled) cancelLongPress();
             },
             destroy() {
                 cancelLongPress();

@@ -126,16 +126,26 @@
             return null;
         }
 
+        // Bài page đã gỡ khỏi DOM (parentElement null) thì quên đi: không để items tích tụ
+        // theo thời gian sống của trang, và không hồi sinh chúng khi dọn layout.
+        const pruneDeadItems = () => {
+            for (let index = items.length - 1; index >= 0; index -= 1) {
+                if (!items[index].parentElement) items.splice(index, 1);
+            }
+        };
+
         return {
             wrapper,
             container,
             columns,
             items,
+            originalChildren,
             resizeObserver,
 
             // Bài mới XenForo chèn vào container đang ẩn: nối cuối cột ngắn hơn, chỉ đo chiều cao cột một lần.
             absorbNewItems() {
                 if (!wrapper.isConnected || !container.isConnected) return 0;
+                pruneDeadItems();
                 const fresh = getDirectItems(container, itemSelector).filter(
                     (item) => item.parentElement?.isConnected !== false && item.isConnected !== false
                 );
@@ -153,6 +163,7 @@
 
             // Đo lại chiều cao; nếu có bài sai cột thì đặt lại mọi bài còn trong cột theo thứ tự gốc.
             rebalance() {
+                pruneDeadItems();
                 const live = items.filter((item) => columns.includes(item.parentElement));
                 const targets = assignColumns(live.map((item) => item.offsetHeight));
                 const misplaced = live.some((item, index) => item.parentElement !== columns[targets[index]]);
@@ -166,9 +177,24 @@
         if (!instance) return;
         instance.resizeObserver?.disconnect();
         // Chỉ trả bài còn nằm trong cột; bài page đã xóa khỏi cột thì không được hồi sinh.
-        instance.items.forEach((item) => {
-            if (instance.columns.includes(item.parentElement)) moveNode(instance.container, item);
+        const returning = instance.items.filter((item) => instance.columns.includes(item.parentElement));
+        const returningSet = new Set(returning);
+        const original = instance.originalChildren || [];
+        const originalSet = new Set(original);
+        // Trả bài theo đúng thứ tự con gốc của container: append tuần tự từng bài như cũ sẽ
+        // đẩy mọi node không phải bài (dòng quảng cáo xen giữa danh sách chủ đề, nút phân trang…)
+        // lên đầu container và xáo trộn trang khi người dùng tắt layout.
+        const ordered = [];
+        original.forEach((node) => {
+            if (node.parentElement === instance.container || returningSet.has(node)) ordered.push(node);
         });
+        returning.forEach((item) => {
+            if (!originalSet.has(item)) ordered.push(item);
+        });
+        Array.from(instance.container.childNodes || instance.container.children || []).forEach((node) => {
+            if (!originalSet.has(node) && !returningSet.has(node)) ordered.push(node);
+        });
+        ordered.forEach((node) => moveNode(instance.container, node));
         instance.container.classList.remove('fs-original-hidden');
         instance.wrapper.remove();
     };

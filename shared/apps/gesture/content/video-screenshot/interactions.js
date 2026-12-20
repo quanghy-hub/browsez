@@ -7,10 +7,28 @@
 
         const bindKeyboardShortcut = () => {
             const onKeyDown = (event) => {
+                // Escape là lối thoát duy nhất được miễn guard editable/modifier/repeat.
                 if (captureRegion.isRegionModeActive() && event.key === 'Escape') {
                     event.preventDefault();
                     event.stopImmediatePropagation();
                     captureRegion.cancelRegionMode();
+                    return;
+                }
+
+                // Ô nhập trong shadow DOM: event.target bị retarget thành host, phải lấy node thật.
+                // Guard này đứng TRƯỚC phím dừng ghi hình để gõ phím trong ô nhập không dừng ghi.
+                const target = event.composedPath?.()[0] || event.target;
+                if (
+                    !(target instanceof HTMLElement) ||
+                    target.tagName === 'INPUT' ||
+                    target.tagName === 'TEXTAREA' ||
+                    target.tagName === 'SELECT' ||
+                    target.isContentEditable ||
+                    target.closest?.('[role="textbox"]') ||
+                    event.ctrlKey ||
+                    event.altKey ||
+                    event.metaKey
+                ) {
                     return;
                 }
                 if (screenRecorder.isRecording() && event.code === CONFIG.recordShortcutCode) {
@@ -19,19 +37,8 @@
                     screenRecorder.stopScreenRecording();
                     return;
                 }
-
-                // Ô nhập trong shadow DOM: event.target bị retarget thành host, phải lấy node thật.
-                const target = event.composedPath?.()[0] || event.target;
-                if (
-                    !(target instanceof HTMLElement) ||
-                    target.tagName === 'INPUT' ||
-                    target.tagName === 'TEXTAREA' ||
-                    target.isContentEditable ||
-                    target.closest?.('[role="textbox"]') ||
-                    event.ctrlKey ||
-                    event.altKey ||
-                    event.metaKey
-                ) {
+                // Giữ phím không lặp lại hành động (chuyển chế độ/chụp lại liên tục).
+                if (event.repeat) {
                     return;
                 }
                 if (event.code === CONFIG.regionShortcutCode) {
@@ -41,7 +48,7 @@
                     event.preventDefault();
                     event.stopImmediatePropagation();
                     captureRegion.startRegionMode({
-                        hintText: 'Giữ chuột trái và kéo để chụp vùng',
+                        hintText: 'Kéo chuột hoặc dùng phím mũi tên để chọn vùng, Enter để chụp, Esc để huỷ',
                         onComplete: (region) => {
                             captureRegion.downloadRegion(region).catch((error) => {
                                 ext.shared.toastCore?.createToast?.(
@@ -65,7 +72,7 @@
                     screenRecorder.toggleScreenRecording();
                     return;
                 }
-                if (event.key.toLowerCase() !== CONFIG.shortcutKey) {
+                if (event.shiftKey || event.key?.toLowerCase() !== CONFIG.shortcutKey) {
                     return;
                 }
                 if (!ctx.isFeatureEnabled()) {

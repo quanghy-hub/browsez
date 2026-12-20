@@ -10,23 +10,36 @@
     const createFallbackIcon = (label) => {
         const fallback = document.createElement('span');
         fallback.className = 'gesture-quick-search-glyph';
-        fallback.textContent = label?.trim()?.[0] || '🔗';
+        // Lặp theo code point: [0] theo UTF-16 sẽ tách cặp surrogate của emoji astral-plane.
+        fallback.textContent = [...(label?.trim() || '')][0] || '🔗';
+        fallback.setAttribute?.('aria-hidden', 'true');
         return fallback;
     };
 
     const FAVICON_SIZE = 64;
-    // domain -> Promise<dataUrl|''>; một lần tải cho mọi lần mở bubble.
+    const FAVICON_CACHE_LIMIT = 64;
+    // domain -> Promise<dataUrl|''>; một lần tải cho mọi lần mở bubble. Trần LRU ~64 domain:
+    // chỉ fetch khi domain thật sự được hiện (createIconElement trong show), cache cũ nhất bị evict.
     const faviconCache = new Map();
 
     // Tải qua background: <img> trực tiếp bị CSP img-src của trang chặn.
     const loadFavicon = (domain) => {
-        if (!faviconCache.has(domain)) {
+        if (faviconCache.has(domain)) {
+            const cached = faviconCache.get(domain);
+            faviconCache.delete(domain);
+            faviconCache.set(domain, cached);
+            return cached;
+        }
+        {
             const url = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=${FAVICON_SIZE}`;
             const send = ext.shared.messaging?.sendRuntimeMessage;
             const request = (send ? send('gesture-ext/fetch-image-data-url', { url }, { alwaysResolve: true }) : Promise.resolve(null))
                 .then((response) => (response?.ok && response.dataUrl ? response.dataUrl : ''))
                 .catch(() => '');
             faviconCache.set(domain, request);
+            while (faviconCache.size > FAVICON_CACHE_LIMIT) {
+                faviconCache.delete(faviconCache.keys().next().value);
+            }
             request.then((dataUrl) => {
                 if (!dataUrl) faviconCache.delete(domain);
             });
@@ -126,6 +139,15 @@
         }
         .gesture-quick-search-item:hover {
             background: rgba(255, 255, 255, 0.15);
+        }
+        .gesture-quick-search-item:focus-visible {
+            outline: 2px solid #8ab4f8;
+            outline-offset: 1px;
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .gesture-quick-search-item {
+                transition: none;
+            }
         }
         .gesture-quick-search-favicon {
             width: 18px;
@@ -232,10 +254,80 @@
             bubble.appendChild(grid);
             root.appendChild(bubble);
 
+            let lastShowKey = null;
+            let buttonHolders = [];
+            let previouslyFocusedElement = null;
+
+            const getFocusedInsideBubble = () => {
+                try {
+                    const rootNode = bubble.getRootNode?.();
+                    const activeInRoot = rootNode?.activeElement;
+                    if (activeInRoot && bubble.contains?.(activeInRoot)) return activeInRoot;
+                    const active = document.activeElement;
+                    if (active && active !== uiHost && bubble.contains?.(active)) return active;
+                } catch {
+                    // DOM lạ: coi như focus không nằm trong bubble.
+                }
+                return null;
+            };
+
+            const captureExternalFocus = () => {
+                if (getFocusedInsideBubble()) return;
+                const active = document.activeElement;
+                if (active && active !== uiHost) previouslyFocusedElement = active;
+            };
+
+            const restoreFocus = () => {
+                const target = previouslyFocusedElement;
+                previouslyFocusedElement = null;
+                if (!target || target === uiHost) return;
+                try {
+                    if (target.isConnected !== false && typeof target.focus === 'function') target.focus();
+                } catch {
+                    // Phần tử đã nhớ có thể không focus được nữa; bỏ qua.
+                }
+            };
+
+            const focusFirstButton = () => {
+                try {
+                    grid.children[0]?.focus?.();
+                } catch {
+                    // Nút không focus được thì bỏ qua, bubble vẫn dùng bằng chuột/chạm.
+                }
+            };
+
+            const showKeyOf = (items, x, y, columns) =>
+                JSON.stringify([
+                    x,
+                    y,
+                    columns,
+                    items.map((item) => [item.title || '', item.label || '', item.name || '', item.domain || '', item.glyph || '', item.badge || '', item.color || ''])
+                ]);
+
             return {
                 bubble,
                 show(items, x, y, columns = 4) {
+                    // Trang có thể đã xoá host: dựng lại root và gắn lại bubble trước khi hiện.
+                    const layer = ensureUiRoot();
+                    if (!bubble.isConnected || bubble.parentElement !== layer) {
+                        layer.appendChild(bubble);
+                    }
+                    const showKey = showKeyOf(items, x, y, columns);
+                    const isVisible = bubble.style.display === 'block';
+                    if (isVisible && showKey === lastShowKey && grid.children.length === items.length) {
+                        // Items + vị trí không đổi: không rebuild nút/favicon, chỉ cập nhật handler mới nhất.
+                        items.forEach((item, index) => {
+                            if (buttonHolders[index]) buttonHolders[index].item = item;
+                        });
+                        if (!getFocusedInsideBubble()) {
+                            captureExternalFocus();
+                            focusFirstButton();
+                        }
+                        return;
+                    }
+                    captureExternalFocus();
                     grid.replaceChildren();
+                    buttonHolders = [];
                     const columnCount = Math.max(1, Math.min(columns, Math.ceil(items.length / 2)));
                     grid.style.gridTemplateColumns = `repeat(${columnCount}, 28px)`;
                     items.forEach((item) => {
@@ -243,16 +335,23 @@
                         button.type = 'button';
                         button.className = 'gesture-quick-search-item';
                         button.title = item.title || '';
+                        // Nội dung nút chỉ là img alt-rỗng/glyph 1 ký tự nên title một mình không đủ tên truy cập.
+                        const accessibleName = item.title || item.label || item.name || '';
+                        if (accessibleName) button.setAttribute?.('aria-label', accessibleName);
                         button.appendChild(createIconElement(item));
+                        const holder = { item };
+                        buttonHolders.push(holder);
                         button.addEventListener('click', (event) => {
                             event.preventDefault();
                             event.stopPropagation();
-                            item.onClick();
+                            holder.item.onClick();
                         });
                         grid.appendChild(button);
                     });
                     bubble.style.display = 'block';
                     applyBubblePosition(bubble, x, y);
+                    lastShowKey = showKey;
+                    focusFirstButton();
                 },
                 reposition(x, y) {
                     if (bubble.style.display === 'block') {
@@ -260,7 +359,18 @@
                     }
                 },
                 hide() {
+                    const hadFocusInside = !!getFocusedInsideBubble();
                     bubble.style.display = 'none';
+                    lastShowKey = null;
+                    if (hadFocusInside) restoreFocus();
+                    else previouslyFocusedElement = null;
+                },
+                remove() {
+                    const hadFocusInside = !!getFocusedInsideBubble();
+                    bubble.remove?.();
+                    lastShowKey = null;
+                    if (hadFocusInside) restoreFocus();
+                    else previouslyFocusedElement = null;
                 }
             };
         },
@@ -269,6 +379,7 @@
             uiHost = null;
             uiShadow = null;
             uiLayer = null;
+            faviconCache.clear();
         }
     };
 })();

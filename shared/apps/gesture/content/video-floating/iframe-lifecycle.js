@@ -147,7 +147,8 @@
             resetIframePlaybackState,
             restoreFloatedIframe,
             floatIframe,
-            adoptFrameKey
+            adoptFrameKey,
+            requestFrameKey
         };
     };
 })();

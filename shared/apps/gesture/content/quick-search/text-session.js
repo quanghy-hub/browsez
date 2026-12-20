@@ -3,6 +3,18 @@
     const quickSearch = (ext.quickSearch = ext.quickSearch || {});
     const { textBubbleOffsetY } = quickSearch.CONFIG;
 
+    // Trần độ dài snapshot: chọn cả trang (selectAllPageText) không được giữ nguyên một chuỗi khổng lồ.
+    const MAX_SELECTION_TEXT_LENGTH = 10000;
+
+    const hashText = (text) => {
+        let hash = 0x811c9dc5;
+        for (let index = 0; index < text.length; index += 1) {
+            hash ^= text.charCodeAt(index);
+            hash = Math.imul(hash, 0x01000193);
+        }
+        return (hash >>> 0).toString(16);
+    };
+
     const getNodePath = (node) => {
         let current = node instanceof Node ? node : null;
         const parts = [];
@@ -22,7 +34,8 @@
         if (!range || !text) {
             return '';
         }
-        return [text, getNodePath(range.startContainer), range.startOffset, getNodePath(range.endContainer), range.endOffset].join('|');
+        // Key gắn với vị trí range và bản băm của chữ, không nhúng toàn văn vào key được giữ lâu dài.
+        return [hashText(text), text.length, getNodePath(range.startContainer), range.startOffset, getNodePath(range.endContainer), range.endOffset].join('|');
     };
 
     const getRangeAnchor = (range) => {
@@ -49,10 +62,11 @@
                 if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
                     return null;
                 }
-                const text = String(selection.toString() || '').trim();
-                if (!text) {
+                const rawText = String(selection.toString() || '').trim();
+                if (!rawText) {
                     return null;
                 }
+                const text = rawText.slice(0, MAX_SELECTION_TEXT_LENGTH);
                 const range = selection.getRangeAt(0);
                 const anchor = getRangeAnchor(range);
                 if (!anchor) {

@@ -165,6 +165,13 @@
                     });
                 });
 
+                // Không dựng được cột nào và cũng không còn wrapper cũ nào: gỡ luôn dấu vết
+                // fs-active/fs-wide (ẩn sidebar, ép rộng trang) thay vì để chúng bám theo trang.
+                if (!applied && !activeWrappers.length) {
+                    html.classList.remove('fs-active', 'fs-wide');
+                    html.style.removeProperty('--fs-gap');
+                }
+
                 return applied;
             });
 

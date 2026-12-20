@@ -11,6 +11,16 @@
     const guardsHandled = new WeakSet();
     let guardAttempts = 0;
     let guardTimer = null;
+    // The instance the counters belong to. A rebuilt player hands out a fresh instance, so
+    // seeing a different one resets both budgets instead of inheriting an exhausted count.
+    let guardInstance = null;
+    const trackGuardInstance = (art) => {
+        if (art && art !== guardInstance) {
+            guardInstance = art;
+            guardAttempts = 0;
+            guardKeepAliveRuns = 0;
+        }
+    };
 
     const scheduleGuardRetry = () => {
         if (guardTimer || guardAttempts >= MAX_GUARD_ATTEMPTS) return;
@@ -62,9 +72,10 @@
     const keepGuardsOff = () => {
         if (guardKeepAliveTimer) return;
         guardKeepAliveTimer = setInterval(() => {
-            guardKeepAliveRuns += 1;
             const art = window.artInstance;
             if (!art) return;
+            trackGuardInstance(art);
+            guardKeepAliveRuns += 1;
             if (sweepGuards(art) > 0) guardsHandled.add(art);
             if (guardKeepAliveRuns >= GUARD_KEEPALIVE_RUNS) {
                 clearInterval(guardKeepAliveTimer);
@@ -82,9 +93,10 @@
             scheduleGuardRetry();
             return;
         }
-        if (guardsHandled.has(art)) return;
+        trackGuardInstance(art);
         if (sweepGuards(art) > 0) {
             guardsHandled.add(art);
+            guardAttempts = 0;
             keepGuardsOff();
             return;
         }

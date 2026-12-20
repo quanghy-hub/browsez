@@ -8,8 +8,15 @@
         let observer = null;
         let removeShortcutListener = () => {};
         let syncTimer = 0;
+        let destroyed = false;
 
-        const isFeatureEnabled = () => context?.getConfig?.()?.videoScreenshot?.enabled !== false;
+        // Chỉ `true` mới bật tính năng. `undefined`/`null` = chưa cấu hình → mặc định bật
+        // (config normalize ở upstream luôn điền enabled=true khi thiếu), còn false/0/'false'
+        // hay mọi giá trị lạ khác đều coi là tắt để config lệch không âm thầm bật chụp.
+        const isFeatureEnabled = () => {
+            const enabled = context?.getConfig?.()?.videoScreenshot?.enabled;
+            return enabled == null ? true : enabled === true;
+        };
 
         // Pass a proxy context to modules so they can always check feature flag
         const ctx = {
@@ -37,6 +44,9 @@
         ctx.restoreFloatingOverlays = () => trigger.setSuppressed(false);
 
         const queueSyncTrigger = () => {
+            if (destroyed) {
+                return;
+            }
             // Không tốn chi phí findActiveVideo khi tính năng đang tắt.
             if (!isFeatureEnabled()) {
                 return;
@@ -46,19 +56,31 @@
             }
             syncTimer = window.setTimeout(() => {
                 syncTimer = 0;
-                trigger.syncTrigger();
+                if (!destroyed) {
+                    trigger.syncTrigger();
+                }
             }, 80);
         };
 
         // Chỉ thay đổi DOM có thêm/bớt <video> mới cần đồng bộ nút chụp; mọi mutation khác (feed,
         // quảng cáo, đồng hồ) bỏ qua để không quét lại video liên tục.
-        const touchesVideo = (node) =>
-            node?.nodeType === 1 && (node.nodeName === 'VIDEO' || (!!node.firstElementChild && !!node.querySelector?.('video')));
-        const hasVideoMutation = (records) =>
-            records.some((record) => [...record.addedNodes].some(touchesVideo) || [...record.removedNodes].some(touchesVideo));
+        // VIDEO check first (no subtree scan); only added roots are queried, removed nodes
+        // are already detached so a name check suffices — avoids scanning large feeds.
+        const touchesVideo = (node, querySubtree) => {
+            if (node?.nodeType !== 1) return false;
+            if (node.nodeName === 'VIDEO') return true;
+            return !!querySubtree && !!node.firstElementChild && !!node.querySelector?.('video');
+        };
+        const hasVideoMutation = (records) => {
+            for (const record of records) {
+                for (const node of record.addedNodes || []) if (touchesVideo(node, true)) return true;
+                for (const node of record.removedNodes || []) if (touchesVideo(node, false)) return true;
+            }
+            return false;
+        };
 
         const startObserver = () => {
-            if (observer || !document.body) {
+            if (destroyed || observer || !document.body) {
                 return;
             }
             observer = new MutationObserver((records) => {
@@ -78,6 +100,7 @@
         };
 
         const syncObserverLifecycle = () => {
+            if (destroyed) return;
             if (isFeatureEnabled()) {
                 startObserver();
                 queueSyncTrigger();
@@ -87,7 +110,9 @@
         };
 
         ensureStyles();
-        trigger.ensureTrigger();
+        if (isFeatureEnabled()) {
+            trigger.ensureTrigger();
+        }
         trigger.syncTrigger();
 
         removeShortcutListener = interactions.bindKeyboardShortcut();
@@ -97,21 +122,20 @@
         document.addEventListener('loadedmetadata', queueSyncTrigger, true);
         document.addEventListener('play', queueSyncTrigger, true);
 
+        const onDomContentLoaded = () => {
+            if (destroyed) return;
+            trigger.syncTrigger();
+            startObserver();
+        };
         if (document.body) {
             syncObserverLifecycle();
         } else {
-            window.addEventListener(
-                'DOMContentLoaded',
-                () => {
-                    trigger.syncTrigger();
-                    startObserver();
-                },
-                { once: true }
-            );
+            window.addEventListener('DOMContentLoaded', onDomContentLoaded, { once: true });
         }
 
         return {
             onConfigChange() {
+                if (destroyed) return;
                 if (!isFeatureEnabled()) {
                     captureRegion.cancelRegionMode();
                     screenRecorder.stopScreenRecording();
@@ -124,6 +148,8 @@
                 syncObserverLifecycle();
             },
             destroy() {
+                destroyed = true;
+                window.removeEventListener('DOMContentLoaded', onDomContentLoaded);
                 stopObserver();
                 removeShortcutListener();
                 captureRegion.cancelRegionMode();

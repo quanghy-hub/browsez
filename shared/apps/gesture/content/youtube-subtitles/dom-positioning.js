@@ -20,22 +20,40 @@
     const getFloatingTtsButton = () => document.querySelector(SELECTORS.ttsButton);
 
     // Khi xem fullscreen, chỉ cây con của phần tử fullscreen được vẽ: khung phụ đề phải nằm trong đó,
-    // nếu không người xem mất cả phụ đề gốc (đang bị ẩn) lẫn bản dịch.
+    // nếu không người xem mất cả phụ đề gốc (đang bị ẩn) lẫn bản dịch. Kể cả fullscreen của chính
+    // thẻ <video>: gắn vào phần tử fullscreen đó thay vì <body> (body không được vẽ khi fullscreen).
+    const getFullscreenElement = () => document.fullscreenElement || document.webkitFullscreenElement || null;
     const getOverlayHost = () => {
-        const fullscreenElement = document.fullscreenElement || document.webkitFullscreenElement;
-        return fullscreenElement instanceof HTMLElement && fullscreenElement.tagName !== 'VIDEO' ? fullscreenElement : document.body;
+        const fullscreenElement = getFullscreenElement();
+        return fullscreenElement instanceof HTMLElement ? fullscreenElement : document.body;
+    };
+    // Con của <video> fullscreen không được trình duyệt vẽ, nên ở chế độ đó khung dịch không hiện
+    // được: giữ nguyên phụ đề gốc thay vì ẩn nó (xem setPlayerTranslating).
+    const isOverlayHostRenderable = () => {
+        const fullscreenElement = getFullscreenElement();
+        return !fullscreenElement || fullscreenElement.tagName !== 'VIDEO';
+    };
+    let translatingActive = false;
+
+    // Chỉ ghi style khi giá trị thật sự đổi: repositionContainer chạy mỗi caption mới.
+    const setContainerStyles = (container, styles) => {
+        for (const [property, value] of Object.entries(styles)) {
+            if (container.style[property] !== value) {
+                container.style[property] = value;
+            }
+        }
     };
 
     // Chưa kéo tay (containerPinned=false): khung bám theo player, giữa ngang, trên thanh điều khiển.
     const positionOverPlayer = (container) => {
         const rect = document.querySelector(SELECTORS.player)?.getBoundingClientRect?.();
         if (!rect?.width || !rect?.height) {
-            Object.assign(container.style, { left: '50%', right: 'auto', top: 'auto', bottom: '10%', transform: 'translateX(-50%)' });
+            setContainerStyles(container, { left: '50%', right: 'auto', top: 'auto', bottom: '10%', transform: 'translateX(-50%)' });
             return;
         }
         const left = Math.min(Math.max(rect.left + rect.width / 2, 0), window.innerWidth);
         const bottom = Math.max(8, window.innerHeight - rect.bottom) + rect.height * 0.12;
-        Object.assign(container.style, {
+        setContainerStyles(container, {
             left: `${Math.round(left)}px`,
             right: 'auto',
             top: 'auto',
@@ -45,12 +63,19 @@
     };
 
     const positionPinned = (container, settings) => {
-        const align = settings.containerAlignment;
-        container.style.left = align === 'right' ? 'auto' : align === 'center' ? '50%' : settings.containerPosition.x;
-        container.style.right = align === 'right' ? settings.containerPosition.x : 'auto';
-        container.style.top = settings.containerPosition.y.includes('%') ? 'auto' : settings.containerPosition.y;
-        container.style.bottom = settings.containerPosition.y.includes('%') ? settings.containerPosition.y : 'auto';
-        container.style.transform = align === 'center' ? 'translateX(-50%)' : 'none';
+        const align = settings?.containerAlignment;
+        // Config thiếu/hỏng từng phần không được ném lỗi ở đây: coerce sang chuỗi, thiếu thì mặc định lành.
+        const rawPosition = settings?.containerPosition;
+        const position = rawPosition && typeof rawPosition === 'object' ? rawPosition : {};
+        const x = position.x === undefined || position.x === null || String(position.x) === '' ? '50%' : String(position.x);
+        const y = position.y === undefined || position.y === null || String(position.y) === '' ? '10%' : String(position.y);
+        setContainerStyles(container, {
+            left: align === 'right' ? 'auto' : align === 'center' ? '50%' : x,
+            right: align === 'right' ? x : 'auto',
+            top: y.includes('%') ? 'auto' : y,
+            bottom: y.includes('%') ? y : 'auto',
+            transform: align === 'center' ? 'translateX(-50%)' : 'none'
+        });
     };
 
     let appliedVarsKey = '';

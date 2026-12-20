@@ -84,14 +84,12 @@
             updateLeftPanelLayout?.();
         };
 
-        // Returns the media count it found: the detection scheduler reads it to decide whether this
-        // frame is idle (nothing to float) and can slow its poll down.
-        const updateVideoDetectionUI = () => {
-            if (!isFeatureEnabled()) {
-                ctx.iconRef?.hide();
-                ctx.menuRef?.hide();
-                return 0;
-            }
+        // One collect + one iframe scan per tick: repeated polls in the same synchronous tick
+        // (order UI, scheduler) reuse the count instead of re-walking the DOM with layout reads.
+        // The cache clears at the microtask checkpoint, so the next frame/task rescans fresh.
+        let detectionCountCache = null;
+        const getDetectionCount = () => {
+            if (detectionCountCache) return detectionCountCache.count;
             for (const frame of [...ctx.iframeVideoMap.keys()]) if (!frame?.isConnected) ctx.iframeVideoMap.delete(frame);
             const directVideos = getVideos();
             const tracked = getTrackedIframeEntries(ctx.iframeVideoMap, directVideos).length;
@@ -105,6 +103,20 @@
                 // Detection is best-effort.
             }
             const count = directVideos.length + tracked + fallbackIframeCount;
+            detectionCountCache = { count };
+            if (typeof queueMicrotask === 'function') queueMicrotask(() => { detectionCountCache = null; });
+            return count;
+        };
+
+        // Returns the media count it found: the detection scheduler reads it to decide whether this
+        // frame is idle (nothing to float) and can slow its poll down.
+        const updateVideoDetectionUI = () => {
+            if (!isFeatureEnabled()) {
+                ctx.iconRef?.hide();
+                ctx.menuRef?.hide();
+                return 0;
+            }
+            const count = getDetectionCount();
             // Lazily build the floating UI the first time media shows up on the page.
             if (!ctx.iconRef) {
                 if (count <= 0) return 0;

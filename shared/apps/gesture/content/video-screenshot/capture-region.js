@@ -14,6 +14,9 @@
         let regionHint = null;
         let regionCompleteHandler = null;
         let regionCancelHandler = null;
+        // Token thế hệ: tăng mỗi khi huỷ/tắt giữa chừng; downloadRegion đối chiếu sau mỗi await.
+        let regionGeneration = 0;
+        let keyboardRegion = null;
 
         const canUseRegionScreenshot = () => window.top === window;
 
@@ -88,6 +91,7 @@
         };
 
         const updateRegionBox = (region) => {
+            keyboardRegion = { ...region };
             if (!regionBox) {
                 return;
             }
@@ -99,6 +103,8 @@
         };
 
         const removeRegionOverlay = () => {
+            regionGeneration += 1;
+            keyboardRegion = null;
             regionOverlay?.remove();
             regionOverlay = null;
             regionShade = null;
@@ -123,18 +129,25 @@
             if (region.width < CONFIG.minRegionSize || region.height < CONFIG.minRegionSize) {
                 return;
             }
+            const generation = regionGeneration;
+            const isStale = () => generation !== regionGeneration || (ctx.isFeatureEnabled && !ctx.isFeatureEnabled());
 
             // Ẩn UI nổi của extension trước khi chụp để không bị in vào ảnh.
+            // suspend nằm trong try để lỗi ở đây vẫn khôi phục các phần tử đã ẩn ở finally.
             const hiddenFloatingUi = hideOtherFloatingUi();
-            ctx.suspendFloatingOverlays?.();
             try {
+                ctx.suspendFloatingOverlays?.();
+                if (isStale()) return;
                 await waitForNextPaint();
+                if (isStale()) return;
                 const response = await ext.shared.tabActions.captureVisibleTab();
+                if (isStale()) return;
                 if (!response?.ok || !response.url) {
                     throw new Error(response?.error || 'Capture visible tab failed');
                 }
 
                 const image = await createImageFromUrl(response.url);
+                if (isStale()) return;
                 const scaleX = image.naturalWidth / window.innerWidth;
                 const scaleY = image.naturalHeight / window.innerHeight;
                 const sx = Math.round(region.left * scaleX);
@@ -150,10 +163,12 @@
                     throw new Error('Canvas 2D context unavailable');
                 }
 
+                if (isStale()) return;
                 canvasContext.drawImage(image, sx, sy, sw, sh, 0, 0, sw, sh);
                 const url = canvas.toDataURL('image/png');
                 const filename = buildFilename();
 
+                if (isStale()) return;
                 try {
                     const downloadResponse = await ext.shared.tabActions.downloadDataUrl(url, filename);
                     if (downloadResponse?.ok) {
@@ -186,7 +201,22 @@
             regionBox.className = 'gesture-screen-screenshot-box';
             regionHint = document.createElement('div');
             regionHint.className = 'gesture-screen-screenshot-hint';
-            regionHint.textContent = hintText || 'Giữ chuột trái và kéo để chọn vùng';
+            regionHint.setAttribute?.('role', 'status');
+            regionHint.setAttribute?.('aria-live', 'polite');
+            regionHint.textContent = hintText || 'Kéo chuột hoặc dùng phím mũi tên để chọn vùng, Enter để chụp, Esc để huỷ';
+            // Bàn phím: overlay focusable để chọn vùng không cần chuột.
+            regionOverlay.tabIndex = 0;
+            regionOverlay.setAttribute?.('tabindex', '0');
+            regionOverlay.setAttribute?.('role', 'application');
+            regionOverlay.setAttribute?.('aria-label', 'Chọn vùng chụp: phím mũi tên di chuyển, Shift+mũi tên đổi kích thước, Enter chụp, Esc huỷ');
+            const kw = Math.min(320, window.innerWidth || 320);
+            const kh = Math.min(200, window.innerHeight || 200);
+            keyboardRegion = {
+                left: Math.max(0, Math.round(((window.innerWidth || kw) - kw) / 2)),
+                top: Math.max(0, Math.round(((window.innerHeight || kh) - kh) / 2)),
+                width: kw,
+                height: kh
+            };
 
             regionOverlay.append(regionShade, regionBox, regionHint);
             document.documentElement.appendChild(regionOverlay);
@@ -195,6 +225,9 @@
             regionOverlay.addEventListener('pointermove', onRegionPointerMove, true);
             regionOverlay.addEventListener('pointerup', onRegionPointerUp, true);
             regionOverlay.addEventListener('pointercancel', onRegionPointerCancel, true);
+            regionOverlay.addEventListener('keydown', onRegionKeyDown, true);
+            updateRegionBox(keyboardRegion);
+            regionOverlay.focus?.();
             return true;
         };
 
@@ -237,6 +270,53 @@
             event.preventDefault();
             event.stopPropagation();
             cancelRegionMode();
+        };
+
+        const onRegionKeyDown = (event) => {
+            if (!regionModeActive) return;
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                event.stopPropagation();
+                cancelRegionMode();
+                return;
+            }
+            if (event.key === 'Enter') {
+                if (!keyboardRegion || keyboardRegion.width < CONFIG.minRegionSize || keyboardRegion.height < CONFIG.minRegionSize) return;
+                event.preventDefault();
+                event.stopPropagation();
+                const region = { ...keyboardRegion };
+                const onComplete = regionCompleteHandler;
+                removeRegionOverlay();
+                onComplete?.(region);
+                return;
+            }
+            if (!event.key?.startsWith('Arrow')) return;
+            event.preventDefault();
+            event.stopPropagation();
+            const rect = keyboardRegion || { left: 0, top: 0, width: 0, height: 0 };
+            const step = event.altKey ? 1 : 10;
+            const maxLeft = Math.max(0, window.innerWidth - rect.width);
+            const maxTop = Math.max(0, window.innerHeight - rect.height);
+            if (event.shiftKey) {
+                if (event.key === 'ArrowLeft') rect.width -= step;
+                if (event.key === 'ArrowRight') rect.width += step;
+                if (event.key === 'ArrowUp') rect.height -= step;
+                if (event.key === 'ArrowDown') rect.height += step;
+                rect.width = Math.max(0, Math.min(rect.width, window.innerWidth - rect.left));
+                rect.height = Math.max(0, Math.min(rect.height, window.innerHeight - rect.top));
+            } else {
+                if (event.key === 'ArrowLeft') rect.left -= step;
+                if (event.key === 'ArrowRight') rect.left += step;
+                if (event.key === 'ArrowUp') rect.top -= step;
+                if (event.key === 'ArrowDown') rect.top += step;
+                rect.left = Math.max(0, Math.min(rect.left, maxLeft));
+                rect.top = Math.max(0, Math.min(rect.top, maxTop));
+            }
+            keyboardRegion = { ...rect };
+            updateRegionBox(keyboardRegion);
+            if (regionHint) {
+                regionHint.textContent = `Vùng: ${Math.round(keyboardRegion.left)},${Math.round(keyboardRegion.top)} ${Math.round(keyboardRegion.width)}x${Math.round(keyboardRegion.height)}. Enter để chụp, Esc để huỷ`;
+            }
         };
 
         const isRegionModeActive = () => regionModeActive;

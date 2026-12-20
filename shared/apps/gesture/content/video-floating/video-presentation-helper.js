@@ -18,7 +18,8 @@
             objectFit: '',
             objectPosition: '',
             transform: '',
-            transition: ''
+            transition: '',
+            opacity: ''
         });
     };
 

@@ -29,7 +29,8 @@
 
         const blockTranslationManager = inlineTranslate.createBlockTranslationManager({
             dom,
-            actions
+            actions,
+            getSettings: () => settings
         });
 
         const eventHandler = inlineTranslate.createEventHandler({
@@ -48,6 +49,14 @@
             onConfigChange(nextConfig) {
                 settings = nextConfig.inlineTranslate;
                 dom.setAppearance(settings);
+                if (!settings.enabled) {
+                    // Tắt trong popup phải có hiệu lực ngay: đóng mọi khung đang mở và huỷ request chờ.
+                    // Việc chặn kích hoạt mới nằm ở block/Selection manager qua getSettings.
+                    hideEditableSelectionPanelRef.current?.();
+                    blockTranslationManager.abortAll?.();
+                    dom.removeAllTranslationBoxes();
+                    return;
+                }
                 if (!settings.selectionTranslateEnabled) {
                     editableSelectionManager.hideEditableSelectionPanel();
                     return;

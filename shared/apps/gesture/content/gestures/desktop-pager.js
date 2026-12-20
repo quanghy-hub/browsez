@@ -33,12 +33,35 @@
         }
 
         const matchers = keywords.map(toMatcher);
-        for (const anchor of document.querySelectorAll('a[href]')) {
-            const text = (anchor.innerText || anchor.getAttribute('aria-label') || '').trim();
+        const isVisibleAnchor = (anchor) => {
+            if (anchor.hidden || anchor.getAttribute?.('hidden') !== null) return false;
+            const style = anchor.getAttribute?.('style') || '';
+            if (/display\s*:\s*none|visibility\s*:\s*hidden/.test(style)) return false;
+            try {
+                return typeof anchor.getClientRects !== 'function' || anchor.getClientRects().length > 0;
+            } catch {
+                return true;
+            }
+        };
+        const anchorText = (anchor) => (anchor.textContent || anchor.innerText || anchor.getAttribute('aria-label') || '').trim();
+        const matchesKeywords = (anchor) => {
+            const text = anchorText(anchor);
             // Link dài (đoạn văn, tiêu đề bài) thường không phải nút điều hướng trang.
-            if (text.length > 40) continue;
-            const lower = text.toLowerCase();
-            if (matchers.some((matches) => matches(lower)) && isHttpHref(anchor.href)) return anchor.href;
+            if (text.length > 40) return false;
+            return matchers.some((matches) => matches(text.toLowerCase()));
+        };
+        const anchors = [...document.querySelectorAll('a[href]')].filter((anchor) => isVisibleAnchor(anchor) && isHttpHref(anchor.href));
+        // Ưu tiên link phân trang thật: rel khớp, nằm trong nav/head/khối pagination.
+        const preferred = anchors.filter((anchor) => {
+            if (relType && anchor.getAttribute?.('rel') === relType) return true;
+            try {
+                return !!anchor.closest?.('nav, head, [role="navigation"], [class*="pag"]');
+            } catch {
+                return false;
+            }
+        });
+        for (const anchor of [...preferred, ...anchors]) {
+            if (matchesKeywords(anchor)) return anchor.href;
         }
 
         return null;
@@ -55,16 +78,21 @@
         const current = new URL(currentUrlString);
         const next = new URL(nextUrlString, currentUrlString);
 
+        const isPageLikeKey = (key) => /page|^(p|pg)$/i.test(key);
         for (const [key, value] of next.searchParams) {
             if (!/^\d+$/.test(value)) continue;
+            // Chỉ nhảy trên param phân trang: param số đầu tiên khác trang hiện tại
+            // có thể là id/năm/kích thước không liên quan. Param page-like chưa có trên
+            // URL hiện tại thì suy ngược vị trí từ link đích như trước.
+            if (!isPageLikeKey(key)) continue;
             const currentValue = current.searchParams.get(key);
             if (currentValue === value) continue;
 
             const currentNumber = currentValue !== null && /^\d+$/.test(currentValue) ? +currentValue : +value - dir;
             const step = +value - currentNumber;
-            if (!step) continue;
+            if (!step || Math.sign(step) !== Math.sign(dir)) continue;
 
-            next.searchParams.set(key, String(Math.max(step > 0 ? 1 : 0, currentNumber + step * hops)));
+            next.searchParams.set(key, String(Math.max(1, currentNumber + step * hops)));
             return next.href;
         }
 
@@ -86,9 +114,9 @@
             const currentNumber = numberAtEnd(currentPart);
             const startValue = currentNumber !== null ? currentNumber : nextNumber - dir;
             const step = nextNumber - startValue;
-            if (!step) continue;
+            if (!step || Math.sign(step) !== Math.sign(dir)) continue;
 
-            nextParts[i] = nextPart.replace(/\d+$/, String(Math.max(step > 0 ? 1 : 0, startValue + step * hops)));
+            nextParts[i] = nextPart.replace(/\d+$/, String(Math.max(1, startValue + step * hops)));
             next.pathname = nextParts.join('/');
             return next.href;
         }
@@ -128,7 +156,7 @@
         const style = document.createElement('style');
         style.id = 'gesture-ext-pager-style';
         style.textContent =
-            '#gesture-ext-pager{position:fixed;top:20px;left:50%;transform:translateX(-50%);background:#1a1a1ae6;color:#fff;padding:8px 16px;border-radius:20px;font:13px/1.4 system-ui;z-index:2147483647;pointer-events:none;opacity:0;transition:opacity .2s}#gesture-ext-pager.show{opacity:1}';
+            '#gesture-ext-pager{position:fixed;top:20px;left:50%;transform:translateX(-50%);background:#1a1a1ae6;color:#fff;padding:8px 16px;border-radius:20px;font:13px/1.4 system-ui;z-index:2147483647;pointer-events:none;opacity:0;transition:opacity .2s}#gesture-ext-pager.show{opacity:1}@media (prefers-reduced-motion: reduce){#gesture-ext-pager{transition:none}}';
         (document.head || document.documentElement).appendChild(style);
     };
 

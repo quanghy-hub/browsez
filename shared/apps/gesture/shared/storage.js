@@ -53,6 +53,27 @@
             });
         });
 
+    const removeLocal = (keys) =>
+        new Promise((resolve, reject) => {
+            const list = (Array.isArray(keys) ? keys : [keys]).filter((key) => typeof key === 'string');
+            if (!hasStorageApi()) {
+                list.forEach((key) => {
+                    delete memoryStore[key];
+                });
+                resolve();
+                return;
+            }
+
+            chrome.storage.local.remove(list, () => {
+                const runtimeError = getRuntimeErrorMessage();
+                if (runtimeError) {
+                    reject(new Error(runtimeError));
+                    return;
+                }
+                resolve();
+            });
+        });
+
     const getConfig = async () => {
         const result = await getLocal([STORAGE_KEY]);
         return normalizeConfig(result[STORAGE_KEY]);
@@ -123,6 +144,7 @@
     ext.shared.storage = {
         getLocal,
         setLocal,
+        removeLocal,
         getConfig,
         saveConfig,
         updateConfig,

@@ -9,10 +9,18 @@
         let triggerRef = null;
         let removeDragBinding = () => {};
         let suppressed = false;
+        let destroyed = false;
+        let moveFrameId = 0;
+        let pendingMove = null;
+        // Title suy từ CONFIG một lần để đổi phím tắt không làm lệch nhãn.
+        const shortcutLabel = String(CONFIG.shortcutKey || 's').toLowerCase();
 
         const posStorage = floating.createPositionStorage('gesture_video_screenshot_trigger_pos_v1', getDefaultTriggerPosition());
 
         const ensureTrigger = () => {
+            if (destroyed) {
+                return triggerRef;
+            }
             if (triggerRef) {
                 return triggerRef;
             }
@@ -20,7 +28,7 @@
             triggerRef = floating.createActionButton({
                 className: 'gesture-video-screenshot-trigger',
                 htmlContent: ICON,
-                title: 'Chụp màn hình video (S)',
+                title: `Chụp màn hình video (${shortcutLabel.toUpperCase()})`,
                 ariaLabel: 'Chụp màn hình video',
                 hidden: true,
                 position: 'fixed',
@@ -37,15 +45,29 @@
                 }),
                 onMove: ({ event, deltaX, deltaY, origin }) => {
                     floating.stopFloatingEvent(event);
-                    const next = floating.clampFixedPosition({
-                        left: origin.left + deltaX,
-                        top: origin.top + deltaY,
-                        width: CONFIG.triggerSize,
-                        height: CONFIG.triggerSize,
-                        margin: CONFIG.triggerMargin
-                    });
-                    triggerRef.setPosition(next.left, next.top);
-                    triggerRef.element.classList.add('is-dragging');
+                    // Coalesce clamp+setPosition: chỉ áp dụng di chuyển mới nhất, tối đa một lần/frame.
+                    pendingMove = { deltaX, deltaY, origin };
+                    if (moveFrameId) return;
+                    const apply = () => {
+                        moveFrameId = 0;
+                        const latest = pendingMove;
+                        pendingMove = null;
+                        if (!latest || destroyed || !triggerRef) return;
+                        const next = floating.clampFixedPosition({
+                            left: latest.origin.left + latest.deltaX,
+                            top: latest.origin.top + latest.deltaY,
+                            width: CONFIG.triggerSize,
+                            height: CONFIG.triggerSize,
+                            margin: CONFIG.triggerMargin
+                        });
+                        triggerRef.setPosition(next.left, next.top);
+                        triggerRef.element.classList.add('is-dragging');
+                    };
+                    if (typeof requestAnimationFrame === 'function') {
+                        moveFrameId = requestAnimationFrame(apply);
+                    } else {
+                        apply();
+                    }
                 },
                 onDragEnd: () => {
                     triggerRef.element.classList.remove('is-dragging');
@@ -54,6 +76,10 @@
                 },
                 onClick: ({ event }) => {
                     floating.stopFloatingEvent(event);
+                    syncTrigger();
+                    if (destroyed || suppressed || !ctx.isFeatureEnabled()) {
+                        return;
+                    }
                     captureVideo.captureActiveVideo();
                 }
             });
@@ -81,17 +107,18 @@
         };
 
         const syncTrigger = () => {
+            if (destroyed) return;
             const hasVideo = !!captureVideo.findActiveVideo();
-            const trigger = ensureTrigger();
-            // Khi bị suppress (đang chụp vùng/ghi hình) phải ẩn để không dính vào ảnh/video.
+            // Chỉ tạo DOM nút khi thực sự cần hiển thị: disabled/không video/suppressed không tạo.
             if (!suppressed && ctx.isFeatureEnabled() && hasVideo) {
-                trigger.show('inline-flex');
+                ensureTrigger()?.show('inline-flex');
             } else {
-                trigger.hide();
+                triggerRef?.hide();
             }
         };
 
         const setSuppressed = (value) => {
+            if (destroyed) return;
             const next = !!value;
             if (suppressed === next) {
                 return;
@@ -101,6 +128,10 @@
         };
 
         const destroy = () => {
+            destroyed = true;
+            if (moveFrameId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(moveFrameId);
+            moveFrameId = 0;
+            pendingMove = null;
             removeDragBinding();
             triggerRef?.destroy();
             triggerRef = null;

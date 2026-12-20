@@ -12,6 +12,46 @@
     // sau cửa sổ này thì thử lại, và URL mới luôn thử lại ngay.
     const EMPTY_RETRY_MS = 30 * 1000;
     const FETCH_TIMEOUT_MS = 8 * 1000;
+    // Track gốc ứng viên (khi track đang hiện bằng ngôn ngữ đích) chờ ngắn hơn fetch chính:
+    // thử tuần tự nhiều candidate mà mỗi cái treo 8s sẽ chặn đường tải chính quá lâu.
+    const CANDIDATE_FETCH_TIMEOUT_MS = 2500;
+    const MAX_OWN_REQUEST_URLS = 64;
+
+    // URL fetch do chính requestCues phát ra: resource timing cũng báo chúng, nhưng đó không
+    // phải URL player gọi — record lại sẽ ghi đè captured track/cú pháp cache (reload storm).
+    const ownRequestUrls = new Set();
+    const rememberOwnRequestUrl = (url) => {
+        ownRequestUrls.add(String(url));
+        while (ownRequestUrls.size > MAX_OWN_REQUEST_URLS) ownRequestUrls.delete(ownRequestUrls.keys().next().value);
+    };
+
+    // Signal chung cho mọi load đang bay: clearCache/setAvoidLanguage huỷ hết để candidate
+    // fetch treo không giữ đường tải mãi sau khi cache đã bị vô hiệu.
+    const createLoadController = () => (typeof AbortController === 'function' ? new AbortController() : null);
+    let loadController = createLoadController();
+    const invalidatePendingLoads = () => {
+        loadController?.abort();
+        loadController = createLoadController();
+    };
+
+    // Effective end (cue 0 thời lượng giữ tới cue kế tiếp có start lớn hơn) tính một lần lúc ingest,
+    // để getCueAt không quét tới lui mỗi frame. WeakMap theo object cue: không đổi hình dạng cue.
+    const effectiveEndByCue = new WeakMap();
+    const annotateEffectiveEnds = (cues) => {
+        let nextGreaterStart = Infinity;
+        let right = cues.length - 1;
+        while (right >= 0) {
+            let left = right;
+            while (left > 0 && cues[left - 1].startTime === cues[right].startTime) left -= 1;
+            for (let index = left; index <= right; index += 1) {
+                const cue = cues[index];
+                effectiveEndByCue.set(cue, cue.endTime > cue.startTime ? cue.endTime : nextGreaterStart);
+            }
+            nextGreaterStart = cues[right].startTime;
+            right = left - 1;
+        }
+        return cues;
+    };
 
     // SPA chạy lâu: giới hạn số video trong map, đuổi entry cũ nhất theo thứ tự ghi.
     const remember = (map, key, value) => {
@@ -60,6 +100,10 @@
     const readTimedTextUrl = (rawUrl) => {
         try {
             const url = new URL(rawUrl, globalThis.location?.href || 'https://www.youtube.com/');
+            // Chỉ hostname youtube.com (hoặc subdomain) + đúng pathname /api/timedtext mới được
+            // ghi nhận/fetch credentialed: substring '/api/timedtext' ở host/path khác là giả mạo.
+            const hostname = url.hostname.toLowerCase();
+            if (!(hostname === 'youtube.com' || hostname.endsWith('.youtube.com')) || url.pathname !== '/api/timedtext') return null;
             const params = url.searchParams;
             return {
                 videoId: String(params.get('v') || '').trim(),
@@ -111,7 +155,7 @@
             }
         }
         const events = Array.isArray(payload?.events) ? payload.events : [];
-        return events
+        const parsed = events
             .map((event) => {
                 // Không có mốc bắt đầu thì không đặt được cue (Number(null) = 0 sẽ đặt sai chỗ).
                 const startMs = event?.tStartMs == null ? NaN : Number(event.tStartMs);
@@ -129,6 +173,7 @@
             })
             .filter(Boolean)
             .sort((a, b) => a.startTime - b.startTime);
+        return annotateEffectiveEnds(parsed);
     };
 
     const setCuesForVideo = (videoId, cues, meta = {}) => {
@@ -141,6 +186,7 @@
             }))
             .filter((cue) => Number.isFinite(cue.startTime) && cue.text)
             .sort((a, b) => a.startTime - b.startTime);
+        annotateEffectiveEnds(clean);
         remember(cache, videoId, { cues: clean, fetchedAt: Date.now(), failed: false, pending: null, ...meta });
         return clean;
     };
@@ -177,6 +223,8 @@
     // Không có cue kế tiếp thì giữ tới hết video (module không biết độ dài video).
     const getCueEnd = (cues, index) => {
         const cue = cues[index];
+        const effectiveEnd = effectiveEndByCue.get(cue);
+        if (effectiveEnd !== undefined) return effectiveEnd;
         if (cue.endTime > cue.startTime) return cue.endTime;
         for (let nextIndex = index + 1; nextIndex < cues.length; nextIndex += 1) {
             if (cues[nextIndex].startTime > cue.startTime) return cues[nextIndex].startTime;
@@ -223,8 +271,17 @@
         for (const entry of entries || []) {
             const name = String(entry?.name || '');
             if (!name.includes('/api/timedtext')) continue;
+            // Fetch của chính ta (requestCues) cũng là resource: bỏ qua, không ghi đè track player.
+            if (ownRequestUrls.has(name)) {
+                ownRequestUrls.delete(name);
+                continue;
+            }
             const parsed = readTimedTextUrl(name);
             if (!parsed?.videoId) continue;
+            if (ownRequestUrls.has(parsed.url)) {
+                ownRequestUrls.delete(parsed.url);
+                continue;
+            }
             const { videoId, ...urlParts } = parsed;
             // Buffer buffered:true của observer gửi lại entry đã thấy: bỏ qua để không báo trùng.
             if (captured.get(videoId)?.url === urlParts.url) continue;
@@ -269,9 +326,15 @@
     const getCapturedTrack = (videoId) => captured.get(videoId || '') || null;
 
     // Tải transcript đầy đủ bằng đúng URL timedtext mà player đã gọi (ép fmt=json3).
-    const requestCues = async (url) => {
+    const requestCues = async (url, { timeoutMs = FETCH_TIMEOUT_MS, signal } = {}) => {
+        rememberOwnRequestUrl(url);
         const controller = typeof AbortController === 'function' ? new AbortController() : null;
-        const timer = controller && typeof globalThis.setTimeout === 'function' ? globalThis.setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS) : 0;
+        const timer = controller && typeof globalThis.setTimeout === 'function' ? globalThis.setTimeout(() => controller.abort(), timeoutMs) : 0;
+        const onExternalAbort = () => controller?.abort();
+        if (signal && controller) {
+            if (signal.aborted) controller.abort();
+            else if (typeof signal.addEventListener === 'function') signal.addEventListener('abort', onExternalAbort, { once: true });
+        }
         try {
             const response = await fetch(url, {
                 credentials: 'include',
@@ -281,27 +344,30 @@
             return parseTimedTextEvents(await response.json());
         } finally {
             if (timer && typeof globalThis.clearTimeout === 'function') globalThis.clearTimeout(timer);
+            if (signal && typeof signal.removeEventListener === 'function') signal.removeEventListener('abort', onExternalAbort);
         }
     };
 
     // Track player đang hiện đã bằng ngôn ngữ đích thì thử các track gốc; không có track nào có cue thì giữ track đang hiện.
-    const loadCues = async (track, url) => {
+    const loadCues = async (track, url, signal) => {
         const shown = baseLang(track.tlang || track.lang);
         if (avoidLanguage && shown === avoidLanguage) {
             for (const candidate of ORIGINAL_TRACK_CANDIDATES) {
+                if (signal?.aborted) throw new Error('timedtext load aborted');
                 if (candidate.lang === avoidLanguage) continue;
                 const candidateUrl = toTrackUrl(track.url, candidate);
                 if (!candidateUrl) continue;
                 try {
-                    const cues = await requestCues(candidateUrl);
+                    const cues = await requestCues(candidateUrl, { timeoutMs: CANDIDATE_FETCH_TIMEOUT_MS, signal });
                     if (cues.length) return { cues, trackKey: [candidate.lang, candidate.kind, ''].join('|') };
                 } catch (error) {
+                    if (signal?.aborted) throw error;
                     console.warn('[gesture-timedtext] original-track candidate failed:', error);
                     // Video không có track này: thử track kế tiếp.
                 }
             }
         }
-        return { cues: await requestCues(url), trackKey: trackKeyOf(track) };
+        return { cues: await requestCues(url, { signal }), trackKey: trackKeyOf(track) };
     };
 
     const ensureCuesForVideo = (video, options = {}) => {
@@ -332,17 +398,22 @@
         // sourceKey: track player đang gọi (để biết khi nào đổi track); trackKey: track thật sự đã lấy cue (có thể là track gốc).
         const entry = { cues: [], fetchedAt: Date.now(), failed: false, pending: null, trackKey: sourceKey, sourceKey, url };
         remember(cache, videoId, entry);
-        entry.pending = loadCues(track, url).then(
+        entry.pending = loadCues(track, url, loadController?.signal).then(
             ({ cues, trackKey }) => {
-                // Trong lúc tải, track đã đổi hoặc cache đã bị xoá: không ghi đè kết quả mới hơn.
-                if (cache.get(videoId) === entry) Object.assign(entry, { cues, trackKey, fetchedAt: Date.now(), pending: null });
-                return cues;
+                // Trong lúc tải, track đã đổi hoặc cache đã bị xoá: không ghi đè kết quả mới hơn,
+                // và không trả cues của track cũ cho caller — trả cues hiện tại (hoặc rỗng).
+                if (cache.get(videoId) === entry) {
+                    Object.assign(entry, { cues, trackKey, fetchedAt: Date.now(), pending: null });
+                    return cues;
+                }
+                return getCachedCues(videoId);
             },
             () => {
                 if (cache.get(videoId) === entry) {
                     Object.assign(entry, { cues: [], fetchedAt: Date.now(), failed: true, pending: null });
+                    return [];
                 }
-                return [];
+                return getCachedCues(videoId);
             }
         );
         return entry.pending;
@@ -360,6 +431,7 @@
             const next = baseLang(lang);
             if (next === avoidLanguage) return;
             avoidLanguage = next;
+            invalidatePendingLoads();
             cache.clear();
         },
         setCuesForVideo,
@@ -370,6 +442,7 @@
         onCaptureChange,
         getCapturedTrack,
         clearCache(videoId) {
+            invalidatePendingLoads();
             if (videoId) cache.delete(videoId);
             else cache.clear();
         },

@@ -52,6 +52,29 @@ async function runAllTests() {
     await require('./poll-backoff.test.js')({ runTest, assert });
 
     // ============================================================================
+    // Regression tests của đợt rà soát toàn bộ tính năng (mỗi tính năng một module)
+    // ============================================================================
+    await require('./gestures-desktop-fixes.test.js')({ runTest, assert });
+    await require('./gestures-mobile-fixes.test.js')({ runTest, assert });
+    await require('./quick-search-actions-fixes.test.js')({ runTest, assert });
+    await require('./quick-search-controller-fixes.test.js')({ runTest, assert });
+    await require('./quick-search-ui-fixes.test.js')({ runTest, assert });
+    await require('./screenshot-fixes.test.js')({ runTest, assert });
+    await require('./screenshot-recorder-fixes.test.js')({ runTest, assert });
+    await require('./unblock-copy-fixes.test.js')({ runTest, assert });
+    await require('./video-floating-core-fixes.test.js')({ runTest, assert });
+    await require('./video-floating-iframe-fixes.test.js')({ runTest, assert });
+    await require('./video-floating-interactions-fixes.test.js')({ runTest, assert });
+    await require('./video-floating-media-fixes.test.js')({ runTest, assert });
+    await require('./video-floating-pageapi-fixes.test.js')({ runTest, assert });
+    await require('./video-floating-ui-fixes.test.js')({ runTest, assert });
+    await require('./youtube-captions-fixes.test.js')({ runTest, assert });
+    await require('./youtube-controller-fixes.test.js')({ runTest, assert });
+    await require('./youtube-dom-fixes.test.js')({ runTest, assert });
+    await require('./youtube-network-fixes.test.js')({ runTest, assert });
+    await require('./youtube-tts-fixes.test.js')({ runTest, assert });
+
+    // ============================================================================
     // Kết luận
     // ============================================================================
     console.log('\x1b[36m==================================================\x1b[0m');

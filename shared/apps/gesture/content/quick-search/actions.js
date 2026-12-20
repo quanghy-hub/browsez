@@ -3,6 +3,43 @@
     const quickSearch = (ext.quickSearch = ext.quickSearch || {});
 
     const INLINE_DISPLAYS = new Set(['inline', 'inline-block', 'contents']);
+    // Trần megapixel cho canvas chuyển đổi ảnh: ảnh gốc khổng lồ (chụp 100MP) cấp phát canvas
+    // full-size dễ OOM; clipboard chỉ cần bản đã hạ xuống trần này.
+    const MAX_CANVAS_PIXELS = 16_000_000;
+
+    // URL do trang cung cấp không bao giờ được vào fetch/SW/window.open trừ khi thuộc allowlist:
+    // http/https/blob và data:image — chặn javascript:, data:text/html, file:, v.v.
+    const isAllowedResourceUrl = (rawUrl) => {
+        const value = String(rawUrl || '').trim();
+        if (!value) return false;
+        if (/^data:image\//i.test(value)) return true;
+        try {
+            const parsed = new URL(value, window.location?.href);
+            return parsed.protocol === 'http:' || parsed.protocol === 'https:' || parsed.protocol === 'blob:';
+        } catch {
+            return false;
+        }
+    };
+
+    const isCrossOriginUrl = (rawUrl) => {
+        try {
+            const href = window.location?.href;
+            if (!href || !rawUrl) return false;
+            return new URL(rawUrl, href).origin !== new URL(href).origin;
+        } catch {
+            return false;
+        }
+    };
+
+    const scaledCanvasSize = (width, height) => {
+        const w = Math.max(1, Math.floor(Number(width) || 0));
+        const h = Math.max(1, Math.floor(Number(height) || 0));
+        if (w * h <= MAX_CANVAS_PIXELS) {
+            return { width: w, height: h };
+        }
+        const scale = Math.sqrt(MAX_CANVAS_PIXELS / (w * h));
+        return { width: Math.max(1, Math.floor(w * scale)), height: Math.max(1, Math.floor(h * scale)) };
+    };
 
     // Chỉ gửi cookie kèm request same-origin; URL do trang cung cấp ở cross-origin thì không kèm credential (tránh CSRF-GET).
     const credentialsForUrl = (rawUrl) => {
@@ -37,6 +74,26 @@
         return targetNode;
     };
 
+    // Fallback styles cho translate box khi module Inline Translate không có mặt (tắt tính năng
+    // hoặc chưa nạp dom.js): box không thể chỉ dựa vào ensureStyles() tuỳ chọn rồi trần trụi.
+    const TRANSLATE_STYLE_ID = 'gesture-quick-search-translate-style';
+    const FALLBACK_TRANSLATE_CSS = `
+        .gesture-inline-translate-box {
+            display: block; width: 100%; clear: both; margin: 8px 0 0; padding-top: 6px;
+            box-sizing: border-box; cursor: pointer; position: relative;
+            --gesture-ilt-fg: #00bfff; --gesture-ilt-fs: 0.95em;
+        }
+        .gesture-inline-translate-box:focus-visible { outline: 2px solid var(--gesture-ilt-fg); outline-offset: 2px; }
+        .gesture-inline-translate-text {
+            color: var(--gesture-ilt-fg); white-space: pre-wrap;
+            font: italic var(--gesture-ilt-fs)/1.6 system-ui; padding: 6px 12px;
+        }
+        .gesture-inline-translate-close {
+            position: absolute; top: 0; right: 0; border: 0; background: transparent;
+            color: var(--gesture-ilt-fg); cursor: pointer; font: 16px/1 system-ui; padding: 4px 8px;
+        }
+    `;
+
     quickSearch.createActions = ({
         tabActions,
         hideAllBubbles,
@@ -44,9 +101,50 @@
         suppressSelectionFor,
         getSelectionSnapshot,
         getCurrentSelectionKey
-    }) => ({
-        async openSearchTab(url) {
-            if (!url) {
+    }) => {
+        // Mọi translate box do module này tạo đều được đăng ký tại đây, để destroy/config-off
+        // dọn được kể cả khi orphan watcher của Inline Translate không chạy.
+        const translateBoxes = new Set();
+        const removeTranslateBox = (box) => {
+            if (!box) return;
+            translateBoxes.delete(box);
+            box.remove?.();
+        };
+        const removeAllTranslateBoxes = () => {
+            for (const box of [...translateBoxes]) {
+                removeTranslateBox(box);
+            }
+            translateBoxes.clear();
+        };
+
+        let fallbackStylesInjected = false;
+        const ensureTranslateStyles = () => {
+            const ensureStyles = ext.inlineTranslate?.dom?.ensureStyles;
+            if (typeof ensureStyles === 'function') {
+                try {
+                    ensureStyles();
+                } catch {
+                    // Rơi xuống fallback tự inject bên dưới.
+                }
+                if (document.getElementById?.('gesture-inline-translate-style')) {
+                    return;
+                }
+            }
+            if (fallbackStylesInjected || document.getElementById?.(TRANSLATE_STYLE_ID)) {
+                fallbackStylesInjected = true;
+                return;
+            }
+            const style = document.createElement('style');
+            style.id = TRANSLATE_STYLE_ID;
+            style.textContent = FALLBACK_TRANSLATE_CSS;
+            (document.head || document.documentElement)?.appendChild(style);
+            fallbackStylesInjected = true;
+        };
+
+        // Hàm nội bộ đặt tên riêng thay vì dựa vào `this.openSearchTab` của object literal
+        // (binding mong manh khi method bị destructure).
+        const openSearchTab = async (url) => {
+            if (!url || !isAllowedResourceUrl(url)) {
                 return;
             }
             const selectionSnapshot = getSelectionSnapshot();
@@ -62,198 +160,269 @@
             if (!result?.ok) {
                 window.open(url, '_blank', 'noopener');
             }
-        },
-        async downloadImage(url, x, y) {
-            const toast = (message, duration) => ext.shared.toastCore.createToast(message, x, y, duration);
-            const filenameBase = `image_${Date.now()}`;
+        };
 
-            // Chuẩn: lấy dataUrl qua service worker rồi tải bằng chrome.downloads.
-            // Đường này không bị CORS và tôn trọng đúng tên/đuôi file.
-            try {
-                const response = await ext.shared.messaging.sendRuntimeMessage(
-                    'gesture-ext/fetch-image-data-url',
-                    { url },
-                    { alwaysResolve: true }
-                );
-                if (!response?.ok || !response.dataUrl) {
-                    throw new Error(response?.error || 'Unable to fetch image');
+        return {
+            openSearchTab,
+            translateBoxes,
+            destroy: removeAllTranslateBoxes,
+            cleanupTranslateBoxes: removeAllTranslateBoxes,
+            removeAllTranslateBoxes,
+            async downloadImage(url, x, y) {
+                const toast = (message, duration) => ext.shared.toastCore.createToast(message, x, y, duration);
+                if (!isAllowedResourceUrl(url)) {
+                    toast('URL ảnh không hợp lệ', 1500);
+                    return;
                 }
-                // dataUrl có dạng "data:<mime>;base64,..." — tách mime từ đó.
-                const mime = String(response.dataUrl).slice(5).split(';')[0];
-                const extension = quickSearch.resolveImageExtension({ mime, url });
-                const result = await tabActions.downloadDataUrl(response.dataUrl, `${filenameBase}.${extension}`);
-                if (!result?.ok) {
-                    throw new Error(result?.error || 'Download failed');
+                const filenameBase = `image_${Date.now()}`;
+
+                // Chuẩn: lấy dataUrl qua service worker rồi tải bằng chrome.downloads.
+                // Đường này không bị CORS và tôn trọng đúng tên/đuôi file.
+                try {
+                    const response = await ext.shared.messaging.sendRuntimeMessage(
+                        'gesture-ext/fetch-image-data-url',
+                        { url },
+                        { alwaysResolve: true }
+                    );
+                    if (!response?.ok || !response.dataUrl) {
+                        throw new Error(response?.error || 'Unable to fetch image');
+                    }
+                    // dataUrl có dạng "data:<mime>;base64,..." — tách mime từ đó.
+                    const mime = String(response.dataUrl).slice(5).split(';')[0];
+                    const extension = quickSearch.resolveImageExtension({ mime, url });
+                    const result = await tabActions.downloadDataUrl(response.dataUrl, `${filenameBase}.${extension}`);
+                    if (!result?.ok) {
+                        throw new Error(result?.error || 'Download failed');
+                    }
+                    toast('Đã tải ảnh', 1200);
+                    return;
+                } catch {
+                    // Rơi xuống phương án dự phòng của trang.
                 }
-                toast('Đã tải ảnh', 1200);
-                return;
-            } catch {
-                // Rơi xuống phương án dự phòng của trang.
-            }
 
-            // Dự phòng 1: fetch blob ngay trên trang rồi tạo object URL —
-            // blob: là same-origin nên attribute `download` được tôn trọng,
-            // khác với URL gốc cross-origin mà Chromium bỏ qua.
-            try {
-                const response = await fetch(url, { credentials: credentialsForUrl(url), cache: 'force-cache' });
-                if (!response.ok) {
-                    throw new Error(`Image request failed: ${response.status}`);
+                // Dự phòng 1: fetch blob ngay trên trang rồi tạo object URL —
+                // blob: là same-origin nên attribute `download` được tôn trọng,
+                // khác với URL gốc cross-origin mà Chromium bỏ qua.
+                try {
+                    const response = await fetch(url, { credentials: credentialsForUrl(url), cache: 'force-cache' });
+                    if (!response.ok) {
+                        throw new Error(`Image request failed: ${response.status}`);
+                    }
+                    const blob = await response.blob();
+                    const objectUrl = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = objectUrl;
+                    a.download = `${filenameBase}.${quickSearch.resolveImageExtension({ mime: blob.type, url })}`;
+                    a.rel = 'noopener';
+                    a.click();
+                    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 10_000);
+                    toast('Đang tải ảnh...', 1200);
+                    return;
+                } catch {
+                    // Rơi xuống phương án cuối cùng.
                 }
-                const blob = await response.blob();
-                const objectUrl = URL.createObjectURL(blob);
-                const a = document.createElement('a');
-                a.href = objectUrl;
-                a.download = `${filenameBase}.${quickSearch.resolveImageExtension({ mime: blob.type, url })}`;
-                a.rel = 'noopener';
-                a.click();
-                window.setTimeout(() => URL.revokeObjectURL(objectUrl), 10_000);
-                toast('Đang tải ảnh...', 1200);
-                return;
-            } catch {
-                // Rơi xuống phương án cuối cùng.
-            }
 
-            await this.openSearchTab(url);
-            toast('Không tải được, đã mở ảnh trong tab mới', 1500);
-        },
-        async translateSelectedText(session) {
-            const { translate } = ext.shared.translateCore;
-            const text = session.text;
-            if (!text) {
-                return;
-            }
-
-            // Box dùng chung class với Inline Translate, nhưng không phụ thuộc
-            // feature đó có bật hay không — tự inject styles khi cần.
-            ext.inlineTranslate?.dom?.ensureStyles?.();
-
-            const selection = window.getSelection();
-            const anchorNode = selection?.anchorNode;
-            const targetNode = anchorNode instanceof Element ? anchorNode : anchorNode?.parentElement;
-            if (!targetNode) {
-                return;
-            }
-            const blockNode = findTranslateBlock(targetNode);
-
-            try {
-                const result = await translate(text, { cleanResult: true });
-                if (!result || result === text) {
+                await openSearchTab(url);
+                toast('Không tải được, đã mở ảnh trong tab mới', 1500);
+            },
+            async translateSelectedText(session) {
+                const { translate } = ext.shared.translateCore;
+                const text = session.text;
+                if (!text) {
                     return;
                 }
 
-                const existing =
-                    blockNode.querySelector('.gesture-inline-translate-box') ||
-                    (blockNode.nextElementSibling?.classList.contains('gesture-inline-translate-box')
-                        ? blockNode.nextElementSibling
-                        : null);
-                existing?.remove();
+                // Box dùng chung class với Inline Translate, nhưng không phụ thuộc
+                // feature đó có bật hay không — tự inject styles khi cần.
+                ensureTranslateStyles();
 
-                const box = document.createElement('div');
-                box.className = 'gesture-inline-translate-box';
-                box.title = 'Nhấn để đóng';
-                box.addEventListener('click', () => box.remove(), { once: true });
-                // Đánh dấu node nguồn để orphan observer của Inline Translate
-                // (nếu đang chạy) dọn box khi node gốc bị SPA remove.
-                box.__gestureSourceNode = blockNode;
-
-                const content = document.createElement('div');
-                content.className = 'gesture-inline-translate-text';
-                content.textContent = result;
-                box.appendChild(content);
-                blockNode.insertAdjacentElement('afterend', box);
-                // The orphan observer only runs while boxes exist; tell it about this one.
-                ext.inlineTranslate?.dom?.watchOrphanBoxes?.();
-            } catch {
-                ext.shared.toastCore.createToast('Dịch lỗi, thử lại sau', session.x, session.y, 1800);
-            }
-        },
-        async copyText(value) {
-            await ext.shared.domUtils.copyText(value);
-        },
-        async copyImage(image, url) {
-            const copyBlob = async (blob) => {
-                if (!blob?.type?.startsWith('image/')) {
-                    throw new Error('Clipboard item is not an image');
+                const selection = window.getSelection();
+                const anchorNode = selection?.anchorNode;
+                const targetNode = anchorNode instanceof Element ? anchorNode : anchorNode?.parentElement;
+                if (!targetNode) {
+                    return;
                 }
-                if (!navigator.clipboard?.write || typeof ClipboardItem !== 'function') {
-                    throw new Error('Image clipboard is not supported');
-                }
-                const pngBlob = blob.type === 'image/png' ? blob : await convertBlobToPng(blob);
-                await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
-            };
+                const blockNode = findTranslateBlock(targetNode);
 
-            const convertBlobToPng = async (blob) => {
-                const bitmap = await createImageBitmap(blob);
                 try {
-                    const canvas = document.createElement('canvas');
-                    canvas.width = bitmap.width;
-                    canvas.height = bitmap.height;
-                    const ctx = canvas.getContext('2d');
-                    ctx.drawImage(bitmap, 0, 0);
-                    return await new Promise((resolve, reject) => {
-                        canvas.toBlob((nextBlob) => {
-                            if (nextBlob) resolve(nextBlob);
-                            else reject(new Error('Unable to convert image to PNG'));
-                        }, 'image/png');
+                    const result = await translate(text, { cleanResult: true });
+                    if (!result || result === text) {
+                        return;
+                    }
+                    // SPA có thể đã gỡ block trong lúc chờ dịch: chèn vào DOM tách rời thì box
+                    // nằm ngoài trang mãi mãi mà không ai thấy, nên bỏ qua nếu block đã rời DOM.
+                    if (blockNode.isConnected === false) {
+                        return;
+                    }
+
+                    // Chỉ gỡ các box nằm ngay sau block (box cũ của chính block này); không
+                    // querySelector toàn bộ descendant vì sẽ xoá nhầm box lồng của block con.
+                    while (blockNode.nextElementSibling?.classList?.contains('gesture-inline-translate-box')) {
+                        removeTranslateBox(blockNode.nextElementSibling);
+                    }
+                    for (const tracked of [...translateBoxes]) {
+                        if (tracked.isConnected === false) translateBoxes.delete(tracked);
+                    }
+
+                    const closeBox = () => removeTranslateBox(box);
+                    const box = document.createElement('div');
+                    box.className = 'gesture-inline-translate-box';
+                    box.title = 'Nhấn để đóng';
+                    // Không đặt role=button/aria-label lên cả box: accessible name sẽ che mất
+                    // nội dung bản dịch. Box vẫn focus được để đóng bằng phím, còn <button> đóng
+                    // riêng bên trong là affordance điều hướng chuẩn cho keyboard/SR.
+                    box.tabIndex = 0;
+                    box.addEventListener('click', closeBox);
+                    box.addEventListener('keydown', (event) => {
+                        if (event.key !== 'Enter' && event.key !== ' ') return;
+                        event.preventDefault();
+                        event.stopPropagation();
+                        closeBox();
                     });
-                } finally {
-                    bitmap.close?.();
-                }
-            };
 
-            const copyFromUrl = async (imageUrl) => {
-                const isDataUrl = String(imageUrl || '').startsWith('data:');
-                const response = await fetch(
-                    imageUrl,
-                    isDataUrl ? undefined : { credentials: credentialsForUrl(imageUrl), cache: 'force-cache' }
-                );
-                if (!response.ok) {
-                    throw new Error(`Image request failed: ${response.status}`);
-                }
-                await copyBlob(await response.blob());
-            };
+                    const content = document.createElement('div');
+                    content.className = 'gesture-inline-translate-text';
+                    // Region aria-live: điền chữ SAU khi box đã vào DOM để SR thông báo bản dịch.
+                    content.setAttribute?.('aria-live', 'polite');
+                    content.setAttribute?.('aria-atomic', 'true');
+                    box.appendChild(content);
 
-            const copyFromBackground = async () => {
-                const response = await ext.shared.messaging.sendRuntimeMessage(
-                    'gesture-ext/fetch-image-data-url',
-                    { url },
-                    { alwaysResolve: true }
-                );
-                if (!response?.ok || !response.dataUrl) {
-                    throw new Error(response?.error || 'Unable to fetch image');
-                }
-                await copyFromUrl(response.dataUrl);
-            };
+                    const closeButton = document.createElement('button');
+                    closeButton.type = 'button';
+                    closeButton.className = 'gesture-inline-translate-close';
+                    closeButton.textContent = '×';
+                    closeButton.title = 'Đóng bản dịch';
+                    closeButton.setAttribute?.('aria-label', 'Đóng bản dịch');
+                    closeButton.addEventListener('click', (event) => {
+                        event.stopPropagation?.();
+                        closeBox();
+                    });
+                    box.appendChild(closeButton);
 
-            const copyFromCanvas = async () => {
-                if (!(image instanceof HTMLImageElement)) {
-                    throw new Error('No image element');
-                }
-                const canvas = document.createElement('canvas');
-                canvas.width = image.naturalWidth || image.width;
-                canvas.height = image.naturalHeight || image.height;
-                if (!canvas.width || !canvas.height) {
-                    throw new Error('Image has no size');
-                }
-                const ctx = canvas.getContext('2d');
-                ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
-                const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
-                await copyBlob(blob);
-            };
-
-            try {
-                await copyFromUrl(url);
-                return;
-            } catch {
-                try {
-                    await copyFromBackground();
+                    // Đánh dấu node nguồn để orphan observer của Inline Translate
+                    // (nếu đang chạy) dọn box khi node gốc bị SPA remove.
+                    box.__gestureSourceNode = blockNode;
+                    blockNode.insertAdjacentElement('afterend', box);
+                    translateBoxes.add(box);
+                    content.textContent = result;
+                    // The orphan observer only runs while boxes exist; tell it about this one.
+                    ext.inlineTranslate?.dom?.watchOrphanBoxes?.();
                 } catch {
-                    await copyFromCanvas();
+                    ext.shared.toastCore.createToast('Dịch lỗi, thử lại sau', session.x, session.y, 1800);
+                }
+            },
+            async copyText(value) {
+                await ext.shared.domUtils.copyText(value);
+            },
+            async copyImage(image, url) {
+                if (url && !isAllowedResourceUrl(url)) {
+                    throw new Error('Invalid image URL');
+                }
+                const copyBlob = async (blob) => {
+                    if (!blob?.type?.startsWith('image/')) {
+                        throw new Error('Clipboard item is not an image');
+                    }
+                    if (!navigator.clipboard?.write || typeof ClipboardItem !== 'function') {
+                        throw new Error('Image clipboard is not supported');
+                    }
+                    const pngBlob = blob.type === 'image/png' ? blob : await convertBlobToPng(blob);
+                    await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
+                };
+
+                const convertBlobToPng = async (blob) => {
+                    const bitmap = await createImageBitmap(blob);
+                    try {
+                        const { width, height } = scaledCanvasSize(bitmap.width, bitmap.height);
+                        const canvas = document.createElement('canvas');
+                        canvas.width = width;
+                        canvas.height = height;
+                        const ctx = canvas.getContext('2d');
+                        ctx.drawImage(bitmap, 0, 0, width, height);
+                        return await new Promise((resolve, reject) => {
+                            canvas.toBlob((nextBlob) => {
+                                if (nextBlob) resolve(nextBlob);
+                                else reject(new Error('Unable to convert image to PNG'));
+                            }, 'image/png');
+                        });
+                    } finally {
+                        bitmap.close?.();
+                    }
+                };
+
+                const copyFromUrl = async (imageUrl) => {
+                    const isDataUrl = String(imageUrl || '').startsWith('data:');
+                    const response = await fetch(
+                        imageUrl,
+                        isDataUrl ? undefined : { credentials: credentialsForUrl(imageUrl), cache: 'force-cache' }
+                    );
+                    if (!response.ok) {
+                        throw new Error(`Image request failed: ${response.status}`);
+                    }
+                    await copyBlob(await response.blob());
+                };
+
+                const copyFromBackground = async () => {
+                    const response = await ext.shared.messaging.sendRuntimeMessage(
+                        'gesture-ext/fetch-image-data-url',
+                        { url },
+                        { alwaysResolve: true }
+                    );
+                    if (!response?.ok || !response.dataUrl) {
+                        throw new Error(response?.error || 'Unable to fetch image');
+                    }
+                    await copyFromUrl(response.dataUrl);
+                };
+
+                const copyFromCanvas = async () => {
+                    if (!(image instanceof HTMLImageElement)) {
+                        throw new Error('No image element');
+                    }
+                    const { width, height } = scaledCanvasSize(
+                        image.naturalWidth || image.width,
+                        image.naturalHeight || image.height
+                    );
+                    const canvas = document.createElement('canvas');
+                    canvas.width = width;
+                    canvas.height = height;
+                    if (!canvas.width || !canvas.height) {
+                        throw new Error('Image has no size');
+                    }
+                    const ctx = canvas.getContext('2d');
+                    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+                    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+                    await copyBlob(blob);
+                };
+
+                // Cross-origin: fetch ngay trên trang gần như chắc chắn dính CORS và tốn một
+                // mạng fetch vô ích trước khi qua SW — đi SW trước như downloadImage.
+                // data:/blob:/same-origin giữ đường fetch trang trước (không tốn round-trip SW).
+                const pageFirst =
+                    !url || /^data:/i.test(String(url)) || /^blob:/i.test(String(url)) || !isCrossOriginUrl(url);
+                const attempts = url
+                    ? [...(pageFirst ? [copyFromUrl, copyFromBackground] : [copyFromBackground, copyFromUrl]), copyFromCanvas]
+                    : [copyFromCanvas];
+                let lastError;
+                for (const attempt of attempts) {
+                    try {
+                        await attempt(url);
+                        return;
+                    } catch (error) {
+                        lastError = error;
+                    }
+                }
+                throw lastError || new Error('Unable to copy image');
+            },
+            async runOcr(url, x, y) {
+                if (url && !isAllowedResourceUrl(url)) {
+                    ext.shared.toastCore?.createToast?.('URL ảnh không hợp lệ', x, y, 1500);
+                    return;
+                }
+                try {
+                    await ext.shared.ocrCore.extractText(url, x, y);
+                } catch {
+                    ext.shared.toastCore?.createToast?.('Không trích xuất được văn bản từ ảnh', x, y, 1800);
                 }
             }
-        },
-        runOcr(url, x, y) {
-            ext.shared.ocrCore.extractText(url, x, y);
-        }
-    });
+        };
+    };
 })();

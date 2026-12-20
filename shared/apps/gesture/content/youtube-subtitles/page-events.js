@@ -5,10 +5,10 @@
     youtubeSubtitles.createPageEvents = (deps) => {
         const { state, settings, toggleTranslationMode, toggleTts, stopTranslationMode, startTranslationMode } = deps;
 
-        let locationHref = window.location.href;
         let pageEventCleanup = null;
         const NAVIGATION_RETRY_DELAY_MS = 500;
-        const MAX_NAVIGATION_RETRY_ATTEMPTS = 20;
+        const NAVIGATION_RETRY_MAX_DELAY_MS = 5000;
+        let controlButtonsMounted = false;
 
         const bindPageEvents = () => {
             if (state.pageEventsBound) {
@@ -41,10 +41,19 @@
             };
 
             const onKeyDown = (event) => {
+                // Giữ Alt+T: mỗi lần nhấn chỉ toggle một lần, không toggle lặp theo phím.
+                if (event.repeat) {
+                    return;
+                }
                 const activeElement = document.activeElement;
+                const role = activeElement?.getAttribute?.('role') ?? activeElement?.role;
                 if (
                     activeElement instanceof HTMLElement &&
-                    (activeElement.tagName === 'INPUT' || activeElement.tagName === 'TEXTAREA' || activeElement.isContentEditable)
+                    (activeElement.tagName === 'INPUT' ||
+                        activeElement.tagName === 'TEXTAREA' ||
+                        activeElement.tagName === 'SELECT' ||
+                        activeElement.isContentEditable ||
+                        (typeof role === 'string' && role.split(/\s+/).includes('textbox')))
                 ) {
                     return;
                 }
@@ -56,6 +65,7 @@
                     !event.ctrlKey &&
                     !event.metaKey &&
                     !event.shiftKey &&
+                    youtubeSubtitles.isWatchPage() &&
                     document.querySelector('video')
                 ) {
                     event.preventDefault();
@@ -64,47 +74,54 @@
             };
 
             const scheduleNavigationResume = (shouldResume, attempt = 0) => {
+                if (attempt === 0) {
+                    controlButtonsMounted = false;
+                }
                 window.clearTimeout(state.navigateTimer);
-                state.navigateTimer = window.setTimeout(
-                    () => {
-                        state.navigateTimer = 0;
-                        if (youtubeSubtitles.isWatchPage()) {
-                            youtubeSubtitles.mounted = true;
-                            youtubeSubtitles.dom.mountControlButtons({ onToggleTranslate: toggleTranslationMode, onToggleTts: toggleTts });
+                // Backoff mũ có trần: video/track xuất hiện muộn hơn ~10s vẫn được
+                // nối lại chừng nào settings còn bật; vòng retry bị huỷ bởi
+                // navigation mới, tắt setting (qua start thất bại không còn
+                // shouldResume) hoặc destroy (pageEventCleanup clear timer).
+                const delay =
+                    attempt === 0
+                        ? 300
+                        : Math.min(NAVIGATION_RETRY_DELAY_MS * 2 ** (attempt - 1), NAVIGATION_RETRY_MAX_DELAY_MS);
+                state.navigateTimer = window.setTimeout(() => {
+                    state.navigateTimer = 0;
+                    if (youtubeSubtitles.isWatchPage()) {
+                        youtubeSubtitles.mounted = true;
+                        if (!controlButtonsMounted) {
+                            controlButtonsMounted = true;
+                            youtubeSubtitles.dom.mountControlButtons({
+                                onToggleTranslate: toggleTranslationMode,
+                                onToggleTts: toggleTts
+                            });
                             youtubeSubtitles.dom.applySettingsStyles(settings());
-                            if (shouldResume && !startTranslationMode() && attempt < MAX_NAVIGATION_RETRY_ATTEMPTS) {
-                                scheduleNavigationResume(shouldResume, attempt + 1);
-                            }
-                        } else {
-                            youtubeSubtitles.mounted = false;
-                            youtubeSubtitles.dom.removeTranslateButtons();
                         }
-                    },
-                    attempt === 0 ? 300 : NAVIGATION_RETRY_DELAY_MS
-                );
+                        if (shouldResume && !startTranslationMode()) {
+                            scheduleNavigationResume(shouldResume, attempt + 1);
+                        }
+                    } else {
+                        youtubeSubtitles.mounted = false;
+                        controlButtonsMounted = false;
+                        youtubeSubtitles.dom.removeTranslateButtons();
+                    }
+                }, delay);
             };
 
             const onNavigateFinish = () => {
-                locationHref = window.location.href;
                 const shouldResume = state.enabled || settings()?.enabled || settings()?.ttsEnabled;
                 stopTranslationMode();
                 youtubeSubtitles.translator.clearCache();
                 scheduleNavigationResume(shouldResume);
             };
 
-            const onLocationMaybeChanged = () => {
-                if (window.location.href === locationHref) {
-                    return;
-                }
-                locationHref = window.location.href;
-                onNavigateFinish();
-            };
-
+            // Không poll location nữa: yt-navigate-finish đã báo mọi SPA navigation,
+            // poll 700ms chạy mãi cả ở trang ẩn/không phải watch và chỉ trùng việc.
             document.addEventListener('keydown', onKeyDown);
             document.addEventListener('yt-navigate-finish', onNavigateFinish);
             window.addEventListener('resize', resizeContainerIntoViewport);
             window.addEventListener('scroll', followPlayer, { passive: true });
-            state.locationPollTimer = window.setInterval(onLocationMaybeChanged, 700);
 
             pageEventCleanup = () => {
                 window.clearTimeout(state.navigateTimer);

@@ -19,11 +19,18 @@
         }
     };
 
+    // Tôn trọng giá trị 0 hợp lệ (fadeTime/gap/initDelay đều cho phép 0 sau normalize);
+    // chỉ giá trị không phải số hữu hạn mới rơi về mặc định.
+    const finiteOr = (value, fallback) => {
+        const number = Number(value);
+        return Number.isFinite(number) ? number : fallback;
+    };
+
     forumCache.write = async (host, config) => {
         const key = keyFor(host);
         try {
             if (!config?.enabled) {
-                await globalThis.chrome?.storage?.local?.remove?.(key);
+                await ext.shared.storage.removeLocal([key]);
                 return;
             }
 
@@ -31,10 +38,10 @@
                 [key]: {
                     enabled: !!config.enabled,
                     wide: !!config.wide,
-                    minWidth: Number(config.minWidth) || 1000,
-                    gap: Number(config.gap) || 1,
-                    fadeTime: Number(config.fadeTime) || 150,
-                    initDelay: Number(config.initDelay) || 100
+                    minWidth: finiteOr(config.minWidth, 1000),
+                    gap: finiteOr(config.gap, 1),
+                    fadeTime: finiteOr(config.fadeTime, 150),
+                    initDelay: finiteOr(config.initDelay, 100)
                 }
             });
         } catch {

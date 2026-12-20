@@ -104,12 +104,26 @@
         const dragResizeHandler = videoFloating.interactions.createDragResizeHandler(ctx, layoutManager, shell);
         const iconHandler = videoFloating.interactions.createIconHandler(ctx, menu, shell);
 
-        ctx.cleanup.push(
-            videoFloating.core.config.bindStorageListener(() => {
-                if (!videoFloating.core.config.isFeatureEnabled()) floatingSession.restore();
-                floatingSession.updateVideoDetectionUI();
-            })
-        );
+        // One change can arrive twice (storage listener + framework onConfigChange): apply it once.
+        // Snapshot the effective feature config; an identical re-fire skips the deep detection entirely.
+        let lastFeatureConfigKey = null;
+        const handleConfigChange = () => {
+            let key = null;
+            try {
+                key = JSON.stringify(videoFloating.core.config.getFeatureConfig());
+            } catch {
+                /* fall through: undedupeable change still applies */
+            }
+            if (key && key === lastFeatureConfigKey) return;
+            lastFeatureConfigKey = key;
+            if (!videoFloating.core.config.isFeatureEnabled()) {
+                floatingSession.restore();
+                return;
+            }
+            floatingSession.updateVideoDetectionUI();
+        };
+
+        ctx.cleanup.push(videoFloating.core.config.bindStorageListener(handleConfigChange));
 
         // Event-driven detection (DOM/media changes) with a slow fallback poll, paused while hidden.
         const detection = videoFloating.core.utils.createDetectionScheduler(() => floatingSession.updateVideoDetectionUI());
@@ -118,31 +132,32 @@
         // Routing-key pinning: the first valid key accepted from a given source Window is pinned
         // for that Window (WeakMap keyed by the source window). A later differing key from the
         // same Window (e.g. page JS inside the iframe forging `fvp-iframe-videos`) is ignored
-        // entirely — key and count — so it cannot hijack routing. A legitimate re-key after an
-        // iframe reload presents a new Window object and is therefore accepted.
+        // entirely — key and count — so it cannot hijack routing. The pin is dropped on frame
+        // load (see onFrameLoad): a reload presents a fresh agent with a new key from the same
+        // WindowProxy, and that legitimate re-key must be accepted again.
         const frameKeysBySource = new WeakMap();
         const isWeakMapKey = (value) => !!value && (typeof value === 'object' || typeof value === 'function');
         const onWindowMessage = (event) => {
             if (event.data?.type !== 'fvp-iframe-videos' || event.source === window) return;
-            const matched = videoFloating.core.utils.findFrameElement(event.source);
+            const matched = videoFloating.core.utils.findFrameElement(event.source, event.origin);
             if (!matched) return;
+            // Origin gate before pinning: browsers cannot forge MessageEvent.origin, so a key announced
+            // by a window whose origin differs from the matched frame's src is dropped outright.
+            const expectedOrigin = videoFloating.core.utils.getOriginOf(matched.src || matched.getAttribute?.('src'));
+            if (expectedOrigin && event.origin !== expectedOrigin) return;
             const { key } = event.data;
             if (videoFloating.isFrameKey(key) && isWeakMapKey(event.source)) {
                 const pinnedKey = frameKeysBySource.get(event.source);
-                if (pinnedKey && pinnedKey !== key) {
-                    try {
-                        console?.warn?.('[browsez] ignoring fvp-iframe-videos with a differing key from an already-keyed frame window');
-                    } catch {
-                        // Warning is best-effort.
-                    }
-                    return;
-                }
+                // Silent: a differing key is the expected hijack drop, and this handler runs on
+                // every periodic force-report, so warning here spams the extension error log.
+                if (pinnedKey && pinnedKey !== key) return;
                 if (!pinnedKey) frameKeysBySource.set(event.source, key);
             }
-            if (videoFloating.isFrameKey(key)) {
-                ctx.iframeFrameKeys.set(matched, key);
-                if (matched === ctx.floatedIframe) floatingSession.adoptFrameKey(matched, key);
-            }
+            // Count gate: only a valid key pinned for this source may apply a count — a keyless or
+            // badly-keyed message must not forge video counts for a matched frame.
+            if (!videoFloating.isFrameKey(key) || !isWeakMapKey(event.source) || frameKeysBySource.get(event.source) !== key) return;
+            ctx.iframeFrameKeys.set(matched, key);
+            if (matched === ctx.floatedIframe) floatingSession.adoptFrameKey(matched, key);
             const count = Math.max(0, Math.min(1000, Number(event.data.count) || 0));
             const previous = ctx.iframeVideoMap.get(matched);
             if (videoFloating.media.detector.isLikelyVideoIframe(matched)) ctx.iframeVideoMap.set(matched, count);
@@ -152,6 +167,28 @@
         };
         window.addEventListener('message', onWindowMessage);
         ctx.cleanup.push(() => window.removeEventListener('message', onWindowMessage));
+
+        // event.source / iframe.contentWindow is a WindowProxy: its identity is stable across
+        // navigations of the same frame, so a reloaded iframe's fresh agent announces with a NEW
+        // key from the SAME source and the pin above would drop it forever. Unpin on frame load
+        // and re-request the report so the fresh agent's key is accepted and pinned anew.
+        const onFrameLoad = (event) => {
+            const target = event?.target;
+            if (!target || target === window || !target.contentWindow) return;
+            const frame = videoFloating.core.utils.findFrameElement(target.contentWindow);
+            if (!frame) return;
+            frameKeysBySource.delete(target.contentWindow);
+            videoFloating.core.utils.invalidateFrameElementCache?.(target.contentWindow);
+            ctx.iframeFrameKeys.delete(frame);
+            ctx.iframeVideoMap.delete(frame);
+            detection.schedule();
+            // Ask the fresh agent to re-announce now (load-bearing: its startup announce may
+            // have arrived before this load event and been dropped by the old pin). Routed
+            // through the lifecycle, which owns the only sanctioned hello postMessage.
+            floatingSession.requestFrameKey?.(frame);
+        };
+        window.addEventListener('load', onFrameLoad, true);
+        ctx.cleanup.push(() => window.removeEventListener('load', onFrameLoad, true));
 
         // State and quality levels from the floated player's agent (or the nested frame playing for it).
         ctx.cleanup.push(
@@ -214,19 +251,39 @@
             }
         }
 
-        videoFloating.core.config.loadCfgAsync();
-        floatingSession.updateVideoDetectionUI();
+        // First detection waits for the single normalized config load, so a persisted enabled:false
+        // is honoured from the start instead of flashing UI until storage resolves.
+        Promise.resolve(videoFloating.core.config.loadCfgAsync?.())
+            .catch(() => {})
+            .then(() => {
+                try {
+                    lastFeatureConfigKey = JSON.stringify(videoFloating.core.config.getFeatureConfig());
+                } catch {
+                    lastFeatureConfigKey = null;
+                }
+                if (videoFloating.core.config.isFeatureEnabled()) floatingSession.updateVideoDetectionUI();
+            });
 
         ctx.cleanup.push(() => detection.destroy());
 
         return {
-            onConfigChange() {
-                if (!videoFloating.core.config.isFeatureEnabled()) floatingSession.restore();
-                floatingSession.updateVideoDetectionUI();
+            onConfigChange(nextConfig) {
+                // Apply the pushed config first — cache may lag the framework's copy — then let the
+                // shared handler restore-or-detect (and dedupe against the storage listener).
+                if (nextConfig) videoFloating.core.config.applyConfig?.(nextConfig);
+                handleConfigChange();
             },
             destroy() {
                 floatingSession.restore();
                 clearTimeout(ctx.state.idleTimer);
+                if (ctx.state.rafId) globalThis.cancelAnimationFrame?.(ctx.state.rafId);
+                ctx.state.rafId = null;
+                if (ctx.state.seekApplyRaf) globalThis.cancelAnimationFrame?.(ctx.state.seekApplyRaf);
+                ctx.state.seekApplyRaf = 0;
+                clearTimeout(ctx.state.transitionTimer);
+                ctx.state.transitionTimer = 0;
+                clearInterval(ctx.iframeStatePollTimer);
+                ctx.iframeStatePollTimer = 0;
                 ctx.cleanup.splice(0).forEach((fn) => {
                     try {
                         fn();

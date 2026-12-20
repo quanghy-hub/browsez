@@ -360,6 +360,54 @@ module.exports = async ({ runTest, assert }) => {
         assert.equal(doc.querySelector('.fs-wrapper'), null);
     });
 
+    await runTest('forum layout: destroyMasonry trả bài đúng thứ tự gốc, node không phải bài không bị xáo lên đầu', async () => {
+        const doc = createDocument();
+        // Xen kẽ dòng quảng cáo giữa các chủ đề: append tuần tự từng bài khi dọn sẽ đẩy quảng cáo lên đầu container.
+        const container = doc.createElement('div');
+        container.classList.add('structItemContainer-group', 'js-threadList');
+        const specs = [
+            ['t0', false],
+            ['ad0', true],
+            ['t1', false],
+            ['ad1', true],
+            ['t2', false]
+        ];
+        specs.forEach(([id, ad]) => {
+            const item = doc.createElement('div');
+            item.classList.add('structItem', 'structItem--thread');
+            if (ad) item.classList.add('samUnitWrapper');
+            item.dataset.id = id;
+            item.offsetHeight = 60;
+            container.appendChild(item);
+        });
+        doc.body.appendChild(container);
+        const { forumLayout } = loadForum(doc, ['content/forum/layout.js']);
+
+        const instance = forumLayout.createMasonry(container, '.structItem--thread, .structItem');
+        const lateAd = doc.createElement('div');
+        lateAd.classList.add('structItem', 'structItem--thread', 'samUnitWrapper');
+        lateAd.dataset.id = 'late-ad';
+        lateAd.offsetHeight = 60;
+        container.appendChild(lateAd);
+        forumLayout.destroyMasonry(instance);
+
+        assert.deepEqual(ids(container), ['t0', 'ad0', 't1', 'ad1', 't2', 'late-ad'], 'thứ tự gốc giữ nguyên, node chèn thêm sau ở cuối');
+    });
+
+    await runTest('forum layout: bài page đã xóa bị quên khỏi items khi absorb/rebalance', async () => {
+        const doc = createDocument();
+        const { container, posts } = buildThread(doc, [100, 100, 100]);
+        const { forumLayout } = loadForum(doc, ['content/forum/layout.js']);
+        const instance = forumLayout.createMasonry(container, POST_SELECTOR);
+
+        posts[1].remove();
+        instance.rebalance();
+
+        assert.equal(instance.items.length, 2, 'bài đã gỡ không còn trong danh sách theo dõi');
+        assert.equal(instance.absorbNewItems(), 0);
+        assert.equal(instance.items.length, 2, 'absorb cũng không giữ bài chết');
+    });
+
     await runTest('forum layout: rebalance sửa cột lệch và giữ thứ tự bài trong mỗi cột', async () => {
         const doc = createDocument();
         const { container, posts } = buildThread(doc, [100, 100, 100, 100, 100]);
@@ -497,6 +545,18 @@ module.exports = async ({ runTest, assert }) => {
         assert.equal(doc.querySelector('.fs-wrapper').style.getPropertyValue('--fs-gap'), '');
 
         controller.destroy();
+        assert.equal(doc.documentElement.style.getPropertyValue('--fs-gap'), '');
+    });
+
+    await runTest('forum controller: không có container nào thì không bám fs-active/fs-wide lên trang', async () => {
+        const doc = createDocument();
+        const ctl = loadController(doc);
+        ctl.ext.forum.createController({ getConfig: () => ({}) });
+        ctl.flushTimers();
+
+        assert.equal(doc.querySelector('.fs-wrapper'), null);
+        assert.equal(doc.documentElement.classList.contains('fs-active'), false, 'fs-active ẩn sidebar và ép trang tràn ngang, không được bật khi chưa dựng cột nào');
+        assert.equal(doc.documentElement.classList.contains('fs-wide'), false);
         assert.equal(doc.documentElement.style.getPropertyValue('--fs-gap'), '');
     });
 

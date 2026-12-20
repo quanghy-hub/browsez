@@ -35,30 +35,45 @@
               save: () => Promise.resolve()
           };
 
-    const loadCfgAsync = async () => {
-        if (storage?.getConfig) {
-            try {
-                cfgCache = await storage.getConfig();
-            } catch {
-                /* ignore */
-            }
+    // Every load path normalizes, exactly like the storage listener: storage.getConfig is not trusted
+    // to return a normalized shape, and a raw persisted `enabled:false`/malformed types must not be
+    // ignored until the next storage change. One shared in-flight load serves all callers; later
+    // changes still arrive via bindStorageListener/applyConfig.
+    const normalizeLoadedConfig = (raw) => {
+        try {
+            return configUtils?.normalizeConfig?.(raw) || raw;
+        } catch {
+            return raw;
         }
+    };
+    let cfgLoadPromise = null;
+    const loadCfgAsync = () => {
+        if (cfgLoadPromise) return cfgLoadPromise;
+        cfgLoadPromise = (async () => {
+            if (storage?.getConfig) {
+                try {
+                    cfgCache = normalizeLoadedConfig(await storage.getConfig());
+                } catch {
+                    /* ignore */
+                }
+            }
+        })();
+        return cfgLoadPromise;
+    };
+
+    const applyConfig = (nextConfig) => {
+        if (!nextConfig || typeof nextConfig !== 'object') return;
+        cfgCache = normalizeLoadedConfig(nextConfig);
     };
 
     const ensureLayoutReady = () => {
         if (layoutReadyPromise) return layoutReadyPromise;
         layoutReadyPromise = (async () => {
-            if (storage?.getConfig) {
-                try {
-                    cfgCache = await storage.getConfig();
-                    const saved = cfgCache?.videoFloating?.layout;
-                    if (saved) {
-                        layoutCache = saved;
-                        return saved;
-                    }
-                } catch {
-                    /* ignore */
-                }
+            await loadCfgAsync();
+            const saved = cfgCache?.videoFloating?.layout;
+            if (saved) {
+                layoutCache = saved;
+                return saved;
             }
             return loadLayout();
         })();
@@ -92,6 +107,7 @@
         saveLayout,
         iconPosStorage,
         loadCfgAsync,
+        applyConfig,
         ensureLayoutReady,
         bindStorageListener
     };

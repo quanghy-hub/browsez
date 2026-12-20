@@ -14,6 +14,9 @@
     // một chuỗi trong cùng nhịp — chỉ gửi MỘT request lên provider.
     let pending = new Map();
     let cacheLanguage;
+    // Tăng mỗi khi cache/pending bị thay (đổi ngôn ngữ đích): request đang bay của
+    // thế hệ cũ không được trả về cho caller nữa, dù provider trả lời sau khi đã đổi.
+    let generation = 0;
     // Bản dịch gần nhất đến từ model offline (chạy trên máy, không tốn quota/mạng) → prefetch được phép dịch cả video.
     let offlineActive = false;
 
@@ -30,6 +33,7 @@
         cache = createCache();
         pending = new Map();
         offlineActive = false;
+        generation += 1;
     };
 
     const baseLang = (lang) =>
@@ -62,6 +66,7 @@
         isOffline: () => offlineActive,
         clearCache() {
             cache.clear();
+            offlineActive = false;
         },
         hasCached(text) {
             const key = String(text || '').trim();
@@ -77,7 +82,8 @@
             if (!key) {
                 return Promise.resolve({ text: '', error: '' });
             }
-            setTargetLanguage(settings?.targetLang);
+            // Thiếu targetLang thì giữ cache/ngôn ngữ hiện tại, không xoá cả cache 5000 entry.
+            if (settings?.targetLang != null) setTargetLanguage(settings.targetLang);
             const cached = cache.get(key);
             if (cached?.result) {
                 return Promise.resolve({ text: cached.result, error: '' });
@@ -93,20 +99,29 @@
             if (!promise) {
                 const requestCache = cache;
                 const requestPending = pending;
+                const requestGeneration = generation;
+                const requestTargetLang = settings?.targetLang;
                 promise = (async () => {
+                    const isStale = () => requestGeneration !== generation || requestCache !== cache;
                     try {
                         const result = await translateDetailed(key, {
                             cache: requestCache,
-                            targetLanguage: settings?.targetLang,
+                            targetLanguage: requestTargetLang,
                             sourceLanguage
                         });
+                        // Đổi ngôn ngữ đích giữa chừng: bỏ bản dịch ngôn ngữ cũ, caller hiện câu gốc
+                        // rồi nhịp render kế sẽ xin lại bằng ngôn ngữ mới.
+                        if (isStale()) return { text: '', error: '' };
                         const translated = String(result?.translatedText || '').trim();
                         if (translated) {
-                            if (requestCache === cache) offlineActive = result?.provider === 'bergamot-offline';
+                            offlineActive = result?.provider === 'bergamot-offline';
                             return { text: translated, error: '' };
                         }
+                        offlineActive = false;
                         return { text: '', error: result?.error || 'Lỗi dịch tạm thời, thử lại sau.' };
                     } catch (error) {
+                        if (isStale()) return { text: '', error: '' };
+                        offlineActive = false;
                         return { text: '', error: String(error?.message || 'Lỗi dịch tạm thời, thử lại sau.') };
                     } finally {
                         requestPending.delete(key);

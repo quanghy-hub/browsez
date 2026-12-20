@@ -3,7 +3,7 @@
     const inlineTranslate = (ext.inlineTranslate = ext.inlineTranslate || {});
 
     inlineTranslate.createBlockTranslationManager = (deps) => {
-        const { dom, actions } = deps;
+        const { dom, actions, getSettings } = deps;
         const activeKeys = new Set();
         const controllers = new Map();
 
@@ -18,6 +18,8 @@
 
         // Same gesture on a translated block closes its translation; otherwise the block is translated.
         const toggleTranslationAtPoint = async (x, y) => {
+            // Chặn tại điểm nghẽn này thì mọi đường kích hoạt (phím tắt, vuốt, chạm 3 ngón) đều tắt theo.
+            if (getSettings?.()?.enabled === false) return;
             const hit = dom.hitTestTextBlock(x, y);
             if (!hit || !dom.hasMeaningfulText(hit.text)) {
                 return;
@@ -26,8 +28,9 @@
             const textKey = dom.getTextKey(hit.text);
             const existing = dom.findRelatedTranslationBox(hit.node, textKey);
             if (existing) {
-                // Đóng khung dịch cũng huỷ request đang chờ cho block đó.
-                abortTranslation(textKey);
+                // Đóng khung dịch cũng huỷ request đang chờ cho block đó. Text vừa hit-test có thể đã bị
+                // lẫn chính bản dịch (box gắn trong node) nên key huỷ phải lấy từ box lúc tạo, không tính lại.
+                abortTranslation(existing.__gestureTextKey || textKey);
                 dom.removeTranslationBox(existing);
                 return;
             }
@@ -40,6 +43,7 @@
             if (controller) controllers.set(textKey, controller);
 
             const box = dom.createTranslationBox({ textKey, targetNode: hit.node });
+            box.__gestureTextKey = textKey;
             dom.insertTranslationBox(hit.node, box);
             // Click đóng khung (listener trong dom.js) cũng phải huỷ, không chỉ toggle bằng gesture.
             try {

@@ -19,13 +19,22 @@
         const onVideoEnded = () => videoSwitcher.switchVid(1, float, onVideoEnded);
         const floatIframe = (iframe) => iframeLifecycle.floatIframe(iframe, restore);
         const switchVid = (dir) => videoSwitcher.switchVid(dir, float, onVideoEnded);
+        // Discard/config-off without a normal restore: clear the iframe heartbeat interval and
+        // load listener too (restoreFloatedIframe only runs its cleanup when a frame is floated,
+        // and clearRefs drops the refs), then the regular video/switch restore.
+        const destroy = () => {
+            iframeLifecycle.restoreFloatedIframe({ clearRefs: true });
+            restore(false, true);
+        };
 
         return {
             getVideos: videoCollection.getVideos,
             updateVideoDetectionUI: videoCollection.updateVideoDetectionUI,
             applyTransform: videoLifecycle.applyTransform,
             adoptFrameKey: iframeLifecycle.adoptFrameKey,
+            requestFrameKey: iframeLifecycle.requestFrameKey,
             restore,
+            destroy,
             switchVid,
             floatIframe,
             float

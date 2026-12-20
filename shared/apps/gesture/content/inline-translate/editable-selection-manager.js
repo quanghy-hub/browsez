@@ -142,7 +142,7 @@
             const state = getEditableSelectionState();
             window.clearTimeout(state.editableSelectionTimer);
 
-            if (!getSettings().selectionTranslateEnabled) {
+            if (!getSettings().enabled || !getSettings().selectionTranslateEnabled) {
                 hideEditableSelectionPanel();
                 return;
             }

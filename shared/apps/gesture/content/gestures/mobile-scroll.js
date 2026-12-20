@@ -5,7 +5,13 @@
     const clampScrollTop = (value, element) => Math.max(0, Math.min(value, element.scrollHeight - element.clientHeight));
 
     const getEdgeStrength = (x, widthConfig, sideConfig) => {
-        const width = Math.max(widthConfig, 1);
+        // Width không hợp lệ (NaN/Infinity) thì dùng mặc định 40; kẹp tối đa một nửa viewport
+        // để vùng mép không nuốt gần hết thao tác chạm.
+        const numericWidth = Number(widthConfig);
+        const fallbackWidth = Number.isFinite(numericWidth) ? numericWidth : 40;
+        const viewportWidth = Number(innerWidth);
+        const maxWidth = Number.isFinite(viewportWidth) && viewportWidth > 0 ? Math.max(1, viewportWidth / 2) : Infinity;
+        const width = Math.min(Math.max(fallbackWidth, 1), maxWidth);
 
         if (sideConfig === 'left') {
             return Math.max(0, 1 - x / width);
@@ -27,25 +33,59 @@
     const canScrollY = (element) => element.scrollHeight > element.clientHeight + 1;
 
     // Đi từ node chạm ra ngoài theo composed path, lấy phần tử cuộn dọc được đầu tiên.
-    // Không có thì dùng trang, nhưng chỉ khi trang thật sự cuộn được.
+    // Không có thì dùng trang, nhưng chỉ khi trang thật sự cuộn được — trừ khi chạm đi qua
+    // tổ tiên modal/không cuộn được (overflow hidden/clip hoặc <dialog>): khi đó không cuộn
+    // trang sau lớp phủ mà trả về null.
     const findScrollTarget = (path) => {
         for (const node of path) {
             if (node?.nodeType !== 1) continue;
-            if (SCROLLABLE_OVERFLOW.includes(getComputedStyle(node).overflowY) && canScrollY(node)) return node;
+            const overflowY = getComputedStyle(node).overflowY;
+            if (SCROLLABLE_OVERFLOW.includes(overflowY) && canScrollY(node)) return node;
+            if (overflowY === 'hidden' || overflowY === 'clip' || node.tagName === 'DIALOG') return null;
         }
         const root = document.scrollingElement || document.documentElement;
         return canScrollY(root) ? root : null;
     };
 
+    const isReducedMotion = () =>
+        typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
     const createScrollManager = (state) => {
         const getEdgeElement = () => state.edge.element || document.scrollingElement || document.documentElement;
 
+        // Cache maxScrollTop theo phần tử: chỉ đọc scrollHeight/clientHeight khi phần tử đổi,
+        // khi bắt đầu chuỗi render/momentum mới, hoặc khi viewport resize — không đọc mỗi RAF.
+        let cachedMaxElement = null;
+        let cachedMaxScrollTop = 0;
+        const refreshMaxScrollTop = (element) => {
+            cachedMaxElement = element;
+            cachedMaxScrollTop = Math.max(0, element.scrollHeight - element.clientHeight);
+            return cachedMaxScrollTop;
+        };
+        const getMaxScrollTop = (element) => (element === cachedMaxElement ? cachedMaxScrollTop : refreshMaxScrollTop(element));
+        const clampCachedScrollTop = (value, element) => Math.max(0, Math.min(value, getMaxScrollTop(element)));
+        const invalidateMaxScrollTop = () => {
+            cachedMaxElement = null;
+            cachedMaxScrollTop = 0;
+        };
+        if (typeof addEventListener === 'function') {
+            addEventListener('resize', invalidateMaxScrollTop, { passive: true });
+        }
+
         const requestEdgeRender = () => {
             if (state.edge.renderRAF) return;
+            const reducedMotion = isReducedMotion();
+            refreshMaxScrollTop(getEdgeElement());
 
             const step = (time) => {
                 const element = getEdgeElement();
-                const target = clampScrollTop(state.edge.targetScrollTop, element);
+                const target = clampCachedScrollTop(state.edge.targetScrollTop, element);
+                if (reducedMotion) {
+                    element.scrollTop = target;
+                    state.edge.renderRAF = null;
+                    state.edge.renderTime = 0;
+                    return;
+                }
                 const current = element.scrollTop;
                 const delta = target - current;
 
@@ -85,8 +125,15 @@
 
         const startMomentum = (velocity) => {
             stopMomentum();
-            stopEdgeRender();
             const element = getEdgeElement();
+            if (isReducedMotion()) {
+                // Không quán tính khi giảm chuyển động: nhảy thẳng tới đích mép rồi dừng.
+                element.scrollTop = clampCachedScrollTop(state.edge.targetScrollTop, element);
+                stopEdgeRender();
+                return;
+            }
+            stopEdgeRender();
+            refreshMaxScrollTop(element);
             const decayPerFrame = 0.94;
             const minVelocity = 8;
 
@@ -101,7 +148,7 @@
                     return;
                 }
                 const previous = element.scrollTop;
-                element.scrollTop = clampScrollTop(previous + (velocity * deltaTime) / 1000, element);
+                element.scrollTop = clampCachedScrollTop(previous + (velocity * deltaTime) / 1000, element);
                 if (element.scrollTop === previous) {
                     state.momentumRAF = null;
                     state.momentumTime = 0;

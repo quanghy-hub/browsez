@@ -94,11 +94,10 @@
         };
 
         const tick = () => {
-            if (!video || !state.enabled) return;
+            if (!video || !state.enabled || video.paused) return;
             const cues = getCues(video);
             if (!cues.length) return;
             const time = Number(video.currentTime) || 0;
-            if (video.paused) return;
             const index = findCueIndex(cues, time);
             if (index < 0 || index === lastIndex) return;
             const late = time - cues[index].startTime > graceSeconds();
@@ -125,8 +124,8 @@
         const onPause = () => speaker.pause();
         const onPlay = () => speaker.resume();
         const onEnded = () => {
-            stopSpeaking();
-            lastIndex = -1;
+            // Video đã kết thúc: dừng hẳn vòng nhịp, không poll nữa cho tới khi start() lại.
+            stop();
         };
 
         const EVENTS = [
@@ -141,6 +140,8 @@
             globalThis.clearInterval(timer);
             timer = 0;
             stopSpeaking();
+            // Gỡ listener voiceschanged của speaker để không tích luỹ mỗi lần bật/tắt.
+            speaker.destroy?.();
             video = null;
             lastIndex = -1;
         };

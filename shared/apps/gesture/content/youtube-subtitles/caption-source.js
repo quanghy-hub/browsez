@@ -45,12 +45,19 @@
     };
 
     const findCaptionContainers = () => {
-        const light = document.querySelectorAll(CAPTION_SELECTOR);
+        const light = document.querySelectorAll?.(CAPTION_SELECTOR) || [];
         if (light.length) return light;
         const now = Date.now();
         if (now - lastDeepFallbackAt < DEEP_FALLBACK_INTERVAL_MS) return [];
         lastDeepFallbackAt = now;
         return queryAllDeep(CAPTION_SELECTOR);
+    };
+
+    // Chỉ giữ segment trong cùng: markup lồng (segment chứa span) khiến textContent của ancestor
+    // trùng text của descendant → nhân đôi từ nếu lấy cả hai.
+    const innermostSegments = (nodes) => {
+        const list = Array.from(nodes || []);
+        return list.filter((element) => !list.some((other) => other !== element && element.contains?.(other)));
     };
 
     const extractCaptionTextFromDom = () => {
@@ -60,7 +67,7 @@
             if (lineNodes.length) {
                 const lineText = Array.from(lineNodes)
                     .map((line) =>
-                        Array.from(line.querySelectorAll('.ytp-caption-segment, span'))
+                        innermostSegments(line.querySelectorAll('.ytp-caption-segment, span'))
                             .map((segment) => segment.textContent.trim())
                             .filter(Boolean)
                             .join(' ')
@@ -73,7 +80,7 @@
                 }
             }
 
-            const segmentText = Array.from(root.querySelectorAll?.('.ytp-caption-segment, span') || [])
+            const segmentText = innermostSegments(root.querySelectorAll?.('.ytp-caption-segment, span') || [])
                 .map((segment) => segment.textContent.trim())
                 .filter(Boolean)
                 .join(' ')
@@ -101,7 +108,9 @@
     // Nhận diện caption rolling (auto caption): text mới nối tiếp text cũ.
     // Tha thức tối đa 2 từ bị sửa nhưng CHỈ ở đuôi phần chung — sai số ở giữa
     // câu nghĩa là cue/mệnh đề mới, phải reset và đọc lại từ đầu.
-    const isRollingContinuation = (previousWords, currentWords, state) => {
+    const isRollingContinuation = (previousWords, currentWords, state, previousNormalized, currentNormalized) => {
+        const previousCompare = previousNormalized || previousWords.map(normalizeCompareWord);
+        const currentCompare = currentNormalized || currentWords.map(normalizeCompareWord);
         const previousLength = previousWords.length;
         if (!previousLength) {
             return false;
@@ -117,7 +126,7 @@
         let tailMismatches = 0;
         let matches = 0;
         for (let index = 0; index < sharedLength; index += 1) {
-            if (normalizeCompareWord(previousWords[index]) === normalizeCompareWord(currentWords[index])) {
+            if (previousCompare[index] === currentCompare[index]) {
                 matches += 1;
                 continue;
             }
@@ -142,21 +151,28 @@
     };
 
     // Khung ASR cuộn: đuôi text cũ trùng đầu text mới (ít nhất 3 từ). Trả về số từ trùng, 0 nếu không.
-    const findFrontDropOverlap = (previousWords, currentWords) => {
-        for (let overlap = Math.min(previousWords.length, currentWords.length); overlap >= 3; overlap -= 1) {
-            let matches = true;
-            for (let index = 0; index < overlap; index += 1) {
-                if (
-                    normalizeCompareWord(previousWords[previousWords.length - overlap + index]) !==
-                    normalizeCompareWord(currentWords[index])
-                ) {
-                    matches = false;
-                    break;
-                }
-            }
-            if (matches) return overlap;
+    // KMP một lượt trên mảng đã chuẩn hoá sẵn (không chạy regex normalizer lặp lại ở mỗi phép so).
+    const findFrontDropOverlap = (previousWords, currentWords, previousNormalized, currentNormalized) => {
+        const pattern = currentNormalized || currentWords.map(normalizeCompareWord);
+        const text = previousNormalized || previousWords.map(normalizeCompareWord);
+        const patternLength = pattern.length;
+        if (!patternLength || !text.length) return 0;
+        const lps = new Array(patternLength).fill(0);
+        for (let index = 1, length = 0; index < patternLength;) {
+            if (pattern[index] === pattern[length]) lps[index++] = length += 1;
+            else if (length) length = lps[length - 1];
+            else lps[index++] = 0;
         }
-        return 0;
+        let matched = 0;
+        for (let index = 0; index < text.length; index += 1) {
+            while (matched > 0 && text[index] !== pattern[matched]) matched = lps[matched - 1];
+            if (text[index] === pattern[matched]) matched += 1;
+            if (matched === patternLength) {
+                if (index === text.length - 1) return patternLength;
+                matched = lps[matched - 1];
+            }
+        }
+        return matched >= 3 ? matched : 0;
     };
 
     // Ngưỡng hiện chunk: có dấu câu ở cuối thì hiện ngay; chunk đầu của cue mới ngắn hơn chunk nối tiếp.
@@ -186,34 +202,74 @@
         getActiveCaptionTrack,
         extractCaptionTextFromDom,
         hasDomCaptionText() {
-            return !!extractCaptionTextFromDom();
+            // Kiểm tra rẻ (chỉ xem container có chữ) thay vì trích xuất toàn bộ segment mỗi lần hỏi.
+            return [...findCaptionContainers()].some(
+                (root) =>
+                    normalizeCueText(root.textContent) || normalizeCueText(root.querySelector?.('.ytp-caption-segment, span')?.textContent)
+            );
         },
         extractCaptionText(video, track) {
             if (!track) {
-                return getSubtitleTracks(video).length ? '' : extractCaptionTextFromDom();
+                // Không gate theo số track: mobile không có track showing nào nhưng caption vẫn nằm trong DOM.
+                return extractCaptionTextFromDom();
             }
-            const activeCues = Array.from(track.activeCues || []);
-            if (activeCues.length) {
-                return activeCues
-                    .map((cue) => normalizeCueText(cue.text))
-                    .filter(Boolean)
-                    .join(' ')
-                    .trim();
+            const activeCues = track.activeCues;
+            if (activeCues?.length) {
+                const texts = [];
+                for (let index = 0; index < activeCues.length; index += 1) {
+                    const text = normalizeCueText(activeCues[index]?.text);
+                    if (text) texts.push(text);
+                }
+                const joined = texts.join(' ').trim();
+                if (joined) return joined;
             }
             const currentTime = video?.currentTime ?? 0;
-            const cues = Array.from(track.cues || []);
-            const currentCue = cues.find((cue) => currentTime >= cue.startTime && currentTime <= cue.endTime);
+            const cueList = track.cues;
+            const cueCount = Number(cueList?.length) || 0;
+            let currentCue = null;
+            if (cueCount) {
+                // Cue đã sắp theo startTime: tìm nhị phân cue phải nhất có startTime <= hiện tại (O(log n),
+                // không copy/quét tuyến tính hàng nghìn cue mỗi lần render).
+                const cueAt = (index) => cueList[index] ?? cueList.item?.(index);
+                let low = 0;
+                let high = cueCount - 1;
+                while (low <= high) {
+                    const mid = (low + high) >> 1;
+                    const cue = cueAt(mid);
+                    if (!cue) break;
+                    if (cue.startTime <= currentTime) {
+                        currentCue = cue;
+                        low = mid + 1;
+                    } else {
+                        high = mid - 1;
+                    }
+                }
+                if (currentCue && currentTime > currentCue.endTime) currentCue = null;
+            }
             const text = normalizeCueText(currentCue?.text);
             return text || extractCaptionTextFromDom();
         },
         bindTrackCueChange(video, onChange) {
             const removers = [];
             const attachedTracks = new Set();
+            const trackRemovers = new Map();
+            const detachTrack = (track) => {
+                if (!track || !attachedTracks.has(track)) return;
+                attachedTracks.delete(track);
+                const remove = trackRemovers.get(track);
+                trackRemovers.delete(track);
+                if (!remove) return;
+                remove();
+                const index = removers.indexOf(remove);
+                if (index >= 0) removers.splice(index, 1);
+            };
             const attachTrack = (track) => {
                 if (!track || attachedTracks.has(track) || typeof track.addEventListener !== 'function') return;
                 attachedTracks.add(track);
                 track.addEventListener('cuechange', onChange);
-                removers.push(() => track.removeEventListener?.('cuechange', onChange));
+                const remove = () => track.removeEventListener?.('cuechange', onChange);
+                trackRemovers.set(track, remove);
+                removers.push(remove);
             };
             // Track thêm sau khi bind (addtrack) cũng cần cuechange như track có sẵn; dedupe mỗi track một lần.
             const handleAddTrack = (event) => {
@@ -225,17 +281,31 @@
                 getSubtitleTracks(video).forEach(attachTrack);
                 onChange(event);
             };
+            const handleRemoveTrack = (event) => {
+                if (event?.track) {
+                    detachTrack(event.track);
+                } else {
+                    const currentTracks = getSubtitleTracks(video);
+                    [...attachedTracks].forEach((track) => {
+                        if (!currentTracks.includes(track)) detachTrack(track);
+                    });
+                }
+                onChange(event);
+            };
             if (typeof video?.textTracks?.addEventListener === 'function') {
                 video.textTracks.addEventListener('addtrack', handleAddTrack);
                 video.textTracks.addEventListener('change', handleChange);
+                video.textTracks.addEventListener('removetrack', handleRemoveTrack);
                 removers.push(() => {
                     video.textTracks.removeEventListener?.('addtrack', handleAddTrack);
                     video.textTracks.removeEventListener?.('change', handleChange);
+                    video.textTracks.removeEventListener?.('removetrack', handleRemoveTrack);
                 });
             }
             getSubtitleTracks(video).forEach(attachTrack);
             return () => {
                 attachedTracks.clear();
+                trackRemovers.clear();
                 removers.forEach((remove) => remove());
             };
         },
@@ -248,8 +318,12 @@
             const consumed = Number(state.consumedWordCount) || 0;
             const carry = getCarryWords(state);
 
-            if (!isRollingContinuation(previousWords, currentWords, state)) {
-                const overlap = previousWords.length ? findFrontDropOverlap(previousWords, currentWords) : 0;
+            const previousNormalized = previousWords.map(normalizeCompareWord);
+            const currentNormalized = currentWords.map(normalizeCompareWord);
+            if (!isRollingContinuation(previousWords, currentWords, state, previousNormalized, currentNormalized)) {
+                const overlap = previousWords.length
+                    ? findFrontDropOverlap(previousWords, currentWords, previousNormalized, currentNormalized)
+                    : 0;
                 if (overlap) {
                     // Khung ASR cuộn lên: các từ đầu rơi khỏi màn hình. Từ đã rơi mà chưa hiện thì giữ lại.
                     const droppedEnd = previousWords.length - overlap;
@@ -301,17 +375,43 @@
         // (nếu không, prefetch dịch cửa sổ 18 từ còn render xin chunk 5-6 từ → trượt
         // cache, mọi công prefetch thành vô ích và phụ đề vẫn trễ).
         enumerateDisplayChunks(texts) {
+            // Mô phỏng các nhịp takePendingCaptionText của đường hiển thị mà danh sách text
+            // tự mã hoá được: text lặp lại y nguyên = caption đứng yên → sau CAPTION_FLUSH_MS
+            // phần còn chờ hiện thành chunk riêng (manager gọi takePending khi text không đổi);
+            // đuôi đủ dài (>= ngưỡng chunk) thì lượt render đứng yên kế tiếp hiện ngay kể cả
+            // chưa hết hạn flush. Cue ngắn bị thay ngay bởi cue khác vẫn được carry gộp qua
+            // getDisplayCaptionText như đường hiển thị thật, không ép flush.
             const localState = { consumedWordCount: 0 };
+            const chunks = [];
             let previousSource = '';
-            return (texts || []).map((raw) => {
+            const flushMs = youtubeSubtitles.CAPTION_FLUSH_MS || 700;
+            const flushPrevious = (now) => {
+                const flushed = [];
+                if (!previousSource) return flushed;
+                for (let guard = 0; guard < 1000; guard += 1) {
+                    const tail = youtubeSubtitles.captionSource.takePendingCaptionText(previousSource, localState, now);
+                    if (!tail) break;
+                    flushed.push(tail);
+                }
+                return flushed;
+            };
+            for (const raw of texts || []) {
                 const source = normalizeCueText(raw);
                 if (!source) {
-                    return '';
+                    // Giữ previousSource: cue trống thoáng qua không xoá ngữ cảnh chunking của cue trước.
+                    chunks.push(...flushPrevious(Date.now()));
+                    continue;
                 }
-                const display = youtubeSubtitles.captionSource.getDisplayCaptionText(source, previousSource, localState);
+                if (source === previousSource) {
+                    const flushed = flushPrevious(Date.now() + flushMs + 1);
+                    chunks.push(...(flushed.length ? flushed : ['']));
+                    continue;
+                }
+                chunks.push(youtubeSubtitles.captionSource.getDisplayCaptionText(source, previousSource, localState) || '');
                 previousSource = source;
-                return display || '';
-            });
+            }
+            chunks.push(...flushPrevious(Date.now()));
+            return chunks;
         }
     };
 })();

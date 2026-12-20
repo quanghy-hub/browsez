@@ -8,13 +8,25 @@
             return;
         }
         floating.ensureSharedActionButtonStyles();
+        const triggerSize = videoScreenshot.CONFIG?.triggerSize || 46;
         const style = document.createElement('style');
         style.id = 'gesture-video-screenshot-style';
         style.textContent = `
             .gesture-video-screenshot-trigger {
-                width: 46px;
-                height: 46px;
+                width: ${triggerSize}px;
+                height: ${triggerSize}px;
                 touch-action: none;
+            }
+            .gesture-video-screenshot-trigger.is-dragging {
+                opacity: .75;
+                transform: scale(1.06);
+            }
+            .gesture-screen-screenshot-overlay:focus {
+                outline: none;
+            }
+            .gesture-screen-screenshot-overlay:focus-visible {
+                outline: 2px solid #2f8cff;
+                outline-offset: -2px;
             }
             .gesture-video-screenshot-trigger svg {
                 width: 28px !important;

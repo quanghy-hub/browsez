@@ -1,3 +1,13 @@
+    // Teardown của từng nút nổi theo id: bindDragBehavior trả hàm unbind, phải giữ lại để gỡ khi
+    // nút bị thay/gỡ (removeTranslateButtons, remount) thay vì chỉ xoá node.
+    const floatingButtonTeardowns = new Map();
+    const teardownFloatingButton = (id) => {
+        const teardown = floatingButtonTeardowns.get(id);
+        if (!teardown) return;
+        floatingButtonTeardowns.delete(id);
+        teardown();
+    };
+
     // Nút nổi kéo được, nhớ vị trí; bấm (không kéo) gọi onClick. Dùng cho nút dịch và nút đọc.
     const mountFloatingButton = ({ id, className, title, htmlContent, storage, onClick }) => {
         const buttonRef = floating.createActionButton({
@@ -7,15 +17,22 @@
             ariaLabel: title,
             htmlContent,
             hidden: false,
-            parent: document.documentElement,
+            // Gắn vào overlay host hiện tại (phần tử fullscreen khi đang fullscreen) để nút
+            // không bị mất khi xem toàn màn hình; bindOverlayHost chuyển nút theo mỗi lần đổi.
+            parent: getOverlayHost(),
             position: 'fixed',
             zIndex: '2147483644'
         });
         buttonRef.element.style.touchAction = 'none';
+        // load() bất đồng bộ: nếu người dùng đã kéo (interacted) hoặc nút đã bị gỡ/thay
+        // (tornDown / detached) trước khi nó resolve thì không được ghi đè vị trí mới hơn.
+        let interacted = false;
+        let tornDown = false;
 
         storage
             .load()
             .then(({ left, top }) => {
+                if (tornDown || interacted || buttonRef.element.isConnected === false) return;
                 const pos = floating.clampFixedPosition({ left, top, width: 46, height: 46, margin: 12 });
                 buttonRef.setPosition(pos.left, pos.top);
             })
@@ -24,7 +41,7 @@
                 // hoặc storage tạm lỗi: bỏ qua, nút vẫn ở vị trí mặc định.
             });
 
-        floating.bindDragBehavior({
+        const unbindDrag = floating.bindDragBehavior({
             target: buttonRef.element,
             threshold: 4,
             getInitialPosition: () => ({
@@ -32,6 +49,7 @@
                 top: buttonRef.element.getBoundingClientRect().top
             }),
             onMove: ({ event, deltaX, deltaY, origin }) => {
+                interacted = true;
                 floating.stopFloatingEvent(event);
                 const next = floating.clampFixedPosition({
                     left: origin.left + deltaX,
@@ -54,21 +72,30 @@
             }
         });
 
-        buttonRef.element.addEventListener(
-            'pointerdown',
-            (event) => {
-                floating.stopFloatingEvent(event);
-            },
-            true
-        );
+        const onPointerDownGuard = (event) => {
+            floating.stopFloatingEvent(event);
+        };
+        buttonRef.element.addEventListener('pointerdown', onPointerDownGuard, true);
+        floatingButtonTeardowns.set(id, () => {
+            tornDown = true;
+            if (typeof unbindDrag === 'function') {
+                try {
+                    unbindDrag();
+                } catch {
+                    /* ignore */
+                }
+            }
+            if (typeof buttonRef.element.removeEventListener === 'function') {
+                buttonRef.element.removeEventListener('pointerdown', onPointerDownGuard, true);
+            }
+        });
         return buttonRef;
     };
 
     youtubeSubtitles.dom = {
         mountControlButtons({ onToggleTranslate, onToggleTts }) {
             floating.ensureSharedActionButtonStyles();
-            getToggleButton()?.remove();
-            getFloatingTtsButton()?.remove();
+            youtubeSubtitles.dom.removeTranslateButtons();
             mountFloatingButton({
                 id: 'gesture-youtube-subtitles-toggle',
                 className: 'gesture-youtube-subtitles-toggle',
@@ -100,6 +127,8 @@
             button.setAttribute('aria-label', enabled ? 'Tắt dịch phụ đề' : 'Dịch phụ đề');
         },
         removeTranslateButtons() {
+            teardownFloatingButton('gesture-youtube-subtitles-toggle');
+            teardownFloatingButton('gesture-youtube-subtitles-tts-toggle');
             getToggleButton()?.remove();
             getFloatingTtsButton()?.remove();
         },
@@ -137,15 +166,31 @@
             renderTtsButton(getFloatingTtsButton());
         },
         removeSubtitleContainer() {
-            document.querySelector(SELECTORS.container)?.remove();
+            const container = document.querySelector(SELECTORS.container);
+            if (!container) return;
+            // Gỡ binding kéo thả/phím của khung (giữ ở dom-drag) cùng lúc xoá node.
+            const cleanupDrag = container.__extCleanupDrag;
+            if (typeof cleanupDrag === 'function') {
+                container.__extCleanupDrag = null;
+                try {
+                    cleanupDrag();
+                } catch {
+                    /* ignore */
+                }
+            }
+            container.remove();
         },
         // Theo fullscreen: chuyển khung phụ đề vào/ra phần tử fullscreen rồi đặt lại vị trí.
         bindOverlayHost(getSettings) {
             const onFullscreenChange = () => {
-                const container = document.querySelector(SELECTORS.container);
-                if (!container) return;
                 const host = getOverlayHost();
-                if (container.parentNode !== host) host.appendChild(container);
+                if (!host) return;
+                // Cả hai nút nổi phải theo vào/ra fullscreen cùng khung phụ đề.
+                for (const node of [document.querySelector(SELECTORS.container), getToggleButton(), getFloatingTtsButton()]) {
+                    if (node && node.parentNode !== host) host.appendChild(node);
+                }
+                // Áp lại trạng thái ẩn phụ đề gốc theo host mới (VIDEO fullscreen thì không ẩn).
+                youtubeSubtitles.dom.setPlayerTranslating(translatingActive);
                 youtubeSubtitles.dom.repositionContainer(getSettings());
             };
             document.addEventListener('fullscreenchange', onFullscreenChange);
@@ -162,12 +207,16 @@
             else positionOverPlayer(container);
         },
         setPlayerTranslating(active) {
+            translatingActive = !!active;
+            // Host không vẽ được (fullscreen thẻ <video>): bật class ẩn sẽ làm mất cả phụ đề gốc
+            // lẫn bản dịch, nên chỉ ẩn khi khung nằm trong cây fullscreen vẽ được.
+            const effective = translatingActive && isOverlayHostRenderable();
             const player = document.querySelector(SELECTORS.player);
             if (player) {
-                player.classList.toggle('yt-translating', active);
+                player.classList.toggle('yt-translating', effective);
             }
-            document.documentElement.classList.toggle('ext-yt-translating', active);
-            document.body?.classList.toggle('ext-yt-translating', active);
+            document.documentElement.classList.toggle('ext-yt-translating', effective);
+            document.body?.classList.toggle('ext-yt-translating', effective);
         },
         ensureStyles() {
             if (document.getElementById('gesture-youtube-subtitles-style')) {
@@ -324,6 +373,21 @@
                 }
             `;
             (document.head || document.documentElement).appendChild(style);
+        },
+        // Gỡ style đã tiêm + biến CSS trên <html>: destroy/config-off không để lại lớp ẩn phụ đề cũ.
+        removeStyles() {
+            document.getElementById('gesture-youtube-subtitles-style')?.remove();
+            appliedVarsKey = '';
+            const rootStyle = document.documentElement?.style;
+            if (typeof rootStyle?.removeProperty === 'function') {
+                for (const name of ['--ext-yt-font-size', '--ext-yt-translated-font-size', '--ext-yt-original-color', '--ext-yt-translated-color']) {
+                    try {
+                        rootStyle.removeProperty(name);
+                    } catch {
+                        /* ignore */
+                    }
+                }
+            }
         },
         applySettingsStyles(settings) {
             // Gọi mỗi lần có câu mới: chỉ ghi biến CSS lên <html> khi giá trị thật sự đổi.

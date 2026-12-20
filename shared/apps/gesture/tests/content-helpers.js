@@ -264,6 +264,11 @@ const createSandbox = (extra = {}) => {
                     getLocal: async (keys) => Object.fromEntries(keys.filter((key) => key in memory).map((key) => [key, memory[key]])),
                     setLocal: async (payload) => {
                         Object.assign(memory, payload);
+                    },
+                    removeLocal: async (keys) => {
+                        (Array.isArray(keys) ? keys : [keys]).forEach((key) => {
+                            delete memory[key];
+                        });
                     }
                 },
                 runtime: { isHttpPage: () => true, isHtmlDocument: () => true }
