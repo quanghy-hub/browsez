@@ -4,7 +4,6 @@
 
     videoFloating.createSeekController = (ctx, deps) => {
         const { $, clamp, formatTime } = deps;
-        let seekEndTimer = 0;
 
         const getActiveSeekDuration = () => (ctx.floatedIframe ? ctx.iframePlaybackState.duration || 0 : ctx.curVid?.duration || 0);
         const renderSeekPreview = (ratio) => {
@@ -47,9 +46,7 @@
 
             // Keep isSeeking = true and preserve seekPreviewRatio for a brief period to allow the player to update its currentTime
             // and avoid snapping back to the old playback position.
-            clearTimeout(seekEndTimer);
-            seekEndTimer = setTimeout(() => {
-                seekEndTimer = 0;
+            setTimeout(() => {
                 if (!ctx.state.seekDragActive) {
                     ctx.state.isSeeking = false;
                     ctx.state.seekPreviewRatio = null;
@@ -87,10 +84,6 @@
             return () => {
                 seekEl.removeEventListener('input', handleInput);
                 seekEl.removeEventListener('change', handleChange);
-                if (ctx.state.seekApplyRaf) cancelAnimationFrame(ctx.state.seekApplyRaf);
-                ctx.state.seekApplyRaf = 0;
-                clearTimeout(seekEndTimer);
-                seekEndTimer = 0;
             };
         };
 

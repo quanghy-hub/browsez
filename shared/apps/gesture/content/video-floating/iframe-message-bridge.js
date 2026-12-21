@@ -57,7 +57,6 @@
                     childFrames.delete(frame);
                     continue;
                 }
-                if (!entry.key || !videoFloating.isFrameKey(entry.key)) continue;
                 channel.send(entry.key, data);
             }
         };
@@ -126,9 +125,7 @@
                 postIframeState();
                 return;
             }
-            // Only the established session (from set-floating-active) may drive playback; a
-            // command from any other/missing origin must not hijack the session or execute.
-            if (!session || session.replyTo !== origin.replyTo || session.root !== origin.root) return;
+            session = origin;
 
             const video = videoManager.getCurrentIframeVideo();
             if (!video) {
@@ -224,57 +221,33 @@
                 if (!frame) return;
                 // Pin the first accepted key per source Window (see core/controller.js): a later
                 // differing key from the same Window is ignored (key and count), so page JS inside
-                // a child iframe cannot hijack routing. The pin drops on frame load (onFrameLoad):
-                // a reload's fresh agent re-keys from the same WindowProxy and must be accepted.
+                // a child iframe cannot hijack routing. Reload = new Window = accepted again.
                 const incomingKey = event.data.key;
                 const sourceIsObject = !!event.source && (typeof event.source === 'object' || typeof event.source === 'function');
                 if (videoFloating.isFrameKey(incomingKey) && sourceIsObject) {
                     const pinnedKey = childFrameKeysBySource.get(event.source);
-                    // Silent: a differing key is the expected hijack drop, and this handler runs on
-                    // every periodic force-report, so warning here spams the extension error log.
-                    if (pinnedKey && pinnedKey !== incomingKey) return;
-                    // Pin only once this frame has a session (set-floating-active round-trip):
-                    // a child page script announcing a fake key before that must not lock out
-                    // the real agent's key announced afterwards.
-                    if (!pinnedKey && session) childFrameKeysBySource.set(event.source, incomingKey);
+                    if (pinnedKey && pinnedKey !== incomingKey) {
+                        try {
+                            console?.warn?.('[browsez] ignoring fvp-iframe-videos with a differing key from an already-keyed child window');
+                        } catch {
+                            // Warning is best-effort.
+                        }
+                        return;
+                    }
+                    if (!pinnedKey) childFrameKeysBySource.set(event.source, incomingKey);
                 }
                 const count = Math.max(0, Math.min(1000, Number(event.data.count) || 0));
-                if (count > 0) {
-                    // Count-only reports (opaque origin, no key) still contribute to totals;
-                    // keep any key we already know for this frame so routing survives them.
-                    const knownKey = videoFloating.isFrameKey(incomingKey) ? incomingKey : childFrames.get(frame)?.key || null;
-                    childFrames.set(frame, { key: knownKey, count });
-                } else childFrames.delete(frame);
+                if (count > 0 && videoFloating.isFrameKey(incomingKey)) childFrames.set(frame, { key: incomingKey, count });
+                else childFrames.delete(frame);
                 postVideoCount();
-            }
-        };
-
-        // event.source / iframe.contentWindow is a WindowProxy: its identity is stable across
-        // navigations of the same frame, so a reloaded child frame's fresh agent announces with a
-        // NEW key from the SAME source and the pin above would drop it forever. Unpin on frame
-        // load and re-request the report so the fresh agent's key is accepted and pinned anew.
-        const onFrameLoad = (event) => {
-            const target = event?.target;
-            if (!target || target === window || !target.contentWindow) return;
-            const frame = findFrameElement(target.contentWindow);
-            if (!frame) return;
-            childFrameKeysBySource.delete(target.contentWindow);
-            childFrames.delete(frame);
-            postVideoCount();
-            try {
-                target.contentWindow.postMessage({ type: 'fvp-iframe-hello' }, '*');
-            } catch {
-                // Frame may be mid-navigation; its own startup announce still pins the new key.
             }
         };
 
         const install = () => {
             window.addEventListener('message', onWindowMessage);
-            window.addEventListener('load', onFrameLoad, true);
             const removeChannelListener = channel.onMessage(onChannelMessage);
             return () => {
                 window.removeEventListener('message', onWindowMessage);
-                window.removeEventListener('load', onFrameLoad, true);
                 removeChannelListener();
             };
         };

@@ -100,6 +100,10 @@ export function getSyncSettings(dom) {
   return { workerUrl, apiCode, delaySeconds };
 }
 
+/**
+ * @param {any} dom
+ * @param {((profileId: string) => void) | { onProfileChange?: (profileId: string) => void, onConfigChange?: () => void, onDelayChange?: () => void }} [handlers]
+ */
 export function bindSyncCredentialInputs(dom, handlers = {}) {
   const onProfileChange = typeof handlers === 'function' ? handlers : handlers.onProfileChange;
   const onConfigChange = typeof handlers === 'object' ? handlers.onConfigChange : null;

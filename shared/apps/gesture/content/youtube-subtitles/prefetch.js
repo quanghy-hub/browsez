@@ -20,6 +20,7 @@
         let activeCount = 0;
         let generation = 0;
         let lastScanAt = 0;
+        let lastVideoTime = null;
         // Cache candidate timedtext đã map (key+startTime) theo cues array của video:
         // scan chỉ phân vùng ahead/past theo playhead, không map/filter/sort lại mỗi lần.
         let timedtextCandidateCache = null;
@@ -195,11 +196,13 @@
                 let released = false;
                 const releaseSlot = () => {
                     clearTimer();
-                    // Completion của generation cũ (sau reset) không đụng bộ đếm/mới enqueue.
-                    if (released || myGeneration !== generation) return;
+                    if (released) return;
                     released = true;
-                    queuedKeys.delete(item.key);
+                    // Request cũ không abort được vẫn chiếm slot thật cho tới khi promise gốc settle.
                     activeCount = Math.max(0, activeCount - 1);
+                    if (myGeneration === generation) {
+                        queuedKeys.delete(item.key);
+                    }
                     drainQueue();
                 };
                 // Slot nhả theo underlying settle (kể cả khi timeout đã thắng race), không theo race.
@@ -240,6 +243,16 @@
                 return;
             }
             lastScanAt = nowMs;
+            const currentTime = Number(video.currentTime) || 0;
+            const seekTolerance = finiteSetting(youtubeSubtitles.SEEK_DRIFT_TOLERANCE_SECONDS, 1);
+            const seekJumpSeconds = Math.max(seekTolerance, 5);
+            if (
+                lastVideoTime !== null &&
+                (currentTime < lastVideoTime - seekTolerance || currentTime - lastVideoTime > seekJumpSeconds)
+            ) {
+                dropPendingQueue();
+            }
+            lastVideoTime = currentTime;
             pruneFailedAt(nowMs);
             const cooldown = failCooldownMs();
             const queueCap = maxQueue();
@@ -260,12 +273,14 @@
 
         const reset = () => {
             generation += 1;
-            activeCount = 0;
+            // Không đặt activeCount = 0: request của generation cũ không abort được vẫn
+            // chiếm slot cho tới khi promise gốc settle.
             queue = [];
             queuedKeys.clear();
             failedAt.clear();
             timedtextCandidateCache = null;
             lastScanAt = 0;
+            lastVideoTime = null;
         };
 
         return { pump, reset };

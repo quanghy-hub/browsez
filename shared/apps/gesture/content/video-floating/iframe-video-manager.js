@@ -23,32 +23,9 @@
             'seeked'
         ];
 
-        // Media events (timeupdate/progress/…) fire far more often than the top frame needs;
-        // coalesce bursts to at most one push per window (leading + one trailing).
-        const STATE_THROTTLE_MS = 250;
-        let stateThrottleTimer = null;
-        let stateTrailingPending = false;
-        const onTrackedStateChange = () => {
-            if (stateThrottleTimer) {
-                stateTrailingPending = true;
-                return;
-            }
-            onStateChange();
-            stateThrottleTimer = setTimeout(() => {
-                stateThrottleTimer = null;
-                if (stateTrailingPending) {
-                    stateTrailingPending = false;
-                    onTrackedStateChange();
-                }
-            }, STATE_THROTTLE_MS);
-        };
+        const onTrackedStateChange = () => onStateChange();
 
         const unbindActiveIframeState = () => {
-            if (stateThrottleTimer) {
-                clearTimeout(stateThrottleTimer);
-                stateThrottleTimer = null;
-            }
-            stateTrailingPending = false;
             if (!trackedStateVideo) return;
             IFRAME_STATE_EVENTS.forEach((eventName) => trackedStateVideo.removeEventListener(eventName, onTrackedStateChange));
             trackedStateVideo = null;
@@ -86,9 +63,7 @@
         const switchIframeVideo = (dir) => {
             const list = getDirectVideoSequence();
             if (!list.length) return;
-            const foundIndex = list.indexOf(getActiveIframeVideo());
-            // Unknown active (-1): next starts at the first video, prev at the last one.
-            const index = foundIndex === -1 ? (dir > 0 ? -1 : 0) : foundIndex;
+            const index = Math.max(0, list.indexOf(getActiveIframeVideo()));
             setActiveIframeVideo(list[(index + dir + list.length) % list.length]);
         };
 

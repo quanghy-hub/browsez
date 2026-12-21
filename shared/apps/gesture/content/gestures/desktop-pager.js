@@ -26,10 +26,26 @@
         }
     };
 
+    const hasRelToken = (el, targetRel) => {
+        if (!targetRel) return false;
+        const raw = el?.getAttribute?.('rel');
+        if (!raw) return false;
+        const expected = String(targetRel).toLowerCase();
+        return String(raw).toLowerCase().split(/\s+/).includes(expected);
+    };
+
     const findLink = (keywords, relType) => {
         if (relType) {
-            const rel = document.querySelector(`a[rel="${relType}"], link[rel="${relType}"]`);
-            if (rel?.href && isHttpHref(rel.href)) return rel.href;
+            let rel = null;
+            try {
+                rel = document.querySelector(`a[rel~="${relType}" i], link[rel~="${relType}" i]`);
+            } catch {
+                // Selector flag unsupported by minimal DOM; fall back to scanning [rel] below.
+            }
+            if (rel && hasRelToken(rel, relType) && rel.href && isHttpHref(rel.href)) return rel.href;
+            for (const candidate of document.querySelectorAll?.('a[rel], link[rel]') || []) {
+                if (hasRelToken(candidate, relType) && candidate?.href && isHttpHref(candidate.href)) return candidate.href;
+            }
         }
 
         const matchers = keywords.map(toMatcher);
@@ -43,7 +59,8 @@
                 return true;
             }
         };
-        const anchorText = (anchor) => (anchor.textContent || anchor.innerText || anchor.getAttribute('aria-label') || '').trim();
+        const anchorText = (anchor) =>
+            (anchor.textContent || '').trim() || (anchor.innerText || '').trim() || (anchor.getAttribute?.('aria-label') || '').trim();
         const matchesKeywords = (anchor) => {
             const text = anchorText(anchor);
             // Link dài (đoạn văn, tiêu đề bài) thường không phải nút điều hướng trang.
@@ -53,7 +70,7 @@
         const anchors = [...document.querySelectorAll('a[href]')].filter((anchor) => isVisibleAnchor(anchor) && isHttpHref(anchor.href));
         // Ưu tiên link phân trang thật: rel khớp, nằm trong nav/head/khối pagination.
         const preferred = anchors.filter((anchor) => {
-            if (relType && anchor.getAttribute?.('rel') === relType) return true;
+            if (relType && hasRelToken(anchor, relType)) return true;
             try {
                 return !!anchor.closest?.('nav, head, [role="navigation"], [class*="pag"]');
             } catch {
@@ -98,9 +115,9 @@
 
         const currentParts = current.pathname.split('/');
         const nextParts = next.pathname.split('/');
-        const numberAtEnd = (segment) => {
-            const match = segment.match(/(\d+)$/);
-            return match ? +match[1] : null;
+        const splitTrailingNumber = (segment) => {
+            const match = segment.match(/^(.*?)(\d+)$/);
+            return match ? { prefix: match[1], value: +match[2] } : null;
         };
 
         for (let i = 0; i < Math.max(currentParts.length, nextParts.length); i += 1) {
@@ -108,15 +125,19 @@
             const nextPart = nextParts[i] || '';
             if (currentPart === nextPart) continue;
 
-            const nextNumber = numberAtEnd(nextPart);
-            if (nextNumber === null) continue;
+            const nextParsed = splitTrailingNumber(nextPart);
+            if (!nextParsed) continue;
 
-            const currentNumber = numberAtEnd(currentPart);
-            const startValue = currentNumber !== null ? currentNumber : nextNumber - dir;
-            const step = nextNumber - startValue;
+            const currentParsed = splitTrailingNumber(currentPart);
+            // Không nhảy sang segment có tiền tố khác (vd. foo.123 -> bar.124 là hai chủ đề khác nhau).
+            if (currentParsed && currentParsed.prefix !== nextParsed.prefix) continue;
+            if (currentPart && !currentParsed) continue;
+
+            const startValue = currentParsed ? currentParsed.value : nextParsed.value - dir;
+            const step = nextParsed.value - startValue;
             if (!step || Math.sign(step) !== Math.sign(dir)) continue;
 
-            nextParts[i] = nextPart.replace(/\d+$/, String(Math.max(1, startValue + step * hops)));
+            nextParts[i] = `${nextParsed.prefix}${Math.max(1, startValue + step * hops)}`;
             next.pathname = nextParts.join('/');
             return next.href;
         }

@@ -239,6 +239,7 @@ const createControllerEnv = (initialConfig = {}) => {
         controller,
         calls,
         sessionManager,
+        bubbleManager,
         getHandlers: () => handlers,
         getLongPressTimer: () => longPressTimer,
         callNames: () => calls.map((call) => call.name),
@@ -331,6 +332,8 @@ module.exports = async ({ runTest, assert }) => {
         assert.equal(typeof handlers.onFocusIn, 'function', 'phải có handler focusin');
         const focusable = new FakeElement('div');
         handlers.onFocusIn({ target: focusable });
+        // Escape only hides/restores focus when a quick-search bubble is currently visible.
+        ctx.bubbleManager.getTextBubble = () => ({ bubble: { style: { display: 'block' } } });
         ctx.resetCalls();
         handlers.onKeyDown({ key: 'Escape' });
         assert.ok(ctx.callNames().includes('hideAllBubbles'));

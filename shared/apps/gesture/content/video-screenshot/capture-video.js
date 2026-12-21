@@ -13,16 +13,47 @@
             ext.shared.toastCore?.createToast?.(message, x, y, 2200);
         };
 
+        const isVideoVisible = (video, { requireReady = true } = {}) => {
+            if (requireReady && video.readyState !== undefined && video.readyState < 2) {
+                return false;
+            }
+            if (typeof window.getComputedStyle === 'function') {
+                try {
+                    const style = window.getComputedStyle(video);
+                    if (style) {
+                        if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') {
+                            return false;
+                        }
+                        if (style.opacity !== '' && style.opacity != null) {
+                            const opacity = Number(style.opacity);
+                            if (Number.isFinite(opacity) && opacity <= 0) {
+                                return false;
+                            }
+                        }
+                    }
+                } catch {
+                    // Minimal/detached element where getComputedStyle fails: fall back to geometry checks.
+                }
+            }
+            return true;
+        };
+
         // Hàm này chạy mỗi lần DOM có video đổi hoặc khi cuộn: chỉ đo layout một lần mỗi video.
-        const pickLargestVisible = (videos) => {
+        const pickLargestVisible = (videos, options = {}) => {
             let best = null;
             let bestArea = 0;
             for (const video of videos) {
                 if (!video?.isConnected || !video.videoWidth || !video.videoHeight) continue;
+                if (!isVideoVisible(video, options)) continue;
                 const rect = video.getBoundingClientRect();
                 if (rect.width < CONFIG.minVideoWidth || rect.height < CONFIG.minVideoHeight) continue;
-                if (rect.top >= window.innerHeight || rect.bottom <= 0 || rect.left >= window.innerWidth || rect.right <= 0) continue;
-                const area = rect.width * rect.height;
+                const right = Number.isFinite(rect.right) ? rect.right : rect.left + rect.width;
+                const bottom = Number.isFinite(rect.bottom) ? rect.bottom : rect.top + rect.height;
+                if (rect.top >= window.innerHeight || bottom <= 0 || rect.left >= window.innerWidth || right <= 0) continue;
+                const visibleWidth = Math.min(right, window.innerWidth) - Math.max(rect.left, 0);
+                const visibleHeight = Math.min(bottom, window.innerHeight) - Math.max(rect.top, 0);
+                if (visibleWidth <= 0 || visibleHeight <= 0) continue;
+                const area = visibleWidth * visibleHeight;
                 if (area > bestArea) {
                     best = video;
                     bestArea = area;
@@ -37,8 +68,8 @@
         let lastDeepLookupAt = 0;
         let lastDeepVideos = [];
 
-        const findActiveVideo = () => {
-            const light = pickLargestVisible(document.querySelectorAll('video'));
+        const findVideo = (options) => {
+            const light = pickLargestVisible(document.querySelectorAll('video'), options);
             if (light) {
                 // Light DOM có video: dọn cache shadow cũ để không giữ video đã detached.
                 lastDeepVideos = [];
@@ -50,13 +81,20 @@
                 lastDeepLookupAt = now;
                 lastDeepVideos = queryAllDeep('video');
             }
-            return pickLargestVisible(lastDeepVideos);
+            return pickLargestVisible(lastDeepVideos, options);
         };
+
+        const findActiveVideo = () => findVideo();
 
         const MAX_CAPTURE_DIMENSION = 2560;
 
         const captureVideoFrame = async (video) => {
             if (!video?.videoWidth || !video?.videoHeight) {
+                showCaptureToast('Video chưa sẵn sàng để chụp', video);
+                return false;
+            }
+            if (video.mediaKeys) {
+                showCaptureToast('Video được bảo vệ bản quyền (DRM), không thể chụp', video);
                 return false;
             }
             // readyState < 2 (HAVE_CURRENT_DATA): chưa có frame → vẽ sẽ ra ảnh trắng.
@@ -101,15 +139,23 @@
             return true;
         };
 
+        let capturing = false;
+
         const captureActiveVideo = () => {
-            if (!ctx.isFeatureEnabled()) {
+            if (!ctx.isFeatureEnabled() || capturing) {
                 return;
             }
             const activeVideo = findActiveVideo();
             if (!activeVideo) {
-                showCaptureToast('Không tìm thấy video phù hợp để chụp', null);
+                const pendingVideo = findVideo({ requireReady: false });
+                if (pendingVideo) {
+                    showCaptureToast('Video chưa sẵn sàng để chụp', pendingVideo);
+                } else {
+                    showCaptureToast('Không tìm thấy video phù hợp để chụp', null);
+                }
                 return;
             }
+            capturing = true;
             captureVideoFrame(activeVideo)
                 .then((saved) => {
                     if (saved) {
@@ -124,6 +170,9 @@
                         showCaptureToast('Chụp ảnh video thất bại', activeVideo);
                     }
                     console.error('[GestureExtension] Capture failed', error);
+                })
+                .finally(() => {
+                    capturing = false;
                 });
         };
 

@@ -11,6 +11,17 @@ export function bindDragDrop({
 }) {
   let touchDrag = null;
 
+  // `e.target` is typed as EventTarget, which has no `closest`; these handlers
+  // only ever fire on elements, so resolve ancestors through one helper.
+  /**
+   * @param {any} target
+   * @param {string} selector
+   * @returns {any}
+   */
+  function closest(target, selector) {
+    return target.closest(selector);
+  }
+
   function clearDragOver() {
     document.querySelectorAll('.drag-over').forEach((node) => node.classList.remove('drag-over'));
   }
@@ -21,7 +32,7 @@ export function bindDragDrop({
   }
 
   function getTouchDragCandidate(target) {
-    const header = target.closest('.pinned-group-header');
+    const header = closest(target, '.pinned-group-header');
     if (header) {
       return {
         el: header,
@@ -31,7 +42,7 @@ export function bindDragDrop({
       };
     }
 
-    const tab = target.closest('#group-tabs .tab');
+    const tab = closest(target, '#group-tabs .tab');
     if (tab && !tab.classList.contains('tab-add-group')) {
       return {
         el: tab,
@@ -41,7 +52,7 @@ export function bindDragDrop({
       };
     }
 
-    const item = target.closest('.link-item');
+    const item = closest(target, '.link-item');
     if (!item) return null;
 
     return {
@@ -58,7 +69,7 @@ export function bindDragDrop({
     if (!touchDrag || !target) return;
 
     if (touchDrag.type === 'pinned-group') {
-      const header = target.closest('.pinned-group-header');
+      const header = closest(target, '.pinned-group-header');
       if (header && header.dataset.groupName !== touchDrag.id) {
         header.classList.add('drag-over');
       }
@@ -66,7 +77,7 @@ export function bindDragDrop({
     }
 
     if (touchDrag.type === 'group') {
-      const tab = target.closest('#group-tabs .tab');
+      const tab = closest(target, '#group-tabs .tab');
       if (
         tab &&
         !tab.classList.contains('tab-add-group') &&
@@ -77,7 +88,7 @@ export function bindDragDrop({
       return;
     }
 
-    const item = target.closest('.link-item');
+    const item = closest(target, '.link-item');
     if (item && item.dataset.id !== touchDrag.id) {
       item.classList.add('drag-over');
     }
@@ -87,7 +98,7 @@ export function bindDragDrop({
     if (!touchDrag || !touchDrag.active || !target) return;
 
     if (touchDrag.type === 'pinned-group') {
-      const header = target.closest('.pinned-group-header');
+      const header = closest(target, '.pinned-group-header');
       if (header && header.dataset.groupName !== touchDrag.id) {
         reorderPinnedGroup(touchDrag.id, header.dataset.groupName);
       }
@@ -95,7 +106,7 @@ export function bindDragDrop({
     }
 
     if (touchDrag.type === 'group') {
-      const tab = target.closest('#group-tabs .tab');
+      const tab = closest(target, '#group-tabs .tab');
       if (
         tab &&
         !tab.classList.contains('tab-add-group') &&
@@ -106,7 +117,7 @@ export function bindDragDrop({
       return;
     }
 
-    const item = target.closest('.link-item');
+    const item = closest(target, '.link-item');
     if (item) {
       if (item.dataset.id !== touchDrag.id) {
         reorderLink(touchDrag.id, item.dataset.id, item.dataset.parent);
@@ -114,7 +125,7 @@ export function bindDragDrop({
       return;
     }
 
-    const grid = target.closest('.links-grid[data-group]');
+    const grid = closest(target, '.links-grid[data-group]');
     if (!grid) return;
 
     const dragged = getLinks().find((link) => link._id === touchDrag.id);
@@ -219,7 +230,7 @@ export function bindDragDrop({
     }
 
     // Pinned group headers
-    const header = e.target.closest('.pinned-group-header');
+    const header = closest(e.target, '.pinned-group-header');
     if (header) {
       header.classList.add('dragging-group-header');
       e.dataTransfer.effectAllowed = 'move';
@@ -228,7 +239,7 @@ export function bindDragDrop({
     }
 
     // Group tabs
-    const tab = e.target.closest('#group-tabs .tab');
+    const tab = closest(e.target, '#group-tabs .tab');
     if (tab && !tab.classList.contains('tab-add-group')) {
       tab.classList.add('dragging-group');
       e.dataTransfer.effectAllowed = 'move';
@@ -237,7 +248,7 @@ export function bindDragDrop({
     }
 
     // Link items
-    const item = e.target.closest('.link-item');
+    const item = closest(e.target, '.link-item');
     if (!item) return;
     item.classList.add('dragging');
     e.dataTransfer.effectAllowed = 'move';
@@ -246,15 +257,15 @@ export function bindDragDrop({
   });
 
   document.addEventListener('dragend', (e) => {
-    const header = e.target.closest('.pinned-group-header');
+    const header = closest(e.target, '.pinned-group-header');
     if (header) {
       header.classList.remove('dragging-group-header');
     }
-    const tab = e.target.closest('#group-tabs .tab');
+    const tab = closest(e.target, '#group-tabs .tab');
     if (tab) {
       tab.classList.remove('dragging-group');
     }
-    const item = e.target.closest('.link-item');
+    const item = closest(e.target, '.link-item');
     item?.classList.remove('dragging');
     clearDragOver();
   });
@@ -263,9 +274,11 @@ export function bindDragDrop({
     if (!isEditMode()) return;
 
     // Check if dragging pinned group header
-    const header = e.target.closest('.pinned-group-header');
+    const header = closest(e.target, '.pinned-group-header');
     if (header) {
-      const draggingPinned = document.querySelector('.pinned-group-header.dragging-group-header');
+      const draggingPinned = /** @type {any} */ (
+        document.querySelector('.pinned-group-header.dragging-group-header')
+      );
       if (draggingPinned) {
         e.preventDefault();
         if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
@@ -278,9 +291,11 @@ export function bindDragDrop({
     }
 
     // Check if dragging group tab
-    const tab = e.target.closest('#group-tabs .tab');
+    const tab = closest(e.target, '#group-tabs .tab');
     if (tab && !tab.classList.contains('tab-add-group')) {
-      const draggingGroup = document.querySelector('#group-tabs .tab.dragging-group');
+      const draggingGroup = /** @type {any} */ (
+        document.querySelector('#group-tabs .tab.dragging-group')
+      );
       if (draggingGroup) {
         e.preventDefault();
         if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
@@ -293,8 +308,8 @@ export function bindDragDrop({
     }
 
     // Check if dragging links
-    const item = e.target.closest('.link-item');
-    const grid = e.target.closest('.links-grid');
+    const item = closest(e.target, '.link-item');
+    const grid = closest(e.target, '.links-grid');
     if (!item && !grid) return;
 
     const draggingGroup = document.querySelector('#group-tabs .tab.dragging-group');
@@ -305,7 +320,7 @@ export function bindDragDrop({
     if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
     clearDragOver();
     if (item) {
-      const dragging = document.querySelector('.link-item.dragging');
+      const dragging = /** @type {any} */ (document.querySelector('.link-item.dragging'));
       if (dragging && dragging.dataset.id !== item.dataset.id) {
         item.classList.add('drag-over');
       }
@@ -313,17 +328,17 @@ export function bindDragDrop({
   });
 
   document.addEventListener('dragleave', (e) => {
-    const header = e.target.closest('.pinned-group-header');
+    const header = closest(e.target, '.pinned-group-header');
     if (header) {
       header.classList.remove('drag-over');
       return;
     }
-    const tab = e.target.closest('#group-tabs .tab');
+    const tab = closest(e.target, '#group-tabs .tab');
     if (tab) {
       tab.classList.remove('drag-over');
       return;
     }
-    const item = e.target.closest('.link-item');
+    const item = closest(e.target, '.link-item');
     item?.classList.remove('drag-over');
   });
 
@@ -331,7 +346,7 @@ export function bindDragDrop({
     if (!isEditMode()) return;
 
     // Handle dropped pinned group header
-    const header = e.target.closest('.pinned-group-header');
+    const header = closest(e.target, '.pinned-group-header');
     if (header) {
       const draggedPinnedName = e.dataTransfer.getData('text/pinned-group-name');
       if (draggedPinnedName && draggedPinnedName !== header.dataset.groupName) {
@@ -343,7 +358,7 @@ export function bindDragDrop({
     }
 
     // Handle dropped group tab
-    const tab = e.target.closest('#group-tabs .tab');
+    const tab = closest(e.target, '#group-tabs .tab');
     if (tab && !tab.classList.contains('tab-add-group')) {
       const draggedGroupName = e.dataTransfer.getData('text/group-name');
       if (draggedGroupName && draggedGroupName !== tab.dataset.groupName) {
@@ -355,8 +370,8 @@ export function bindDragDrop({
     }
 
     // Handle dropped links
-    const item = e.target.closest('.link-item');
-    const grid = e.target.closest('.links-grid');
+    const item = closest(e.target, '.link-item');
+    const grid = closest(e.target, '.links-grid');
     if (!item && !grid) return;
 
     const draggedGroupName = e.dataTransfer.getData('text/group-name');

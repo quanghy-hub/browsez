@@ -4,12 +4,18 @@
 
     ext.ui.popupEvents = {
         registerAll: (els, appState, storage) => {
+            const getPanelToggle = (trigger) => trigger.querySelector?.('[data-panel-toggle]') || trigger;
+
             const setPanelExpanded = (trigger, expanded) => {
-                const panel = document.getElementById(trigger.getAttribute('aria-controls'));
+                const toggle = getPanelToggle(trigger);
+                const panel = document.getElementById(toggle.getAttribute('aria-controls'));
                 if (!panel) return;
-                const title = trigger.closest('.card')?.querySelector('.card-title span')?.textContent?.trim() || 'panel';
-                trigger.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-                trigger.setAttribute('aria-label', `${expanded ? 'Close' : 'Open'} ${title} settings`);
+                const title =
+                    toggle.textContent?.trim() ||
+                    trigger.closest('.card')?.querySelector('.card-title span')?.textContent?.trim() ||
+                    'panel';
+                toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+                toggle.setAttribute('aria-label', `${expanded ? 'Close' : 'Open'} ${title} settings`);
                 panel.classList.toggle('is-collapsed', !expanded);
             };
 
@@ -18,23 +24,31 @@
             });
 
             els.panelHeaderTriggers.forEach((trigger) => {
-                setPanelExpanded(trigger, trigger.getAttribute('aria-expanded') === 'true');
+                const toggle = getPanelToggle(trigger);
+                setPanelExpanded(trigger, toggle.getAttribute('aria-expanded') === 'true');
+                if (toggle !== trigger) {
+                    toggle.addEventListener('click', () => {
+                        setPanelExpanded(trigger, toggle.getAttribute('aria-expanded') !== 'true');
+                    });
+                }
                 trigger.addEventListener('click', (event) => {
                     if (event.target.closest('input, button, select, textarea, a, label')) {
                         return;
                     }
-                    setPanelExpanded(trigger, trigger.getAttribute('aria-expanded') !== 'true');
+                    setPanelExpanded(trigger, toggle.getAttribute('aria-expanded') !== 'true');
                 });
-                trigger.addEventListener('keydown', (event) => {
-                    if (event.target !== trigger) {
-                        return;
-                    }
-                    if (event.key !== 'Enter' && event.key !== ' ') {
-                        return;
-                    }
-                    event.preventDefault();
-                    setPanelExpanded(trigger, trigger.getAttribute('aria-expanded') !== 'true');
-                });
+                if (toggle === trigger) {
+                    trigger.addEventListener('keydown', (event) => {
+                        if (event.target !== trigger) {
+                            return;
+                        }
+                        if (event.key !== 'Enter' && event.key !== ' ') {
+                            return;
+                        }
+                        event.preventDefault();
+                        setPanelExpanded(trigger, toggle.getAttribute('aria-expanded') !== 'true');
+                    });
+                }
             });
 
             const registerAutoSave = (control, eventName = 'change', options = {}) => {
@@ -192,26 +206,54 @@
                 if (els.offlineDownloadBtn) els.offlineDownloadBtn.disabled = downloading;
                 if (els.offlineRemoveBtn) els.offlineRemoveBtn.disabled = downloading || !info.installed;
             };
-            const refreshOfflineStatus = () => {
+            const setOfflineButtonsDisabled = (disabled) => {
+                if (els.offlineDownloadBtn) els.offlineDownloadBtn.disabled = disabled;
+                if (els.offlineRemoveBtn) els.offlineRemoveBtn.disabled = disabled;
+            };
+            const showOfflineError = (actionLabel, error) => {
+                const message = error?.message ? String(error.message) : 'unknown error';
+                if (els.offlineTranslateStatus) {
+                    els.offlineTranslateStatus.textContent = `Lỗi ${actionLabel}: ${message}`;
+                }
+            };
+            const refreshOfflineStatus = ({ preserveError = false } = {}) =>
                 ext.shared.messaging
                     .sendRuntimeMessage('gesture-ext/offline-status', {}, { unwrapResult: true })
-                    .then((result) => setOfflineUi(result && result.status))
-                    .catch(() => {});
+                    .then((result) => {
+                        const info = result && result.status;
+                        if (preserveError) {
+                            const downloading = info?.status === 'downloading';
+                            if (els.offlineDownloadBtn) els.offlineDownloadBtn.disabled = downloading;
+                            if (els.offlineRemoveBtn) els.offlineRemoveBtn.disabled = downloading || !info?.installed;
+                            return;
+                        }
+                        setOfflineUi(info);
+                    })
+                    .catch((error) => {
+                        if (!preserveError) showOfflineError('kiểm tra model', error);
+                    });
+            const runOfflineAction = (messageType, actionLabel) => {
+                setOfflineButtonsDisabled(true);
+                let failed = false;
+                ext.shared.messaging
+                    .sendRuntimeMessage(messageType, {})
+                    .catch((error) => {
+                        failed = true;
+                        showOfflineError(actionLabel, error);
+                    })
+                    .finally(() => {
+                        setOfflineButtonsDisabled(false);
+                        refreshOfflineStatus({ preserveError: failed });
+                    });
             };
             if (els.offlineDownloadBtn) {
                 els.offlineDownloadBtn.addEventListener('click', () => {
-                    ext.shared.messaging
-                        .sendRuntimeMessage('gesture-ext/offline-download', {})
-                        .then(refreshOfflineStatus)
-                        .catch(() => {});
+                    runOfflineAction('gesture-ext/offline-download', 'tải model');
                 });
             }
             if (els.offlineRemoveBtn) {
                 els.offlineRemoveBtn.addEventListener('click', () => {
-                    ext.shared.messaging
-                        .sendRuntimeMessage('gesture-ext/offline-remove', {})
-                        .then(refreshOfflineStatus)
-                        .catch(() => {});
+                    runOfflineAction('gesture-ext/offline-remove', 'xoá model');
                 });
             }
             chrome.runtime.onMessage.addListener((message) => {

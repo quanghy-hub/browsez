@@ -29,6 +29,67 @@
         return { endpoint, headers };
     };
 
+    const isPlainObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
+
+    const canonicalize = (value) => {
+        if (Array.isArray(value)) return value.map(canonicalize);
+        if (!isPlainObject(value)) return value;
+        const sorted = {};
+        for (const key of Object.keys(value).sort()) {
+            if (value[key] !== undefined) {
+                sorted[key] = canonicalize(value[key]);
+            }
+        }
+        return sorted;
+    };
+
+    const sameValue = (left, right) => JSON.stringify(canonicalize(left)) === JSON.stringify(canonicalize(right));
+
+    const stripProviderApiKeys = (config) => {
+        const clean = normalizeConfig(config);
+        for (const service of ['translate', 'ocr']) {
+            const providers = clean.apiServices?.[service]?.providers;
+            if (!isPlainObject(providers)) continue;
+            for (const provider of Object.values(providers)) {
+                if (isPlainObject(provider)) {
+                    provider.apiKey = '';
+                }
+            }
+        }
+        return clean;
+    };
+
+    const preserveLocalApiKeys = (remoteConfig, localConfig) => {
+        const merged = normalizeConfig(remoteConfig);
+        for (const service of ['translate', 'ocr']) {
+            const remoteProviders = merged.apiServices?.[service]?.providers;
+            const localProviders = localConfig?.apiServices?.[service]?.providers;
+            if (!isPlainObject(remoteProviders) || !isPlainObject(localProviders)) continue;
+            for (const [providerId, remoteProvider] of Object.entries(remoteProviders)) {
+                if (!isPlainObject(remoteProvider) || remoteProvider.apiKey) continue;
+                const localKey = localProviders[providerId]?.apiKey;
+                if (typeof localKey === 'string' && localKey) {
+                    remoteProvider.apiKey = localKey;
+                }
+            }
+        }
+        return merged;
+    };
+
+    const loadLocalConfigSafe = async () => {
+        try {
+            return (await ext.shared.storage?.getConfig?.()) || null;
+        } catch {
+            return null;
+        }
+    };
+
+    const isAlternateWorker = (storedSettings, effectiveSettings) => {
+        const storedUrl = stateManager.normalizeWorkerUrl(storedSettings?.workerUrl);
+        if (!storedUrl) return false;
+        return stateManager.normalizeWorkerUrl(effectiveSettings?.workerUrl) !== storedUrl;
+    };
+
     // No links/groups/pinned/selected: those are homepage template leftovers the
     // gesture app never populates; the worker preserves existing values when absent.
     const buildPayload = (config, baseRevision, profileId) => ({
@@ -39,7 +100,7 @@
         profile: {
             settings: {
                 schema: 1,
-                config: normalizeConfig(config)
+                config: stripProviderApiKeys(config)
             }
         }
     });
@@ -57,9 +118,6 @@
         const activeProfile = profileId || 'macbook';
         return !!(state?.profiles?.[activeProfile]?.settings?.config || state?.config);
     };
-
-    const isPlainObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
-    const sameValue = (left, right) => JSON.stringify(left) === JSON.stringify(right);
 
     // Merge 3 chiều theo từng khoá: khoá máy này đã sửa so với gốc chung (base) thì giữ bản máy này,
     // còn lại lấy bản trên cloud (máy kia có thể đã sửa). Mảng coi là một giá trị nguyên khối.
@@ -89,10 +147,12 @@
     };
 
     const requestState = async (method, body, overrideSettings = {}) => {
+        const storedSettings = await stateManager.loadSettings();
         const settings = {
-            ...(await stateManager.loadSettings()),
+            ...storedSettings,
             ...overrideSettings
         };
+        const alternateWorker = isAlternateWorker(storedSettings, settings);
         const { endpoint, headers } = assertConfigured(settings);
         // 15s abort so a hung request cannot wedge auto-sync (autoSyncRunning) forever.
         const FETCH_TIMEOUT_MS = 15000;
@@ -111,15 +171,15 @@
         }
 
         if (res.status === 409) {
-            const err = new Error('Revision conflict');
+            const err = /** @type {Error & { status?: number }} */ (new Error('Revision conflict'));
             err.status = 409;
             throw err;
         }
         if (res.status === 401) {
-            await stateManager.setAuthFailed?.(true);
-            const err = new Error(
+            if (!alternateWorker) await stateManager.setAuthFailed?.(true);
+            const err = /** @type {Error & { status?: number }} */ (new Error(
                 'HTTP 401 Unauthorized: Mã API Code không chính xác hoặc không trùng khớp với SYNC_API_KEY trên Cloudflare Worker.'
-            );
+            ));
             err.status = 401;
             throw err;
         }
@@ -127,53 +187,67 @@
             throw new Error(`HTTP ${res.status}`);
         }
 
-        await stateManager.setAuthFailed?.(false);
+        if (!alternateWorker) await stateManager.setAuthFailed?.(false);
         const state = await res.json();
-        if (Number.isSafeInteger(state?.revision)) {
+        if (!alternateWorker && Number.isSafeInteger(state?.revision)) {
             await stateManager.saveRevision(state.revision);
         }
         return state;
     };
 
     const pullConfig = async (overrideSettings = {}) => {
+        const storedSettings = await stateManager.loadSettings();
         const settings = {
-            ...(await stateManager.loadSettings()),
+            ...storedSettings,
             ...overrideSettings
         };
+        const alternateWorker = isAlternateWorker(storedSettings, settings);
         const state = await requestState('GET', null, settings);
-        const config = extractConfig(state, settings.profile);
+        const localConfig = await loadLocalConfigSafe();
+        const config = preserveLocalApiKeys(extractConfig(state, settings.profile), localConfig);
         await stateManager.setLocal({ [stateManager.KEYS.skipNextConfigChange]: true });
         await ext.shared.storage.saveConfig(config);
-        await stateManager.markReady(state.revision, settings.profile);
-        await stateManager.saveBaseConfig(settings.profile, config);
+        if (!alternateWorker) {
+            await stateManager.markReady(state.revision, settings.profile);
+            await stateManager.saveBaseConfig(settings.profile, stripProviderApiKeys(config));
+        }
         return { config, state };
     };
 
     const bootstrapProfile = async (overrideSettings = {}) => {
+        const storedSettings = await stateManager.loadSettings();
         const settings = {
-            ...(await stateManager.loadSettings()),
+            ...storedSettings,
             ...overrideSettings
         };
+        const alternateWorker = isAlternateWorker(storedSettings, settings);
         const state = await requestState('GET', null, settings);
 
         if (hasProfileConfig(state, settings.profile)) {
-            const config = extractConfig(state, settings.profile);
+            const localConfig = await loadLocalConfigSafe();
+            const config = preserveLocalApiKeys(extractConfig(state, settings.profile), localConfig);
             await stateManager.setLocal({ [stateManager.KEYS.skipNextConfigChange]: true });
             await ext.shared.storage.saveConfig(config);
-            await stateManager.markReady(state.revision, settings.profile);
-            await stateManager.saveBaseConfig(settings.profile, config);
+            if (!alternateWorker) {
+                await stateManager.markReady(state.revision, settings.profile);
+                await stateManager.saveBaseConfig(settings.profile, stripProviderApiKeys(config));
+            }
             return { action: 'pulled', config, state };
         }
 
-        await stateManager.markReady(state.revision, settings.profile);
+        if (!alternateWorker) {
+            await stateManager.markReady(state.revision, settings.profile);
+        }
         return { action: 'ready', config: null, state };
     };
 
     const pushConfig = async (config, overrideSettings = {}) => {
+        const storedSettings = await stateManager.loadSettings();
         const settings = {
-            ...(await stateManager.loadSettings()),
+            ...storedSettings,
             ...overrideSettings
         };
+        const alternateWorker = isAlternateWorker(storedSettings, settings);
         const localConfig = normalizeConfig(config);
         let pushed = localConfig;
         let state;
@@ -192,7 +266,8 @@
                 const latest = await requestState('GET', null, settings);
                 const base = await stateManager.loadBaseConfig(settings.profile);
                 if (base && hasProfileConfig(latest, settings.profile)) {
-                    pushed = normalizeConfig(mergeConfigs(base, localConfig, extractConfig(latest, settings.profile)));
+                    const merged = mergeConfigs(base, stripProviderApiKeys(localConfig), stripProviderApiKeys(extractConfig(latest, settings.profile)));
+                    pushed = preserveLocalApiKeys(merged, localConfig);
                     mergedWithRemote = true;
                 } else {
                     pushed = putConfig;
@@ -205,8 +280,10 @@
             await stateManager.setLocal({ [stateManager.KEYS.skipNextConfigChange]: true });
             await ext.shared.storage.saveConfig(pushed);
         }
-        await stateManager.markReady(state.revision, settings.profile);
-        await stateManager.saveBaseConfig(settings.profile, pushed);
+        if (!alternateWorker) {
+            await stateManager.markReady(state.revision, settings.profile);
+            await stateManager.saveBaseConfig(settings.profile, stripProviderApiKeys(pushed));
+        }
         return state;
     };
 

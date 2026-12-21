@@ -49,7 +49,7 @@
         return panel;
     };
 
-    const GOOGLE_HOST_RE = /(^|\.)google\.[a-z]{2,3}(\.[a-z]{2})?$/;
+    const GOOGLE_HOST_RE = /^(www\.)?google\.[a-z]{2,3}(\.[a-z]{2})?$/;
 
     const isGoogleSearchPage = () => {
         const host = window.location.hostname.toLowerCase();
@@ -155,7 +155,26 @@
 
             const createInstance = () => {
                 let instanceDestroyed = false;
-                let config = { left: 0, top: 0, open: false };
+                let loaded = false;
+                let config = { left: UI.defaultPosition.left, top: UI.defaultPosition.top, open: false };
+
+                const finiteCoord = (value, fallback) => {
+                    if (typeof value === 'number') return Number.isFinite(value) ? value : fallback;
+                    if (typeof value === 'string' && value.trim() !== '') {
+                        const parsed = Number(value);
+                        return Number.isFinite(parsed) ? parsed : fallback;
+                    }
+                    return fallback;
+                };
+
+                const clampTriggerPosition = (pos) =>
+                    floating.clampFixedPosition({
+                        left: finiteCoord(pos?.left, UI.defaultPosition.left),
+                        top: finiteCoord(pos?.top, UI.defaultPosition.top),
+                        width: UI.triggerSize,
+                        height: UI.triggerSize,
+                        margin: 8
+                    });
 
                 const triggerRef = floating.createTriggerElement({
                     className: 'gesture-google-search-trigger',
@@ -180,7 +199,10 @@
                 const applyFileFilter = (type) => {
                     const input = document.querySelector('textarea[name="q"], input[name="q"]');
                     const url = new URL(window.location.href);
-                    const currentQuery = (input?.value || url.searchParams.get('q') || '').replace(/\s*filetype:\w+/gi, '').trim();
+                    const currentQuery = (input?.value || url.searchParams.get('q') || '')
+                        .replace(/(?:^|\s)-?filetype:\S+/gi, ' ')
+                        .replace(/\s+/g, ' ')
+                        .trim();
                     url.searchParams.set('q', [currentQuery, `filetype:${String(type).toLowerCase()}`].filter(Boolean).join(' '));
                     window.location.assign(url.toString());
                 };
@@ -257,15 +279,19 @@
                 };
                 document.addEventListener('keydown', onKeydown);
 
+                const onResize = () => {
+                    if (instanceDestroyed || !loaded) return;
+                    const next = clampTriggerPosition(config);
+                    config.left = next.left;
+                    config.top = next.top;
+                    updateUI();
+                };
+                window.addEventListener('resize', onResize, { passive: true });
+
                 posStorage.load().then((pos) => {
                     if (instanceDestroyed) return;
-                    const initial = floating.clampFixedPosition({
-                        left: pos.left,
-                        top: pos.top,
-                        width: UI.triggerSize,
-                        height: UI.triggerSize,
-                        margin: 8
-                    });
+                    loaded = true;
+                    const initial = clampTriggerPosition(pos);
                     config.left = initial.left;
                     config.top = initial.top;
                     triggerRef.show();
@@ -279,6 +305,7 @@
                         unbindDrag();
                         unbindOutside();
                         document.removeEventListener('keydown', onKeydown);
+                        window.removeEventListener('resize', onResize);
                         triggerRef.destroy();
                         panelRef.destroy();
                     }

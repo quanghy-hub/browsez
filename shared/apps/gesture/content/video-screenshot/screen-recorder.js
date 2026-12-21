@@ -18,6 +18,9 @@
         // Set when stop() has been requested but the async 'stop' event has not fired yet:
         // a second stop must not run cleanup (which would discard buffered chunks).
         let stoppingRecording = false;
+        // Set by finalizeRecording so the buffered chunks are turned into a Blob/download
+        // exactly once, even if a late 'stop' event fires after a direct finalize.
+        let recorderFinalized = false;
         // Bumped by cleanupRecorder so an async start that is cancelled mid-setup
         // (feature disabled, share ended) aborts instead of creating a recorder.
         let startGeneration = 0;
@@ -36,7 +39,8 @@
         let recorderCanvas = null;
         let recorderContext = null;
         let recorderVideo = null;
-        let recorderFrameId = 0;
+        let recorderRafId = 0;
+        let recorderRvfcId = 0;
         let recorderControl = null;
         let recorderPauseButton = null;
         let recorderStopButton = null;
@@ -47,11 +51,14 @@
             window.top === window && !!navigator.mediaDevices?.getDisplayMedia && typeof MediaRecorder !== 'undefined';
 
         const getRecorderMimeType = () => {
+            if (typeof MediaRecorder.isTypeSupported !== 'function') {
+                return '';
+            }
             const candidates = [
                 'video/webm;codecs=vp9',
                 'video/webm;codecs=vp8',
                 'video/webm',
-                'video/mp4;codecs=h264',
+                'video/mp4;codecs=avc1',
                 'video/mp4'
             ];
             return candidates.find((type) => MediaRecorder.isTypeSupported(type)) || '';
@@ -223,12 +230,27 @@
                     // Canvas capture track may already be stopped.
                 }
             });
-            if (recorderFrameId) {
-                cancelAnimationFrame(recorderFrameId);
+            if (recorderRafId) {
                 try {
-                    recorderVideo?.cancelVideoFrameCallback?.(recorderFrameId);
+                    cancelAnimationFrame(recorderRafId);
+                } catch {
+                    // Ignore if frame callback API unavailable.
+                }
+                recorderRafId = 0;
+            }
+            if (recorderRvfcId) {
+                try {
+                    recorderVideo?.cancelVideoFrameCallback?.(recorderRvfcId);
                 } catch {
                     // Video may already be gone.
+                }
+                recorderRvfcId = 0;
+            }
+            if (recorderVideo) {
+                try {
+                    recorderVideo.srcObject = null;
+                } catch {
+                    // Video element may reject clearing srcObject in unusual environments.
                 }
             }
             startGeneration += 1;
@@ -244,11 +266,37 @@
             recorderCanvas = null;
             recorderContext = null;
             recorderVideo = null;
-            recorderFrameId = 0;
             hideRecorderControl();
             hideRecorderBorder();
             // Khôi phục floating UI đã ẩn trong lúc ghi hình.
             ctx.restoreFloatingOverlays?.();
+        };
+
+        const isInvalidStateError = (error) =>
+            error?.name === 'InvalidStateError' || String(error?.message || error || '').includes('InvalidStateError');
+
+        // Single finalize path shared by the MediaRecorder 'stop' event and by
+        // stopScreenRecording when stop() is unavailable (already inactive / throws
+        // InvalidStateError, so no 'stop' event will fire). Guarded to run once per
+        // recording; reset when a new recording starts, not in cleanupRecorder.
+        const finalizeRecording = () => {
+            if (recorderFinalized) {
+                return;
+            }
+            recorderFinalized = true;
+            const blobType = recorderMimeType || 'video/webm';
+            let blob = null;
+            try {
+                blob = new Blob(recorderChunks, { type: blobType });
+            } catch (error) {
+                console.error('[GestureExtension] Recording blob creation failed', error);
+                showRecorderToast('Không thể tạo file ghi hình (thiếu bộ nhớ)');
+            } finally {
+                cleanupRecorder();
+            }
+            if (blob) {
+                downloadRecording(blob, blobType);
+            }
         };
 
         const stopScreenRecording = () => {
@@ -270,22 +318,37 @@
                 }
                 try {
                     recorder.stop();
-                } catch {
-                    stoppingRecording = false;
+                } catch (error) {
+                    if (isInvalidStateError(error)) {
+                        // Already inactive: no 'stop' event will follow, so finalize the
+                        // buffered chunks here instead of discarding them in cleanup.
+                        finalizeRecording();
+                    } else {
+                        console.error('[GestureExtension] MediaRecorder stop failed', error);
+                        cleanupRecorder();
+                    }
                 }
                 return;
             }
-            cleanupRecorder();
+            // Recorder already inactive (stop() would throw InvalidStateError and no
+            // 'stop' event is guaranteed): finalize buffered chunks like the success
+            // path instead of discarding them. The once-guard in finalizeRecording
+            // keeps a late 'stop' event from downloading a second time.
+            finalizeRecording();
         };
 
         const toggleScreenRecordingPause = () => {
             if (!recorder || stoppingRecording) {
                 return;
             }
-            if (recorder.state === 'recording') {
-                recorder.pause();
-            } else if (recorder.state === 'paused') {
-                recorder.resume();
+            try {
+                if (recorder.state === 'recording') {
+                    recorder.pause();
+                } else if (recorder.state === 'paused') {
+                    recorder.resume();
+                }
+            } catch (error) {
+                console.error('[GestureExtension] Screen recording pause/resume failed', error);
             }
             syncRecorderPauseButton();
         };
@@ -360,6 +423,7 @@
             recorderStream = stream;
             recorderChunks = [];
             recorderBytes = 0;
+            recorderFinalized = false;
             recorderVideo = document.createElement('video');
             recorderVideo.muted = true;
             recorderVideo.playsInline = true;
@@ -378,14 +442,38 @@
                 throw new Error('Screen recording stream has no video frames');
             }
 
-            const scaleX = recorderVideo.videoWidth / window.innerWidth;
-            const scaleY = recorderVideo.videoHeight / window.innerHeight;
-            // Clamp the source rect to the video bounds: a region extending past the
-            // edge (scrollbars, rounding) would make drawImage throw/sketchy otherwise.
-            const sx = Math.min(recorderVideo.videoWidth - 1, Math.max(0, Math.round(region.left * scaleX)));
-            const sy = Math.min(recorderVideo.videoHeight - 1, Math.max(0, Math.round(region.top * scaleY)));
-            const sw = Math.min(recorderVideo.videoWidth - sx, Math.max(1, Math.round(region.width * scaleX)));
-            const sh = Math.min(recorderVideo.videoHeight - sy, Math.max(1, Math.round(region.height * scaleY)));
+            const videoTrack = (typeof stream.getVideoTracks === 'function' ? stream.getVideoTracks()[0] : null) || tracks[0];
+            const displaySurface = videoTrack?.getSettings?.()?.displaySurface;
+            const isBrowserSurface = !displaySurface || displaySurface === 'browser';
+            let sx;
+            let sy;
+            let sw;
+            let sh;
+            if (isBrowserSurface && window.innerWidth && window.innerHeight) {
+                const scaleX = recorderVideo.videoWidth / window.innerWidth;
+                const scaleY = recorderVideo.videoHeight / window.innerHeight;
+                // Clamp the source rect to the video bounds: a region extending past the
+                // edge (scrollbars, rounding) would make drawImage throw/sketchy otherwise.
+                sx = Math.min(recorderVideo.videoWidth - 1, Math.max(0, Math.round(region.left * scaleX)));
+                sy = Math.min(recorderVideo.videoHeight - 1, Math.max(0, Math.round(region.top * scaleY)));
+                sw = Math.min(recorderVideo.videoWidth - sx, Math.max(1, Math.round(region.width * scaleX)));
+                sh = Math.min(recorderVideo.videoHeight - sy, Math.max(1, Math.round(region.height * scaleY)));
+            } else {
+                if (displaySurface && displaySurface !== 'browser') {
+                    showRecorderToast('Nguồn chia sẻ không phải tab trình duyệt, đang ghi toàn khung hình');
+                }
+                sx = 0;
+                sy = 0;
+                sw = recorderVideo.videoWidth;
+                sh = recorderVideo.videoHeight;
+            }
+            const even = (n, max) => {
+                const floored = n % 2 === 0 ? n : n - 1;
+                if (floored >= 2) return floored;
+                return max >= 2 ? 2 : Math.max(1, max);
+            };
+            sw = even(sw, recorderVideo.videoWidth - sx);
+            sh = even(sh, recorderVideo.videoHeight - sy);
             recorderCanvas = document.createElement('canvas');
             recorderCanvas.width = sw;
             recorderCanvas.height = sh;
@@ -396,12 +484,14 @@
 
             function scheduleFrame() {
                 if (typeof recorderVideo.requestVideoFrameCallback === 'function') {
-                    recorderFrameId = recorderVideo.requestVideoFrameCallback(drawFrame);
+                    recorderRvfcId = recorderVideo.requestVideoFrameCallback(drawFrame);
                 } else {
-                    recorderFrameId = requestAnimationFrame(drawFrame);
+                    recorderRafId = requestAnimationFrame(drawFrame);
                 }
             }
             function drawFrame() {
+                recorderRafId = 0;
+                recorderRvfcId = 0;
                 if (!recorderVideo || !recorderContext || !recorderCanvas) {
                     return;
                 }
@@ -448,16 +538,14 @@
                     }
                 }
             });
-            recorder.addEventListener(
-                'stop',
-                () => {
-                    const blobType = recorderMimeType || mimeType || 'video/webm';
-                    const blob = new Blob(recorderChunks, { type: blobType });
-                    cleanupRecorder();
-                    downloadRecording(blob, blobType);
-                },
-                { once: true }
-            );
+            const currentRecorder = recorder;
+            recorder.addEventListener('error', (event) => {
+                if (recorder !== currentRecorder) return;
+                console.error('[GestureExtension] MediaRecorder error', event?.error || event);
+                cleanupRecorder();
+                showRecorderToast('Lỗi ghi hình màn hình, đã dừng ghi');
+            });
+            recorder.addEventListener('stop', () => finalizeRecording(), { once: true });
             recorder.addEventListener('pause', syncRecorderPauseButton);
             recorder.addEventListener('resume', syncRecorderPauseButton);
             // Track 'ended' listeners were registered at the start of this function, so a
@@ -515,6 +603,7 @@
                 return;
             }
             requestingStream = true;
+            const requestGeneration = startGeneration;
             let stream;
             try {
                 stream = await navigator.mediaDevices.getDisplayMedia({
@@ -530,6 +619,10 @@
                 return;
             } finally {
                 requestingStream = false;
+            }
+            if (requestGeneration !== startGeneration || !ctx.isFeatureEnabled()) {
+                stopStream(stream);
+                return;
             }
             const started = regionCapture.startRegionMode({
                 hintText: 'Giữ chuột trái và kéo để chọn vùng ghi hình',

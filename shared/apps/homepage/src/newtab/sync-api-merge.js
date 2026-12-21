@@ -162,6 +162,9 @@ export function mergeLocalAddsIntoRemote(remote, localState) {
  * Restored links get a fresh `updatedAt` so they beat any newer tombstone, every
  * link/group that is not in the snapshot (locally or in the cloud) gets a fresh
  * tombstone, and restored group names get a fresh creation stamp.
+ *
+ * @param {any} snapshot
+ * @param {{ local?: any, cloud?: any, now?: number }} [options]
  */
 export function buildRestoredState(snapshot, { local = {}, cloud = {}, now = Date.now() } = {}) {
   const source = snapshot && typeof snapshot === 'object' ? snapshot : {};

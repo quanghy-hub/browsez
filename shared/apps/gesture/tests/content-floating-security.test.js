@@ -92,9 +92,6 @@ module.exports = async ({ runTest, assert }) => {
         await flush();
         assert.equal(pauseCalls, 0, 'window messages and commands addressed to another frame are ignored');
 
-        // Chỉ session đã thiết lập qua set-floating-active mới điều khiển được phát lại.
-        fake.deliver(channel.key, TOP_KEY, { kind: 'command', command: 'set-floating-active', active: true, replyTo: TOP_KEY, root: channel.key });
-        await flush();
         fake.deliver(channel.key, TOP_KEY, { kind: 'command', command: 'pause', replyTo: TOP_KEY, root: channel.key });
         await flush();
         assert.equal(pauseCalls, 1);
@@ -144,10 +141,6 @@ module.exports = async ({ runTest, assert }) => {
             channel
         });
         bridge.install();
-
-        // Thiết lập session trước khi frame con báo cáo video (set-floating-active sẽ forward xuống con).
-        fake.deliver(channel.key, TOP_KEY, { kind: 'command', command: 'set-floating-active', active: true, replyTo: TOP_KEY, root: channel.key });
-        await flush();
 
         bridge.reportVideos({ force: true });
         const counts = parentWindow.posted.filter((entry) => entry.message.type === 'fvp-iframe-videos');

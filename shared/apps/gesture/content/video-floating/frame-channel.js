@@ -22,7 +22,6 @@
         const key = createFrameKey();
         const handlers = new Set();
         let listening = false;
-        let destroyed = false;
 
         const onRuntimeMessage = (message) => {
             if (message?.type !== DELIVER_TYPE || message.to !== key) return;
@@ -50,7 +49,7 @@
         return {
             key,
             send(to, data) {
-                if (destroyed || !videoFloating.isFrameKey(to) || !data || typeof data !== 'object') return;
+                if (!videoFloating.isFrameKey(to) || !data || typeof data !== 'object') return;
                 try {
                     chrome.runtime.sendMessage({ type: RELAY_TYPE, payload: { to, from: key, data } })?.catch?.(() => {});
                 } catch {
@@ -63,7 +62,6 @@
                 return () => handlers.delete(handler);
             },
             destroy() {
-                destroyed = true;
                 handlers.clear();
                 if (!listening) return;
                 listening = false;
@@ -75,4 +73,6 @@
             }
         };
     };
+
+    videoFloating.FRAME_RELAY = Object.freeze({ RELAY_TYPE, DELIVER_TYPE });
 })();

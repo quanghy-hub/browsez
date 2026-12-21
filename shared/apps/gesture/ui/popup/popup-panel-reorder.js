@@ -35,10 +35,15 @@
         orderedCards.forEach((card) => popupRoot.appendChild(card));
     };
 
-    const savePanelOrder = (config, popupRoot, panelCards, scheduleAutoSave) => {
+    const ordersEqual = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((id, i) => id === b[i]);
+
+    const savePanelOrder = (config, popupRoot, panelCards, scheduleAutoSave, previousOrder) => {
         if (!config) return;
+        const nextOrder = getPanelOrder(popupRoot);
+        const baselineOrder = Array.isArray(previousOrder) ? previousOrder : config.runtime?.popupPanelOrder;
+        if (ordersEqual(nextOrder, baselineOrder)) return;
         config.runtime = config.runtime || {};
-        config.runtime.popupPanelOrder = getPanelOrder(popupRoot);
+        config.runtime.popupPanelOrder = nextOrder;
         scheduleAutoSave();
     };
 
@@ -54,6 +59,7 @@
      */
     const initPanelReorder = ({ popupRoot, panelCards, dragHandles, getConfig, scheduleAutoSave }) => {
         let draggingCard = null;
+        let dragStartOrder = null;
 
         const moveCard = (card, target, pointerY) => {
             if (!target || target === card) return;
@@ -67,8 +73,17 @@
             if (event.pointerType === 'mouse') return;
             event.preventDefault();
             draggingCard = card;
+            dragStartOrder = getPanelOrder(popupRoot);
             card.classList.add('is-dragging');
             const pointerId = event.pointerId;
+            const captureTarget = event.currentTarget;
+            if (typeof captureTarget?.setPointerCapture === 'function' && pointerId !== undefined) {
+                try {
+                    captureTarget.setPointerCapture(pointerId);
+                } catch {
+                    // Ignore synthetic or already-released pointers.
+                }
+            }
             const onMove = (moveEvent) => {
                 if (moveEvent.pointerId !== pointerId) return;
                 moveEvent.preventDefault();
@@ -81,7 +96,9 @@
                 window.removeEventListener('pointercancel', onEnd);
                 card.classList.remove('is-dragging');
                 draggingCard = null;
-                savePanelOrder(getConfig(), popupRoot, panelCards, scheduleAutoSave);
+                const previousOrder = dragStartOrder;
+                dragStartOrder = null;
+                savePanelOrder(getConfig(), popupRoot, panelCards, scheduleAutoSave, previousOrder);
             };
             window.addEventListener('pointermove', onMove, { passive: false });
             window.addEventListener('pointerup', onEnd);
@@ -93,6 +110,7 @@
 
             card.addEventListener('dragstart', (event) => {
                 draggingCard = card;
+                dragStartOrder = getPanelOrder(popupRoot);
                 card.classList.add('is-dragging');
                 event.dataTransfer.effectAllowed = 'move';
                 event.dataTransfer.setData('text/plain', card.dataset.panelId || '');
@@ -108,7 +126,9 @@
                 card.classList.remove('is-dragging');
                 draggingCard = null;
                 card.draggable = false;
-                savePanelOrder(getConfig(), popupRoot, panelCards, scheduleAutoSave);
+                const previousOrder = dragStartOrder;
+                dragStartOrder = null;
+                savePanelOrder(getConfig(), popupRoot, panelCards, scheduleAutoSave, previousOrder);
             });
         });
 

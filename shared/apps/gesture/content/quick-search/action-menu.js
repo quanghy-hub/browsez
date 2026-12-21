@@ -136,7 +136,7 @@
                 }))
             ];
 
-            bubbleManager.ensureImageBubble().show(items, session.x, session.y, config.columns || 5);
+            bubbleManager.ensureImageBubble().show(items, session.x, session.y, config.columns || 5, { focus: false });
         };
 
         return {

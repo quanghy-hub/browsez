@@ -10,6 +10,14 @@ const { STORAGE_KEY } = GestureExtension.shared.config;
 
 const getStoredConfig = () => GestureExtension.shared.storage.getConfig();
 
+const isExtensionPageSender = (sender) => !sender?.tab && (!sender?.id || sender.id === chrome.runtime?.id);
+
+// Nạp sẵn engine + model dịch offline khi background khởi động (nếu đã bật + có model).
+const prewarmOffline = GestureExtension.background.offlineTranslation?.prewarm;
+if (typeof prewarmOffline === 'function') {
+    prewarmOffline().catch(() => {});
+}
+
 chrome.storage.onChanged.addListener((changes, areaName) => {
     if (areaName !== 'local' || !changes[STORAGE_KEY]) {
         return;
@@ -43,7 +51,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 sendResponse(await handlers.handleTranslateText(message.payload));
                 break;
             case 'gesture-ext/download-data-url':
-                sendResponse(await handlers.handleDownloadDataUrl(message.payload));
+                sendResponse(await handlers.handleDownloadDataUrl(message.payload, sender));
                 break;
             case 'gesture-ext/fetch-image-data-url':
                 sendResponse(await handlers.handleFetchImageDataUrl(message.payload, sender));
@@ -52,18 +60,30 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 sendResponse(await handlers.handleCaptureVisibleTab(sender));
                 break;
             case 'gesture-ext/perform-ocr':
-                sendResponse(await handlers.handlePerformOcr(message.payload));
+                sendResponse(await handlers.handlePerformOcr(message.payload, sender));
                 break;
             case 'gesture-ext/fvp-relay':
                 sendResponse(handlers.handleFvpRelay(message.payload, sender));
                 break;
             case 'gesture-ext/offline-status':
+                if (!isExtensionPageSender(sender)) {
+                    sendResponse({ ok: false, error: 'Unauthorized sender' });
+                    break;
+                }
                 sendResponse(await handlers.handleOfflineStatus());
                 break;
             case 'gesture-ext/offline-download':
+                if (!isExtensionPageSender(sender)) {
+                    sendResponse({ ok: false, error: 'Unauthorized sender' });
+                    break;
+                }
                 sendResponse(await handlers.handleOfflineDownload());
                 break;
             case 'gesture-ext/offline-remove':
+                if (!isExtensionPageSender(sender)) {
+                    sendResponse({ ok: false, error: 'Unauthorized sender' });
+                    break;
+                }
                 sendResponse(await handlers.handleOfflineRemove());
                 break;
             case 'gesture-ext/offscreen-idle':

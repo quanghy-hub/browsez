@@ -1,17 +1,37 @@
 (() => {
     const ext = globalThis.GestureExtension;
 
-    const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+    const finiteOr = (value, fallback) => {
+        const number = Number(value);
+        return Number.isFinite(number) ? number : fallback;
+    };
+
+    const clamp = (value, min, max) => {
+        const lo = finiteOr(min, 0);
+        const hi = Math.max(lo, finiteOr(max, lo));
+        const numeric = Number(value);
+        if (numeric === Infinity) return hi;
+        if (numeric === -Infinity) return lo;
+        if (!Number.isFinite(numeric)) return lo;
+        return Math.min(hi, Math.max(lo, numeric));
+    };
 
     const parsePx = (value, fallbackValue) => {
         const parsed = parseFloat(String(value ?? ''));
         return Number.isFinite(parsed) ? parsed : fallbackValue;
     };
 
-    const clampFixedPosition = ({ left = 0, top = 0, width = 0, height = 0, margin = 8 }) => ({
-        left: clamp(left, margin, Math.max(margin, window.innerWidth - width - margin)),
-        top: clamp(top, margin, Math.max(margin, window.innerHeight - height - margin))
-    });
+    const clampFixedPosition = ({ left = 0, top = 0, width = 0, height = 0, margin = 8 } = {}) => {
+        const safeMargin = finiteOr(margin, 8);
+        const safeWidth = finiteOr(width, 0);
+        const safeHeight = finiteOr(height, 0);
+        const maxLeft = Math.max(safeMargin, finiteOr(window.innerWidth, 0) - safeWidth - safeMargin);
+        const maxTop = Math.max(safeMargin, finiteOr(window.innerHeight, 0) - safeHeight - safeMargin);
+        return {
+            left: clamp(finiteOr(left, safeMargin), safeMargin, maxLeft),
+            top: clamp(finiteOr(top, safeMargin), safeMargin, maxTop)
+        };
+    };
 
     const normalizeFixedLayout = ({
         layout,

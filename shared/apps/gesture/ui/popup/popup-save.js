@@ -67,20 +67,16 @@
             applyPatches(nextScoped, patches);
 
             if (nextScoped.apiServices.translate.providers[els.apiTranslateProvider.value]) {
-                nextScoped.apiServices.translate.providers[els.apiTranslateProvider.value].enabled = true;
                 nextScoped.apiServices.translate.providers[els.apiTranslateProvider.value].apiKey = els.apiTranslateApiKey.value.trim();
             }
             if (nextScoped.apiServices.translate.providers[els.apiTranslateFallbackProvider.value]) {
-                nextScoped.apiServices.translate.providers[els.apiTranslateFallbackProvider.value].enabled = true;
                 nextScoped.apiServices.translate.providers[els.apiTranslateFallbackProvider.value].apiKey =
                     els.apiTranslateFallbackApiKey.value.trim();
             }
             if (nextScoped.apiServices.ocr.providers[els.apiOcrProvider.value]) {
-                nextScoped.apiServices.ocr.providers[els.apiOcrProvider.value].enabled = true;
                 nextScoped.apiServices.ocr.providers[els.apiOcrProvider.value].apiKey = els.apiOcrApiKey.value.trim();
             }
             if (nextScoped.apiServices.ocr.providers[els.apiOcrFallbackProvider.value]) {
-                nextScoped.apiServices.ocr.providers[els.apiOcrFallbackProvider.value].enabled = true;
                 nextScoped.apiServices.ocr.providers[els.apiOcrFallbackProvider.value].apiKey = els.apiOcrFallbackApiKey.value.trim();
             }
             nextScoped.inlineTranslate.provider = nextScoped.apiServices.translate.activeProvider;

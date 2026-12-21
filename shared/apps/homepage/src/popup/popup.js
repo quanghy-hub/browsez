@@ -2,7 +2,8 @@
 // No background service worker is required.
 (async () => {
   try {
-    const ext = globalThis.browser || globalThis.chrome;
+    const ext =
+      /** @type {any} */ (globalThis).browser || /** @type {any} */ (globalThis).chrome;
     await ext.tabs.create({ url: ext.runtime.getURL("src/newtab/index.html") });
   } catch (err) {
     console.error("Failed to open homepage:", err);

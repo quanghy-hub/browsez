@@ -13,10 +13,67 @@
     inlineTranslate.createTranslator = ({ maxSize = 500, ttlMs = CACHE_TTL_MS } = {}) => {
         const cache = createMemoryCache({ maxSize });
         const inFlight = new Map();
-        const controllers = new Map();
         // Tăng mỗi lần clear(): finally của request cũ không được xoá inFlight của request mới.
         let generation = 0;
         const keyOf = (source, { provider = '', targetLanguage = '' }) => `${provider}|${targetLanguage}|${source}`;
+
+        const createAbortError = (signal) => {
+            const reason = signal?.reason;
+            if (reason instanceof Error) return reason;
+            const error = new Error(reason?.message || 'Translation aborted');
+            error.name = 'AbortError';
+            return error;
+        };
+
+        const withCallerSignal = (key, entry, callerSignal) => {
+            entry.waiters += 1;
+            let settled = false;
+            let onAbort;
+            const release = (abortReason) => {
+                if (settled) return;
+                settled = true;
+                callerSignal?.removeEventListener?.('abort', onAbort);
+                entry.waiters -= 1;
+                if (entry.waiters <= 0 && !entry.done) {
+                    if (inFlight.get(key) === entry) {
+                        inFlight.delete(key);
+                    }
+                    try {
+                        entry.controller?.abort(abortReason);
+                    } catch {
+                        // AbortController của môi trường khác
+                    }
+                }
+            };
+            if (!callerSignal) {
+                return entry.promise.finally(() => release());
+            }
+            return new Promise((resolve, reject) => {
+                onAbort = () => {
+                    release(callerSignal.reason);
+                    reject(createAbortError(callerSignal));
+                };
+                if (callerSignal.aborted) {
+                    onAbort();
+                    return;
+                }
+                callerSignal.addEventListener?.('abort', onAbort, { once: true });
+                entry.promise.then(
+                    (value) => {
+                        if (!settled) {
+                            release();
+                            resolve(value);
+                        }
+                    },
+                    (error) => {
+                        if (!settled) {
+                            release();
+                            reject(error);
+                        }
+                    }
+                );
+            });
+        };
 
         const peek = (text, options = {}) => {
             const cached = cache.get(keyOf(String(text || '').trim(), options));
@@ -26,21 +83,18 @@
         const translate = (text, options = {}) => {
             const source = String(text || '').trim();
             if (!source) return Promise.reject(new Error('Không có nội dung để dịch'));
+            if (options.signal?.aborted) return Promise.reject(createAbortError(options.signal));
             const cached = peek(source, options);
             if (cached) return Promise.resolve(cached);
             const key = keyOf(source, options);
-            if (inFlight.has(key)) return inFlight.get(key);
+            const existing = inFlight.get(key);
+            if (existing) return withCallerSignal(key, existing, options.signal);
 
             const requestGeneration = generation;
             const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-            const callerSignal = options.signal;
-            const onCallerAbort = () => controller?.abort(callerSignal?.reason);
-            if (callerSignal?.aborted) controller?.abort(callerSignal.reason);
-            else if (callerSignal && controller) callerSignal.addEventListener?.('abort', onCallerAbort, { once: true });
-            if (controller) controllers.set(key, controller);
+            const entry = { controller, waiters: 0, done: false, promise: null };
 
-            let request;
-            request = translateDetailed(source, {
+            entry.promise = translateDetailed(source, {
                 provider: options.provider || '',
                 targetLanguage: options.targetLanguage || '',
                 cleanResult: true,
@@ -59,15 +113,14 @@
                     return translated;
                 })
                 .finally(() => {
-                    callerSignal?.removeEventListener?.('abort', onCallerAbort);
+                    entry.done = true;
                     // Chỉ xoá đúng entry của chính request này — entry mới cùng key (sau clear) giữ nguyên.
-                    if (inFlight.get(key) === request && requestGeneration === generation) {
+                    if (inFlight.get(key) === entry && requestGeneration === generation) {
                         inFlight.delete(key);
-                        controllers.delete(key);
                     }
                 });
-            inFlight.set(key, request);
-            return request;
+            inFlight.set(key, entry);
+            return withCallerSignal(key, entry, options.signal);
         };
 
         return {
@@ -76,14 +129,14 @@
             clear() {
                 generation += 1;
                 cache.clear();
-                for (const controller of controllers.values()) {
+                for (const entry of inFlight.values()) {
+                    entry.done = true;
                     try {
-                        controller.abort();
+                        entry.controller?.abort();
                     } catch {
                         // AbortController của môi trường khác
                     }
                 }
-                controllers.clear();
                 inFlight.clear();
             }
         };

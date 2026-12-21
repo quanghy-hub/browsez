@@ -1,8 +1,12 @@
 export function getDomRefs() {
   const getRadioVal = (name) =>
-    document.querySelector(`input[name="${name}"]:checked`)?.value || '';
+    /** @type {HTMLInputElement | null} */ (
+      document.querySelector(`input[name="${name}"]:checked`)
+    )?.value || '';
   const setRadioVal = (name, val) => {
-    const el = document.querySelector(`input[name="${name}"][value="${val}"]`);
+    const el = /** @type {HTMLInputElement | null} */ (
+      document.querySelector(`input[name="${name}"][value="${val}"]`)
+    );
     if (el) el.checked = true;
   };
   const addRadioListener = (name, event, cb) => {

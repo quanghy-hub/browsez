@@ -44,14 +44,28 @@ module.exports = async ({ runTest, assert }) => {
         const radios = [...shell.matchAll(/<input[^>]*name="sync-profile"[^>]*>/g)];
         assert.ok(radios.length >= 2, 'sync radios present');
         for (const radio of radios) assert.match(radio[0], /data-tap/);
-        // Panel headings are headings again: no role=button / tabindex on any h2.
+        // Panel headings stay semantic headings (no role=button / tabindex on h2 itself),
+        // and every collapsible panel header contains a real <button> toggle for keyboard/SR users.
         const h2s = [...shell.matchAll(/<h2[\s\S]*?<\/h2>/g)].map((m) => m[0]);
         assert.ok(h2s.length >= 9, 'panel h2s present');
+        const panelHeaders = h2s.filter((h2) => h2.includes('data-panel-header'));
+        assert.equal(panelHeaders.length, 9, `expected 9 collapsible panel headers, got ${panelHeaders.length}`);
         for (const h2 of h2s) {
             assert.doesNotMatch(h2, /role="button"/);
             assert.doesNotMatch(h2, /tabindex/);
-            // Drag handle (the real interactive element) stays in panel headers.
-            if (h2.includes('data-panel-header')) assert.match(h2, /data-drag-handle/);
+            // Drag handle and a real panel toggle button live inside each accordion header.
+            if (h2.includes('data-panel-header')) {
+                assert.match(h2, /data-drag-handle/);
+                const buttons = [...h2.matchAll(/<button\b[^>]*>/g)].map((m) => m[0]);
+                const toggleBtn = buttons.find(
+                    (btn) => btn.includes('data-panel-toggle') || (btn.includes('aria-expanded=') && btn.includes('aria-controls='))
+                );
+                assert.ok(
+                    toggleBtn,
+                    `panel header must contain a real <button> toggle (data-panel-toggle or aria-expanded+aria-controls): ${h2.slice(0, 120)}`
+                );
+                assert.match(toggleBtn, /\btype="button"/, 'panel toggle button must have type="button"');
+            }
         }
     });
 

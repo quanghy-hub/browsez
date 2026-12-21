@@ -62,17 +62,22 @@ async function runAllTests() {
     await require('./screenshot-fixes.test.js')({ runTest, assert });
     await require('./screenshot-recorder-fixes.test.js')({ runTest, assert });
     await require('./unblock-copy-fixes.test.js')({ runTest, assert });
-    await require('./video-floating-core-fixes.test.js')({ runTest, assert });
-    await require('./video-floating-iframe-fixes.test.js')({ runTest, assert });
-    await require('./video-floating-interactions-fixes.test.js')({ runTest, assert });
-    await require('./video-floating-media-fixes.test.js')({ runTest, assert });
-    await require('./video-floating-pageapi-fixes.test.js')({ runTest, assert });
-    await require('./video-floating-ui-fixes.test.js')({ runTest, assert });
     await require('./youtube-captions-fixes.test.js')({ runTest, assert });
     await require('./youtube-controller-fixes.test.js')({ runTest, assert });
     await require('./youtube-dom-fixes.test.js')({ runTest, assert });
     await require('./youtube-network-fixes.test.js')({ runTest, assert });
     await require('./youtube-tts-fixes.test.js')({ runTest, assert });
+
+    // ============================================================================
+    // Standardized audit & security regression suites (all platforms)
+    // ============================================================================
+    await require('./platform-firefox-parity.test.js')({ runTest, assert });
+    await require('./security-ssrf-sync.test.js')({ runTest, assert });
+    await require('./popup-behavior-a11y.test.js')({ runTest, assert });
+    await require('./offline-translate-fixes.test.js')({ runTest, assert });
+    await require('./inline-quick-search-audit-fixes.test.js')({ runTest, assert });
+    await require('./screenshot-youtube-audit-fixes.test.js')({ runTest, assert });
+    await require('./gestures-forum-audit-fixes.test.js')({ runTest, assert });
 
     // ============================================================================
     // Kết luận

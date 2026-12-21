@@ -14,6 +14,8 @@
     const AD_CONTENT_SELECTOR = '.voz-adSlot, .adsbypubpower';
     const isAdItem = (item) => item.matches(AD_ITEM_SELECTOR) || !!item.querySelector(AD_CONTENT_SELECTOR);
 
+    const lastViewportByWrapper = new WeakMap();
+
     const fitWrapperToViewport = (wrapper) => {
         if (!wrapper?.isConnected) return;
 
@@ -21,18 +23,27 @@
         if (!rect.width) return;
         const viewportWidth = document.documentElement.clientWidth || window.innerWidth || 0;
         if (!viewportWidth) return;
+
+        const currentRaw = wrapper.style.getPropertyValue('--fs-overflow-fix') || '';
+        const prevViewportWidth = lastViewportByWrapper.get(wrapper) || 0;
+        lastViewportByWrapper.set(wrapper, viewportWidth);
+
+        // Reset only when the viewport widens so the same viewport width never oscillates under ResizeObserver.
+        if (prevViewportWidth && viewportWidth > prevViewportWidth && currentRaw) {
+            wrapper.style.removeProperty('--fs-overflow-fix');
+            return;
+        }
+
+        const currentFix = parseFloat(currentRaw) || 0;
         const overflowLeft = Math.max(0, -rect.left);
         const overflowRight = Math.max(0, rect.right - viewportWidth);
-        const overflow = Math.ceil(overflowLeft + overflowRight + 0.5);
+        const residualOverflow = overflowLeft + overflowRight;
+        if (residualOverflow <= 1) return;
 
-        // Chỉ ghi khi giá trị đổi thật sự để tránh vòng lặp ResizeObserver.
-        const nextFix = overflow > 1 ? `${overflow}px` : '';
-        if ((wrapper.style.getPropertyValue('--fs-overflow-fix') || '') === nextFix) return;
-        if (nextFix) {
-            wrapper.style.setProperty('--fs-overflow-fix', nextFix);
-        } else {
-            wrapper.style.removeProperty('--fs-overflow-fix');
-        }
+        const nextOverflow = Math.min(Math.ceil(currentFix + residualOverflow + 0.5), Math.floor(viewportWidth / 2));
+        const nextFix = nextOverflow > 1 ? `${nextOverflow}px` : '';
+        if (currentRaw === nextFix) return;
+        wrapper.style.setProperty('--fs-overflow-fix', nextFix);
     };
 
     const getDirectItems = (container, itemSelector) => {

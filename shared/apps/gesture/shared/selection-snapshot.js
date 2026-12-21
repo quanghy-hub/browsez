@@ -57,6 +57,7 @@
         };
     };
 
+    /** @param {{ target?: any, kind: string, text: string, start?: number, end?: number, range?: Range }} snapshot */
     const getEditableSelectionKey = ({ target, kind, text, start, end, range }) => {
         if (kind === 'text-control') {
             return [kind, target?.tagName || '', start, end, target?.value?.length || 0, text].join('|');

@@ -72,7 +72,11 @@ export function bindEditModeActivation({ enterEditMode, exitEditMode, isEditMode
     'dblclick',
     (e) => {
       if (e.button !== 0 && e.button !== undefined) return; // Only left click
-      if (!canStartLongPress(e.target) || e.target.closest('.modal-overlay')) return;
+      if (
+        !canStartLongPress(e.target) ||
+        /** @type {any} */ (e.target).closest('.modal-overlay')
+      )
+        return;
 
       e.preventDefault();
       e.stopPropagation();
@@ -102,7 +106,10 @@ export function bindEditModeActivation({ enterEditMode, exitEditMode, isEditMode
         const dy = Math.abs(touch.clientY - lastTouchY);
 
         if (dt < 300 && dx < 15 && dy < 15) {
-          if (canStartLongPress(e.target) && !e.target.closest('.modal-overlay')) {
+          if (
+            canStartLongPress(e.target) &&
+            !/** @type {any} */ (e.target).closest('.modal-overlay')
+          ) {
             exitEditMode();
             lastTouchTime = 0;
             return;
@@ -144,7 +151,8 @@ export function bindEditModeActivation({ enterEditMode, exitEditMode, isEditMode
     if (e.button !== 0) return;
     // Holding the mouse on a link or tab is how a drag (e.g. to the bookmarks bar) starts, so
     // only a press on the page background enters edit mode; touch long-press is unchanged.
-    if (e.target?.closest?.('.link-item, a[href], #group-tabs .tab, button')) return;
+    if (/** @type {any} */ (e.target)?.closest?.('.link-item, a[href], #group-tabs .tab, button'))
+      return;
     startLongPress(e.target, e.clientX, e.clientY, 480);
   });
 

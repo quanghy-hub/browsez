@@ -24,6 +24,11 @@
 (() => {
   'use strict';
 
+  // Only mobile Chromium forks (Quetta, Cốc Cốc, Kiwi...) inject CloakJavaScriptBridge;
+  // skip patching window and attaching global error listeners on desktop and Firefox.
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+  if (!/Android/i.test(ua) && !('CloakJavaScriptBridge' in window)) return;
+
   const stub = () => {};
   const PATCHED = '__cloakPatched';
 

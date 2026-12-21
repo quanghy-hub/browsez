@@ -13,18 +13,21 @@
         const maxWidth = Number.isFinite(viewportWidth) && viewportWidth > 0 ? Math.max(1, viewportWidth / 2) : Infinity;
         const width = Math.min(Math.max(fallbackWidth, 1), maxWidth);
 
+        const clampUnit = (value) => Math.max(0, Math.min(1, value));
+        if (!Number.isFinite(Number(x))) return 0;
+
         if (sideConfig === 'left') {
-            return Math.max(0, 1 - x / width);
+            return clampUnit(1 - x / width);
         }
         if (sideConfig === 'right') {
-            return Math.max(0, 1 - (innerWidth - x) / width);
+            return clampUnit(1 - (innerWidth - x) / width);
         }
 
         if (x <= width) {
-            return Math.max(0, 1 - x / width);
+            return clampUnit(1 - x / width);
         }
         if (x >= innerWidth - width) {
-            return Math.max(0, 1 - (innerWidth - x) / width);
+            return clampUnit(1 - (innerWidth - x) / width);
         }
         return 0;
     };
@@ -128,8 +131,9 @@
             const element = getEdgeElement();
             if (isReducedMotion()) {
                 // Không quán tính khi giảm chuyển động: nhảy thẳng tới đích mép rồi dừng.
-                element.scrollTop = clampCachedScrollTop(state.edge.targetScrollTop, element);
                 stopEdgeRender();
+                refreshMaxScrollTop(element);
+                element.scrollTop = clampCachedScrollTop(state.edge.targetScrollTop, element);
                 return;
             }
             stopEdgeRender();
@@ -160,11 +164,21 @@
             state.momentumRAF = requestAnimationFrame(step);
         };
 
+        const destroy = () => {
+            stopEdgeRender();
+            stopMomentum();
+            invalidateMaxScrollTop();
+            if (typeof removeEventListener === 'function') {
+                removeEventListener('resize', invalidateMaxScrollTop);
+            }
+        };
+
         return {
             requestEdgeRender,
             stopEdgeRender,
             startMomentum,
-            stopMomentum
+            stopMomentum,
+            destroy
         };
     };
 

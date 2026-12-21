@@ -27,6 +27,7 @@
         // Hàm settle của mọi lời gọi speak() đang chờ: cancel() phải giải quyết chúng
         // ngay, vì utterance bị cancel có thể không bao giờ bắn onend/onerror.
         const activeSettles = new Set();
+        const voiceWaitCleanups = new Set();
 
         const isAvailable = () => !!getSynth() && typeof globalThis.SpeechSynthesisUtterance === 'function';
 
@@ -66,19 +67,50 @@
             return new Promise((resolve) => {
                 let settled = false;
                 let timer = 0;
+                let previousHandler = null;
+                let wrappedHandler = null;
+                const cleanup = () => {
+                    voiceWaitCleanups.delete(cleanup);
+                    if (timer && typeof globalThis.clearTimeout === 'function') {
+                        globalThis.clearTimeout(timer);
+                        timer = 0;
+                    }
+                    if (typeof synth.removeEventListener === 'function') {
+                        try {
+                            synth.removeEventListener('voiceschanged', done);
+                        } catch {
+                            // Bỏ qua lỗi từ synth giả/khác API.
+                        }
+                    } else if (wrappedHandler && synth.onvoiceschanged === wrappedHandler) {
+                        synth.onvoiceschanged = previousHandler;
+                    }
+                    if (!settled) {
+                        settled = true;
+                        resolve();
+                    }
+                };
                 const done = (force = false) => {
                     if (settled) return;
                     readVoices();
                     if (!force && !hasMatchingVoice(lang, voiceName)) return;
                     settled = true;
-                    if (timer && typeof globalThis.clearTimeout === 'function') globalThis.clearTimeout(timer);
-                    if (typeof synth.removeEventListener === 'function') synth.removeEventListener('voiceschanged', done);
-                    else if ('onvoiceschanged' in synth && synth.onvoiceschanged === done) synth.onvoiceschanged = null;
+                    cleanup();
                     resolve();
                 };
+                voiceWaitCleanups.add(cleanup);
                 timer = typeof globalThis.setTimeout === 'function' ? globalThis.setTimeout(() => done(true), 1000) : 0;
-                if (typeof synth.addEventListener === 'function') synth.addEventListener('voiceschanged', done);
-                else synth.onvoiceschanged = done;
+                if (typeof synth.addEventListener === 'function') {
+                    synth.addEventListener('voiceschanged', done);
+                } else {
+                    previousHandler = synth.onvoiceschanged ?? null;
+                    wrappedHandler = function (...args) {
+                        if (typeof previousHandler === 'function') {
+                            previousHandler.apply(this, args);
+                        }
+                        done();
+                    };
+                    synth.onvoiceschanged = wrappedHandler;
+                }
             });
         };
 
@@ -107,7 +139,9 @@
 
         const cancel = () => {
             token += 1;
+            paused = false;
             globalThis.clearTimeout(watchdog);
+            watchdog = 0;
             try {
                 getSynth()?.cancel?.();
             } catch {
@@ -120,6 +154,7 @@
         // để speaker tạo mới không chất thêm listener và cache giọng cũ lên synth.
         const destroy = () => {
             cancel();
+            [...voiceWaitCleanups].forEach((cleanup) => cleanup());
             if (voicesListenerSynth && typeof voicesListenerSynth.removeEventListener === 'function') {
                 try {
                     voicesListenerSynth.removeEventListener('voiceschanged', onVoicesChanged);
@@ -236,14 +271,23 @@
                             utterance.rate = clamp(rate, 0.5, 3);
                             let startedAt = 0;
                             let settled = false;
+                            let chunkWatchdog = 0;
+                            const clearChunkWatchdog = () => {
+                                if (chunkWatchdog) {
+                                    globalThis.clearTimeout(chunkWatchdog);
+                                    if (watchdog === chunkWatchdog) watchdog = 0;
+                                    chunkWatchdog = 0;
+                                }
+                            };
                             utterance.onstart = () => {
+                                if (mine !== token) return;
                                 startedAt = now();
-                                globalThis.clearTimeout(watchdog);
+                                clearChunkWatchdog();
                             };
                             utterance.onend = () => {
                                 if (settled) return;
                                 settled = true;
-                                globalThis.clearTimeout(watchdog);
+                                if (mine === token) clearChunkWatchdog();
                                 if (mine !== token) {
                                     settle({ completed: false });
                                     return;
@@ -254,7 +298,7 @@
                             utterance.onerror = (event) => {
                                 if (settled) return;
                                 settled = true;
-                                globalThis.clearTimeout(watchdog);
+                                if (mine === token) clearChunkWatchdog();
                                 const failure = event?.error && !/^(interrupted|canceled)$/.test(event.error) ? event.error : '';
                                 if (failure) console.warn('[gesture-tts] speech error:', failure);
                                 settle({ completed: false, error: failure });
@@ -264,9 +308,11 @@
                             if (!paused) synth.resume?.();
                             synth.speak(utterance);
                             // Engine không bắt đầu đọc (không có giọng, bị treo): nhả để âm lượng video không bị hạ mãi.
-                            watchdog = globalThis.setTimeout(() => {
+                            chunkWatchdog = globalThis.setTimeout(() => {
                                 if (settled || mine !== token || startedAt) return;
                                 settled = true;
+                                if (watchdog === chunkWatchdog) watchdog = 0;
+                                chunkWatchdog = 0;
                                 console.warn('[gesture-tts] speech did not start; voice:', voice?.name || '(default)');
                                 try {
                                     synth.cancel();
@@ -275,6 +321,7 @@
                                 }
                                 settle({ completed: false, error: 'không bắt đầu đọc' });
                             }, startTimeoutMs);
+                            watchdog = chunkWatchdog;
                         } catch (error) {
                             settle({ completed: false, error: errorText(error) });
                         }

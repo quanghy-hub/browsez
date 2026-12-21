@@ -144,10 +144,10 @@
         };
 
         return {
+            resetIframePlaybackState,
             restoreFloatedIframe,
             floatIframe,
-            adoptFrameKey,
-            requestFrameKey
+            adoptFrameKey
         };
     };
 })();

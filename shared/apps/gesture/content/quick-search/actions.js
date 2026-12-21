@@ -21,6 +21,17 @@
         }
     };
 
+    const isAllowedNavigationUrl = (rawUrl) => {
+        const value = String(rawUrl || '').trim();
+        if (!value) return false;
+        try {
+            const parsed = new URL(value, window.location?.href);
+            return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+        } catch {
+            return false;
+        }
+    };
+
     const isCrossOriginUrl = (rawUrl) => {
         try {
             const href = window.location?.href;
@@ -105,12 +116,25 @@
         // Mọi translate box do module này tạo đều được đăng ký tại đây, để destroy/config-off
         // dọn được kể cả khi orphan watcher của Inline Translate không chạy.
         const translateBoxes = new Set();
+        const activeTranslateControllers = new Set();
+        let destroyed = false;
         const removeTranslateBox = (box) => {
             if (!box) return;
             translateBoxes.delete(box);
             box.remove?.();
         };
+        const abortActiveTranslations = () => {
+            for (const controller of [...activeTranslateControllers]) {
+                try {
+                    controller.abort();
+                } catch {
+                    // AbortController của môi trường khác.
+                }
+            }
+            activeTranslateControllers.clear();
+        };
         const removeAllTranslateBoxes = () => {
+            abortActiveTranslations();
             for (const box of [...translateBoxes]) {
                 removeTranslateBox(box);
             }
@@ -144,8 +168,8 @@
         // Hàm nội bộ đặt tên riêng thay vì dựa vào `this.openSearchTab` của object literal
         // (binding mong manh khi method bị destructure).
         const openSearchTab = async (url) => {
-            if (!url || !isAllowedResourceUrl(url)) {
-                return;
+            if (!url || !isAllowedNavigationUrl(url)) {
+                return { ok: false, error: 'URL không hợp lệ' };
             }
             const selectionSnapshot = getSelectionSnapshot();
             suppressSelectionFor(selectionSnapshot?.key || getCurrentSelectionKey() || '');
@@ -158,13 +182,21 @@
                 result = null;
             }
             if (!result?.ok) {
-                window.open(url, '_blank', 'noopener');
+                const opened = window.open(url, '_blank', 'noopener');
+                if (!opened) {
+                    return { ok: false, error: 'Popup blocked' };
+                }
+                return { ok: true };
             }
+            return result;
         };
 
         return {
             openSearchTab,
-            destroy: removeAllTranslateBoxes,
+            destroy() {
+                destroyed = true;
+                removeAllTranslateBoxes();
+            },
             cleanupTranslateBoxes: removeAllTranslateBoxes,
             async downloadImage(url, x, y) {
                 const toast = (message, duration) => ext.shared.toastCore.createToast(message, x, y, duration);
@@ -224,9 +256,9 @@
                 toast('Không tải được, đã mở ảnh trong tab mới', 1500);
             },
             async translateSelectedText(session) {
-                const { translate } = ext.shared.translateCore;
+                const { translate, translateDetailed } = ext.shared.translateCore;
                 const text = session.text;
-                if (!text) {
+                if (destroyed || !text) {
                     return;
                 }
 
@@ -241,9 +273,25 @@
                     return;
                 }
                 const blockNode = findTranslateBlock(targetNode);
+                const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+                if (controller) activeTranslateControllers.add(controller);
 
                 try {
-                    const result = await translate(text, { cleanResult: true });
+                    const options = {
+                        cleanResult: true,
+                        offlineBudgetMs: 8000,
+                        ...(controller ? { signal: controller.signal } : {})
+                    };
+                    const detailed =
+                        typeof translateDetailed === 'function'
+                            ? await translateDetailed(text, options)
+                            : { translatedText: await translate(text, options), provider: '', fallbackReason: '' };
+                    const result = detailed?.translatedText || '';
+                    const provider = detailed?.provider || '';
+                    const fallbackReason = detailed?.fallbackReason || '';
+                    if (destroyed || controller?.signal?.aborted) {
+                        return;
+                    }
                     if (!result || result === text) {
                         return;
                     }
@@ -253,10 +301,19 @@
                         return;
                     }
 
-                    // Chỉ gỡ các box nằm ngay sau block (box cũ của chính block này); không
-                    // querySelector toàn bộ descendant vì sẽ xoá nhầm box lồng của block con.
-                    while (blockNode.nextElementSibling?.classList?.contains('gesture-inline-translate-box')) {
-                        removeTranslateBox(blockNode.nextElementSibling);
+                    // Chỉ gỡ box cũ của Quick Search thuộc cùng block (hoặc box legacy không gắn chủ);
+                    // không đụng tới box của Inline Translate dù nằm kề ngay sau block.
+                    let sibling = blockNode.nextElementSibling;
+                    while (sibling?.classList?.contains('gesture-inline-translate-box')) {
+                        const next = sibling.nextElementSibling;
+                        const owner = sibling.dataset?.owner ?? sibling.getAttribute?.('data-owner');
+                        if (
+                            owner !== 'inline-translate' &&
+                            (!sibling.__gestureSourceNode || sibling.__gestureSourceNode === blockNode)
+                        ) {
+                            removeTranslateBox(sibling);
+                        }
+                        sibling = next;
                     }
                     for (const tracked of [...translateBoxes]) {
                         if (tracked.isConnected === false) translateBoxes.delete(tracked);
@@ -265,7 +322,14 @@
                     const closeBox = () => removeTranslateBox(box);
                     const box = document.createElement('div');
                     box.className = 'gesture-inline-translate-box';
-                    box.title = 'Nhấn để đóng';
+                    if (box.dataset) box.dataset.owner = 'quick-search';
+                    box.setAttribute?.('data-owner', 'quick-search');
+                    if (provider) box.setAttribute?.('data-provider', provider);
+                    if (fallbackReason) box.setAttribute?.('data-fallback-reason', fallbackReason);
+                    const titleParts = ['Nhấn để đóng'];
+                    if (provider) titleParts.push(`Nguồn: ${provider}`);
+                    if (fallbackReason) titleParts.push(`(${fallbackReason})`);
+                    box.title = titleParts.join(' · ');
                     // Không đặt role=button/aria-label lên cả box: accessible name sẽ che mất
                     // nội dung bản dịch. Box vẫn focus được để đóng bằng phím, còn <button> đóng
                     // riêng bên trong là affordance điều hướng chuẩn cho keyboard/SR.
@@ -305,8 +369,11 @@
                     content.textContent = result;
                     // The orphan observer only runs while boxes exist; tell it about this one.
                     ext.inlineTranslate?.dom?.watchOrphanBoxes?.();
-                } catch {
+                } catch (error) {
+                    if (destroyed || error?.name === 'AbortError') return;
                     ext.shared.toastCore.createToast('Dịch lỗi, thử lại sau', session.x, session.y, 1800);
+                } finally {
+                    if (controller) activeTranslateControllers.delete(controller);
                 }
             },
             async copyText(value) {
@@ -335,6 +402,9 @@
                         canvas.width = width;
                         canvas.height = height;
                         const ctx = canvas.getContext('2d');
+                        if (!ctx) {
+                            throw new Error('Canvas 2D context is unavailable');
+                        }
                         ctx.drawImage(bitmap, 0, 0, width, height);
                         return await new Promise((resolve, reject) => {
                             canvas.toBlob((nextBlob) => {
@@ -348,7 +418,7 @@
                 };
 
                 const copyFromUrl = async (imageUrl) => {
-                    const isDataUrl = String(imageUrl || '').startsWith('data:');
+                    const isDataUrl = /^data:/i.test(String(imageUrl || ''));
                     const response = await fetch(
                         imageUrl,
                         isDataUrl ? undefined : { credentials: credentialsForUrl(imageUrl), cache: 'force-cache' }
@@ -386,6 +456,9 @@
                         throw new Error('Image has no size');
                     }
                     const ctx = canvas.getContext('2d');
+                    if (!ctx) {
+                        throw new Error('Canvas 2D context is unavailable');
+                    }
                     ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
                     const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
                     await copyBlob(blob);

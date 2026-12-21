@@ -194,15 +194,29 @@
         };
     };
 
-    const handleDownloadDataUrl = async (payload) => {
+    const normalizeMimeType = (value) =>
+        String(value || '')
+            .split(';')[0]
+            .trim()
+            .toLowerCase();
+
+    const isAllowedImageMime = (value) => {
+        const mime = normalizeMimeType(value);
+        return mime.startsWith('image/') && mime !== 'image/svg+xml';
+    };
+
+    const handleDownloadDataUrl = async (payload, sender) => {
+        if (!isTopFrameSender(sender)) {
+            return { ok: false, error: 'Only the top frame can download files' };
+        }
         const url = String(payload?.url ?? '').trim();
         const filename = String(payload?.filename ?? '').trim();
         if (!url) {
             return { ok: false, error: 'Missing url for download' };
         }
         // Content script chỉ tải dữ liệu nó tự tạo (ảnh chụp, ảnh đã lấy về) dưới dạng data URL.
-        // Chỉ nhận ảnh: `data:text/html` hay `data:application/*` là một trang/mã chạy được tải về đĩa.
-        if (!/^data:image\//i.test(url)) {
+        // Chỉ nhận ảnh không phải SVG: `data:text/html`, `data:image/svg+xml` hay `data:application/*` có thể chứa mã chạy được.
+        if (!/^data:image\//i.test(url) || /^data:image\/svg\+xml\b/i.test(url)) {
             return { ok: false, error: 'Unsupported download url' };
         }
 
@@ -215,6 +229,7 @@
     };
 
     const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
+    const MAX_IMAGE_REDIRECTS = 5;
 
     const parseUrl = (value) => {
         try {
@@ -236,6 +251,34 @@
         return target.origin === senderUrl.origin;
     };
 
+    const readImageStream = async (body, maxBytes) => {
+        const reader = body.getReader();
+        const chunks = [];
+        let total = 0;
+        try {
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                if (!value) continue;
+                total += value.byteLength;
+                if (total > maxBytes) {
+                    await reader.cancel?.().catch(() => {});
+                    return { tooLarge: true, buffer: null };
+                }
+                chunks.push(value);
+            }
+        } finally {
+            reader.releaseLock?.();
+        }
+        const merged = new Uint8Array(total);
+        let offset = 0;
+        for (const chunk of chunks) {
+            merged.set(chunk, offset);
+            offset += chunk.byteLength;
+        }
+        return { tooLarge: false, buffer: merged.buffer };
+    };
+
     const handleFetchImageDataUrl = async (payload, sender) => {
         const url = String(payload?.url ?? '').trim();
         if (!url) {
@@ -246,30 +289,93 @@
             return { ok: false, error: 'Unsupported image url' };
         }
 
-        const credentials = target.protocol !== 'data:' && isSameOriginAsSender(target, sender) ? 'include' : 'omit';
+        const ocrApi = ext.background.ocrApi;
+        if (target.protocol === 'data:') {
+            const meta = url.slice('data:'.length).split(',')[0];
+            if (!isAllowedImageMime(meta)) {
+                return { ok: false, error: 'Unsupported image url' };
+            }
+        } else if (typeof ocrApi?.isAllowedImageUrl !== 'function' || !ocrApi.isAllowedImageUrl(url)) {
+            return { ok: false, error: 'Unsupported image url' };
+        }
+
+        let currentUrl = url;
+        let currentTarget = target;
         let response;
-        try {
-            response = await fetch(url, { credentials, cache: 'force-cache' });
-        } catch {
-            response = await fetch(url, { credentials: 'omit', cache: 'force-cache' });
+        for (let hop = 0; hop <= MAX_IMAGE_REDIRECTS; hop += 1) {
+            const credentials =
+                currentTarget.protocol !== 'data:' && isSameOriginAsSender(currentTarget, sender) ? 'include' : 'omit';
+            const fetchOptions = { credentials, cache: 'force-cache', redirect: 'manual' };
+            try {
+                response = await fetch(currentUrl, fetchOptions);
+            } catch {
+                response = await fetch(currentUrl, { credentials: 'omit', cache: 'force-cache', redirect: 'manual' });
+            }
+            if (currentTarget.protocol !== 'data:' && response.status >= 300 && response.status < 400) {
+                const location = response.headers?.get?.('location');
+                if (!location || hop === MAX_IMAGE_REDIRECTS) {
+                    return { ok: false, error: 'Image redirect blocked' };
+                }
+                const nextUrl = (() => {
+                    try {
+                        return new URL(location, currentUrl).toString();
+                    } catch {
+                        return '';
+                    }
+                })();
+                const nextTarget = parseUrl(nextUrl);
+                if (
+                    !nextTarget ||
+                    (nextTarget.protocol !== 'http:' && nextTarget.protocol !== 'https:') ||
+                    (typeof ocrApi?.isAllowedImageUrl !== 'function' || !ocrApi.isAllowedImageUrl(nextUrl))
+                ) {
+                    return { ok: false, error: 'Unsupported image url' };
+                }
+                currentUrl = nextUrl;
+                currentTarget = nextTarget;
+                continue;
+            }
+            if (response.type === 'opaqueredirect') {
+                return { ok: false, error: 'Image redirect blocked' };
+            }
+            break;
         }
         if (!response.ok) {
             return { ok: false, error: `Image request failed: ${response.status}` };
+        }
+        if (currentTarget.protocol !== 'data:' && response.url && (typeof ocrApi?.isAllowedImageUrl !== 'function' || !ocrApi.isAllowedImageUrl(response.url))) {
+            return { ok: false, error: 'Unsupported image url' };
         }
         const declaredLength = Number(response.headers?.get?.('content-length') || 0);
         if (declaredLength > MAX_IMAGE_BYTES) {
             return { ok: false, error: 'Image too large' };
         }
+        const headerMime = normalizeMimeType(response.headers?.get?.('content-type'));
+        if (headerMime && !isAllowedImageMime(headerMime)) {
+            return { ok: false, error: 'Response is not an image' };
+        }
+
+        if (typeof response.body?.getReader === 'function') {
+            if (!isAllowedImageMime(headerMime)) {
+                return { ok: false, error: 'Response is not an image' };
+            }
+            const { tooLarge, buffer } = await readImageStream(response.body, MAX_IMAGE_BYTES);
+            if (tooLarge) {
+                return { ok: false, error: 'Image too large' };
+            }
+            return { ok: true, dataUrl: `data:${headerMime};base64,${arrayBufferToBase64(buffer)}` };
+        }
 
         const blob = await response.blob();
-        if (!blob.type.startsWith('image/')) {
+        const blobMime = normalizeMimeType(blob.type);
+        if (!isAllowedImageMime(blobMime)) {
             return { ok: false, error: 'Response is not an image' };
         }
         if (blob.size > MAX_IMAGE_BYTES) {
             return { ok: false, error: 'Image too large' };
         }
 
-        const dataUrl = `data:${blob.type};base64,${arrayBufferToBase64(await blob.arrayBuffer())}`;
+        const dataUrl = `data:${blobMime};base64,${arrayBufferToBase64(await blob.arrayBuffer())}`;
         return { ok: true, dataUrl };
     };
 
@@ -287,7 +393,10 @@
         return { ok: true, url };
     };
 
-    const handlePerformOcr = async (payload) => {
+    const handlePerformOcr = async (payload, sender) => {
+        if (!isTopFrameSender(sender)) {
+            return { ok: false, error: 'Only the top frame can run OCR' };
+        }
         const imageUrl = String(payload?.imageUrl ?? '').trim();
         if (!imageUrl) {
             return { ok: false, error: 'Missing imageUrl' };
@@ -295,7 +404,12 @@
         // Service worker có <all_urls>: nhận URL ảnh tuỳ ý từ trang là blind SSRF vào mạng nội bộ
         // (127.0.0.1, 169.254.169.254, router LAN…). Chặn trước khi tải byte nào.
         const ocrApi = ext.background.ocrApi;
-        if (ocrApi?.isAllowedImageUrl && !ocrApi.isAllowedImageUrl(imageUrl)) {
+        if (typeof ocrApi?.isAllowedImageUrl !== 'function') {
+            // Fail closed when the SSRF guard is unavailable; data: URLs keep prior handling.
+            if (parseUrl(imageUrl)?.protocol !== 'data:') {
+                return { ok: false, error: 'Unsupported image url' };
+            }
+        } else if (!ocrApi.isAllowedImageUrl(imageUrl)) {
             return { ok: false, error: 'Unsupported image url' };
         }
 
@@ -308,7 +422,25 @@
     // frame each key belongs to is learned from its own sends, and an unknown key is broadcast to the
     // tab (every frame drops what is not addressed to it), so a restarted worker keeps working.
     const FVP_FRAME_KEY_PATTERN = /^[0-9a-f]{32}$/;
+    const FVP_MAX_ENTRIES = 500;
+    const FVP_MAX_KEYS_PER_FRAME = 16;
     const fvpFrameIds = new Map();
+
+    const evictOldestForFrame = (tabPrefix, frameId) => {
+        let count = 0;
+        let oldestKey = '';
+        for (const [key, ownerFrameId] of fvpFrameIds) {
+            if (ownerFrameId === frameId && key.startsWith(tabPrefix)) {
+                if (!oldestKey) oldestKey = key;
+                count += 1;
+            }
+        }
+        if (count >= FVP_MAX_KEYS_PER_FRAME && oldestKey) {
+            fvpFrameIds.delete(oldestKey);
+            return true;
+        }
+        return false;
+    };
 
     const handleFvpRelay = (payload, sender) => {
         const tabId = sender.tab?.id;
@@ -323,8 +455,18 @@
             return { ok: false, error: 'Invalid relay message' };
         }
         if (typeof sender.frameId === 'number') {
-            if (fvpFrameIds.size > 500) fvpFrameIds.clear();
-            fvpFrameIds.set(`${tabId}:${from}`, sender.frameId);
+            const tabPrefix = `${tabId}:`;
+            const fromKey = `${tabPrefix}${from}`;
+            const existingFrameId = fvpFrameIds.get(fromKey);
+            if (existingFrameId !== undefined && existingFrameId !== sender.frameId) {
+                return { ok: false, error: 'Frame key already owned by another frame' };
+            }
+            if (existingFrameId !== undefined) {
+                fvpFrameIds.delete(fromKey);
+            } else if (!evictOldestForFrame(tabPrefix, sender.frameId) && fvpFrameIds.size >= FVP_MAX_ENTRIES) {
+                fvpFrameIds.delete(fvpFrameIds.keys().next().value);
+            }
+            fvpFrameIds.set(fromKey, sender.frameId);
         }
         const frameId = fvpFrameIds.get(`${tabId}:${to}`);
         const message = { type: 'gesture-ext/fvp-relay-deliver', to, from, data };

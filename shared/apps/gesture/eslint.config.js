@@ -6,7 +6,6 @@ module.exports = [
     {
         ignores: [
             // Kit copies (symlinks before; ESLint never traversed them). Kept out of lint scope.
-            'shared/**',
             'dist/**',
             'node_modules/**',
             'offscreen/bergamot-translator-worker.js',

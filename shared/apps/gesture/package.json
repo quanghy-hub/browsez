@@ -1,6 +1,6 @@
 {
   "name": "gesture-extension",
-  "version": "1.6.1",
+  "version": "1.6.12",
   "description": "Forum layout plus desktop and mobile gestures for Chromium and Kiwi Browser.",
   "main": "background/service-worker.js",
   "scripts": {
@@ -10,7 +10,7 @@
     "test": "node tests/run.js",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
-    "typecheck": "tsc -p jsconfig.json --noEmit",
+    "typecheck": "tsc -p jsconfig.json --noEmit && tsc -p jsconfig.shared.json --noEmit",
     "format": "prettier --write ."
   },
   "keywords": [

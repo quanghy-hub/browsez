@@ -3,11 +3,11 @@
     const utils = ext.background.translateUtils;
 
     const buildMyMemoryEndpoint = (endpoint) => {
-        return endpoint || 'https://api.mymemory.translated.net/get';
+        return utils.resolveProviderEndpoint(endpoint, 'https://api.mymemory.translated.net/get');
     };
 
     const buildDeepLEndpoint = (endpoint) => {
-        return endpoint || 'https://api-free.deepl.com/v2/translate';
+        return utils.resolveProviderEndpoint(endpoint, 'https://api-free.deepl.com/v2/translate');
     };
 
     const translateWithMyMemoryChunk = async (text, sourceLanguage, targetLanguage, providerSettings, signal) => {

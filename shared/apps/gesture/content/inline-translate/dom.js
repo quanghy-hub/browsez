@@ -5,7 +5,7 @@
     const detector = inlineTranslate.textBlockDetector;
     const selectionPanel = inlineTranslate.editableSelectionPanel;
 
-    const { getTextKey, isClippedContainer } = detector;
+    const { isClippedContainer } = detector;
 
     const STYLE_ID = 'gesture-inline-translate-style';
     const BOX_SELECTOR = '.gesture-inline-translate-box';
@@ -128,6 +128,10 @@
         style.id = STYLE_ID;
         style.textContent = buildStyleText();
         (document.head || document.documentElement).appendChild(style);
+    };
+
+    const removeStyles = () => {
+        document.getElementById(STYLE_ID)?.remove?.();
     };
 
     const setAppearance = (settings) => {
@@ -292,6 +296,10 @@
     const ERROR_BOX_LINGER_MS = 5000;
 
     const removeTranslationBox = (box) => {
+        if (box?.__gestureErrorTimer) {
+            window.clearTimeout(box.__gestureErrorTimer);
+            box.__gestureErrorTimer = 0;
+        }
         box?.remove();
         if (orphanObserver && !getBoxes().length) stopOrphanObserver();
     };
@@ -307,6 +315,7 @@
         hasMeaningfulText: detector.hasMeaningfulText,
         getTextKey: detector.getTextKey,
         ensureStyles,
+        removeStyles,
         setAppearance,
         watchOrphanBoxes,
         // A box in its loading state; the result or error is filled in by setTranslationBox*.
@@ -314,7 +323,9 @@
             ensureStyles();
             const wrapper = document.createElement('div');
             wrapper.className = 'gesture-inline-translate-box';
-            wrapper.dataset.textKey = textKey ? getTextKey(textKey) : '';
+            wrapper.dataset.owner = 'inline-translate';
+            wrapper.setAttribute?.('data-owner', 'inline-translate');
+            wrapper.dataset.textKey = textKey ? String(textKey) : '';
             wrapper.title = 'Nhấn để đóng bản dịch';
             wrapper.setAttribute('role', 'button');
             wrapper.setAttribute('aria-label', 'Đóng bản dịch');
@@ -362,6 +373,10 @@
             return wrapper;
         },
         setTranslationBoxResult(box, text) {
+            if (box.__gestureErrorTimer) {
+                window.clearTimeout(box.__gestureErrorTimer);
+                box.__gestureErrorTimer = 0;
+            }
             const content = box.firstElementChild;
             content.classList.remove('is-error');
             content.textContent = text;
@@ -370,13 +385,25 @@
             const content = box.firstElementChild;
             content.classList.add('is-error');
             content.style.fontSize = '';
+            content.style.lineHeight = '';
             content.textContent = `⚠ ${String(message || 'Lỗi dịch tạm thời').slice(0, 120)}`;
-            window.setTimeout(() => removeTranslationBox(box), ERROR_BOX_LINGER_MS);
+            if (box.__gestureErrorTimer) {
+                window.clearTimeout(box.__gestureErrorTimer);
+            }
+            box.__gestureErrorTimer = window.setTimeout(() => {
+                box.__gestureErrorTimer = 0;
+                removeTranslationBox(box);
+            }, ERROR_BOX_LINGER_MS);
         },
         removeTranslationBox,
         removeAllTranslationBoxes() {
-            getBoxes().forEach((box) => box.remove());
-            stopOrphanObserver();
+            for (const box of getBoxes()) {
+                const owner = box.dataset?.owner ?? box.getAttribute?.('data-owner');
+                if (owner !== 'quick-search') {
+                    removeTranslationBox(box);
+                }
+            }
+            if (!getBoxes().length) stopOrphanObserver();
         },
         insertTranslationBox(node, box) {
             const anchor = getSafeTranslationAnchor(node);
@@ -392,7 +419,7 @@
             const direct = findTranslationBox(node);
             if (direct) return direct;
             if (!textKey) return null;
-            for (const box of document.querySelectorAll(`${BOX_SELECTOR}[data-text-key="${CSS.escape(getTextKey(textKey))}"]`)) {
+            for (const box of document.querySelectorAll(`${BOX_SELECTOR}[data-text-key="${CSS.escape(String(textKey))}"]`)) {
                 const sourceNode = box.__gestureSourceNode;
                 if (!(sourceNode instanceof Node) || !(node instanceof Node)) continue;
                 if (sourceNode === node || sourceNode.contains(node) || node.contains(sourceNode)) {
@@ -406,6 +433,7 @@
         showEditableSelectionResult: selectionPanel.showEditableSelectionResult.bind(selectionPanel),
         showEditableSelectionError: selectionPanel.showEditableSelectionError.bind(selectionPanel),
         hideEditableSelectionPanel: selectionPanel.hideEditableSelectionPanel.bind(selectionPanel),
+        destroyEditableSelectionPanel: selectionPanel.destroyEditableSelectionPanel?.bind(selectionPanel),
         isEventInsideEditableSelectionPanel: selectionPanel.isEventInsideEditableSelectionPanel.bind(selectionPanel),
         hitTestTextBlock: detector.hitTestTextBlock,
         isInVideoZone: detector.isInVideoZone

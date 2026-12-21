@@ -7,6 +7,7 @@
 
         let regionModeActive = false;
         let regionDragging = false;
+        let activePointerId = null;
         let regionStart = null;
         let regionOverlay = null;
         let regionShade = null;
@@ -20,9 +21,37 @@
 
         const canUseRegionScreenshot = () => window.top === window;
 
+        const PAINT_WAIT_TIMEOUT_MS = 120;
         const waitForNextPaint = () =>
             new Promise((resolve) => {
-                requestAnimationFrame(() => requestAnimationFrame(resolve));
+                let settled = false;
+                let timer = 0;
+                let raf1 = 0;
+                let raf2 = 0;
+                const done = () => {
+                    if (settled) return;
+                    settled = true;
+                    if (timer && typeof clearTimeout === 'function') clearTimeout(timer);
+                    if (typeof cancelAnimationFrame === 'function') {
+                        if (raf1) cancelAnimationFrame(raf1);
+                        if (raf2) cancelAnimationFrame(raf2);
+                    }
+                    resolve();
+                };
+                if (typeof setTimeout === 'function') {
+                    timer = setTimeout(done, PAINT_WAIT_TIMEOUT_MS);
+                }
+                if (typeof requestAnimationFrame === 'function') {
+                    raf1 = requestAnimationFrame(() => {
+                        raf1 = 0;
+                        raf2 = requestAnimationFrame(() => {
+                            raf2 = 0;
+                            done();
+                        });
+                    });
+                } else {
+                    done();
+                }
             });
 
         // Mọi floating root của extension (không chỉ trigger chụp của module này): hiện trong lúc
@@ -112,6 +141,7 @@
             regionHint = null;
             regionModeActive = false;
             regionDragging = false;
+            activePointerId = null;
             regionStart = null;
             regionCompleteHandler = null;
             regionCancelHandler = null;
@@ -137,7 +167,7 @@
             const hiddenFloatingUi = hideOtherFloatingUi();
             try {
                 ctx.suspendFloatingOverlays?.();
-                if (isStale()) return;
+                if (isStale() || !window.innerWidth || !window.innerHeight) return;
                 await waitForNextPaint();
                 if (isStale()) return;
                 const response = await ext.shared.tabActions.captureVisibleTab();
@@ -148,12 +178,15 @@
 
                 const image = await createImageFromUrl(response.url);
                 if (isStale()) return;
+                if (!window.innerWidth || !window.innerHeight || !image.naturalWidth || !image.naturalHeight) {
+                    return;
+                }
                 const scaleX = image.naturalWidth / window.innerWidth;
                 const scaleY = image.naturalHeight / window.innerHeight;
-                const sx = Math.round(region.left * scaleX);
-                const sy = Math.round(region.top * scaleY);
-                const sw = Math.max(1, Math.round(region.width * scaleX));
-                const sh = Math.max(1, Math.round(region.height * scaleY));
+                const sx = Math.min(image.naturalWidth - 1, Math.max(0, Math.round(region.left * scaleX)));
+                const sy = Math.min(image.naturalHeight - 1, Math.max(0, Math.round(region.top * scaleY)));
+                const sw = Math.min(image.naturalWidth - sx, Math.max(1, Math.round(region.width * scaleX)));
+                const sh = Math.min(image.naturalHeight - sy, Math.max(1, Math.round(region.height * scaleY)));
 
                 const canvas = document.createElement('canvas');
                 canvas.width = sw;
@@ -232,12 +265,13 @@
         };
 
         const onRegionPointerDown = (event) => {
-            if (event.button !== 0) {
+            if (event.button !== 0 || regionDragging) {
                 return;
             }
             event.preventDefault();
             event.stopPropagation();
             regionDragging = true;
+            activePointerId = event.pointerId ?? null;
             regionStart = { x: event.clientX, y: event.clientY };
             regionHint?.remove();
             regionHint = null;
@@ -249,6 +283,9 @@
             if (!regionDragging || !regionStart) {
                 return;
             }
+            if (activePointerId !== null && event.pointerId !== undefined && event.pointerId !== activePointerId) {
+                return;
+            }
             event.preventDefault();
             event.stopPropagation();
             updateRegionBox(normalizeRegion(regionStart, { x: event.clientX, y: event.clientY }));
@@ -256,6 +293,9 @@
 
         const onRegionPointerUp = (event) => {
             if (!regionDragging || !regionStart || event.button !== 0) {
+                return;
+            }
+            if (activePointerId !== null && event.pointerId !== undefined && event.pointerId !== activePointerId) {
                 return;
             }
             event.preventDefault();
@@ -267,6 +307,9 @@
         };
 
         const onRegionPointerCancel = (event) => {
+            if (activePointerId !== null && event.pointerId !== undefined && event.pointerId !== activePointerId) {
+                return;
+            }
             event.preventDefault();
             event.stopPropagation();
             cancelRegionMode();

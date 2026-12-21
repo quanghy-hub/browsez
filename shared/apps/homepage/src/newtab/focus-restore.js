@@ -46,6 +46,9 @@ export function describeFocus(element) {
 /**
  * Focuses the replacement described by describeFocus once the DOM is updated.
  * Silent when the target is gone (the item was deleted, the group removed).
+ *
+ * @param {{ selector: string } | null | undefined} target
+ * @param {{ root?: any, schedule?: (task: () => void) => void }} [options]
  */
 export function restoreFocus(
   target,

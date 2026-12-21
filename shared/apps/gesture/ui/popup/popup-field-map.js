@@ -67,7 +67,7 @@
             elementId: 'api-translate-fallback-enabled',
             configPath: 'apiServices.translate.fallbackEnabled',
             type: 'checkbox',
-            fallback: false
+            fallback: true
         },
         {
             elementId: 'api-translate-fallback-provider',
@@ -123,10 +123,16 @@
         if (field.type === 'checkbox') {
             return field.fallback ? raw !== false : !!raw;
         }
-        if (field.configPath === 'videoFloating.throttle') {
-            return raw ?? field.fallback;
+        if (field.type === 'number') {
+            if (raw === undefined || raw === null || raw === '' || !Number.isFinite(Number(raw))) {
+                return field.fallback;
+            }
+            return raw;
         }
-        return raw || field.fallback;
+        if (raw === undefined || raw === null || raw === '') {
+            return field.fallback;
+        }
+        return raw;
     };
 
     /**

@@ -8,8 +8,10 @@
 
         let triggerRef = null;
         let removeDragBinding = () => {};
-        let suppressed = false;
+        let suppressCount = 0;
+        let userDragged = false;
         let destroyed = false;
+        const isSuppressed = () => suppressCount > 0;
         let moveFrameId = 0;
         let pendingMove = null;
         // Title suy từ CONFIG một lần để đổi phím tắt không làm lệch nhãn.
@@ -45,6 +47,7 @@
                 }),
                 onMove: ({ event, deltaX, deltaY, origin }) => {
                     floating.stopFloatingEvent(event);
+                    userDragged = true;
                     // Coalesce clamp+setPosition: chỉ áp dụng di chuyển mới nhất, tối đa một lần/frame.
                     pendingMove = { deltaX, deltaY, origin };
                     if (moveFrameId) return;
@@ -77,7 +80,7 @@
                 onClick: ({ event }) => {
                     floating.stopFloatingEvent(event);
                     syncTrigger();
-                    if (destroyed || suppressed || !ctx.isFeatureEnabled()) {
+                    if (destroyed || isSuppressed() || !ctx.isFeatureEnabled()) {
                         return;
                     }
                     captureVideo.captureActiveVideo();
@@ -92,16 +95,22 @@
                 true
             );
 
-            posStorage.load().then(({ left, top }) => {
-                const pos = floating.clampFixedPosition({
-                    left,
-                    top,
-                    width: CONFIG.triggerSize,
-                    height: CONFIG.triggerSize,
-                    margin: CONFIG.triggerMargin
-                });
-                triggerRef?.setPosition(pos.left, pos.top);
-            });
+            posStorage
+                .load()
+                .then(({ left, top }) => {
+                    if (destroyed || userDragged || !triggerRef) {
+                        return;
+                    }
+                    const pos = floating.clampFixedPosition({
+                        left,
+                        top,
+                        width: CONFIG.triggerSize,
+                        height: CONFIG.triggerSize,
+                        margin: CONFIG.triggerMargin
+                    });
+                    triggerRef.setPosition(pos.left, pos.top);
+                })
+                .catch(() => {});
 
             return triggerRef;
         };
@@ -110,7 +119,7 @@
             if (destroyed) return;
             const hasVideo = !!captureVideo.findActiveVideo();
             // Chỉ tạo DOM nút khi thực sự cần hiển thị: disabled/không video/suppressed không tạo.
-            if (!suppressed && ctx.isFeatureEnabled() && hasVideo) {
+            if (!isSuppressed() && ctx.isFeatureEnabled() && hasVideo) {
                 ensureTrigger()?.show('inline-flex');
             } else {
                 triggerRef?.hide();
@@ -119,12 +128,15 @@
 
         const setSuppressed = (value) => {
             if (destroyed) return;
-            const next = !!value;
-            if (suppressed === next) {
-                return;
+            const wasSuppressed = isSuppressed();
+            if (value) {
+                suppressCount += 1;
+            } else if (suppressCount > 0) {
+                suppressCount -= 1;
             }
-            suppressed = next;
-            syncTrigger();
+            if (wasSuppressed !== isSuppressed()) {
+                syncTrigger();
+            }
         };
 
         const destroy = () => {

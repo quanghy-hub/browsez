@@ -111,6 +111,32 @@ body {
     white-space: nowrap;
 }
 
+.panel-toggle {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    letter-spacing: inherit;
+    text-transform: inherit;
+    text-align: left;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.panel-toggle > span {
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 .card-title-actions {
     position: relative;
     display: inline-flex;
@@ -137,6 +163,7 @@ body {
     color: var(--popup-text-secondary, var(--text-muted));
     cursor: grab;
     line-height: 1;
+    touch-action: none;
 }
 
 .drag-handle::before {
@@ -466,7 +493,8 @@ button.secondary {
 }
 
 button.secondary:hover {
-    background: rgba(255, 255, 255, 0.14);
+    background: var(--border);
+    border-color: var(--border-strong);
 }
 
 .provider-picker {
@@ -542,6 +570,17 @@ button.secondary:hover {
 [data-tap] {
     min-width: 0;
     min-height: 0;
+}
+
+.save-status {
+    margin: 0;
+    color: var(--danger);
+    font-size: var(--text-sm);
+    line-height: 1.35;
+}
+
+.save-status[hidden] {
+    display: none;
 }
 
 .permission-warning-card {

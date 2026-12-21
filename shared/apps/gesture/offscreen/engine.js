@@ -64,6 +64,8 @@
         return store.prepareAligned(buffer, Module, alignment);
     }
 
+    const MAX_TRANSLATE_TEXT_LENGTH = 50000;
+
     function initRuntime() {
         if (runtimeReady) {
             return runtimeReady;
@@ -81,15 +83,19 @@
             // Nạp glue emscripten sau khi Module đã được định nghĩa; glue sẽ
             // instantiate wasmBinary và gọi onRuntimeInitialized khi sẵn sàng.
             await new Promise((resolve, reject) => {
-                const timeout = setTimeout(() => reject(new Error('WASM init timeout')), 30000);
+                const script = document.createElement('script');
+                script.src = 'bergamot-translator-worker.js';
+                const timeout = setTimeout(() => {
+                    script.remove?.();
+                    reject(new Error('WASM init timeout'));
+                }, 30000);
                 self.Module.onRuntimeInitialized = () => {
                     clearTimeout(timeout);
                     resolve();
                 };
-                const script = document.createElement('script');
-                script.src = 'bergamot-translator-worker.js';
                 script.onerror = () => {
                     clearTimeout(timeout);
+                    script.remove?.();
                     reject(new Error('Nạp bergamot glue thất bại'));
                 };
                 document.head.appendChild(script);
@@ -101,6 +107,14 @@
         });
         return runtimeReady;
     }
+
+    const deleteWasmObject = (obj) => {
+        try {
+            obj?.delete?.();
+        } catch {
+            // Bỏ qua lỗi giải phóng WASM khi dọn dẹp để giữ nguyên lỗi gốc.
+        }
+    };
 
     async function loadModel(pairKey) {
         if (translationModels.has(pairKey)) {
@@ -120,13 +134,26 @@
             if (!modelBytes || !lexBuf || !vocabBuf) {
                 throw new Error(`Thiếu model ${pairKey} trong IndexedDB`);
             }
-            const alignedModel = prepareAlignedMemory(modelBytes, 256);
-            const alignedShortlist = prepareAlignedMemory(lexBuf, 64);
-            const alignedVocabs = new Module.AlignedMemoryList();
-            alignedVocabs.push_back(prepareAlignedMemory(vocabBuf, 64));
-            const model = new Module.TranslationModel(MODEL_CONFIG, alignedModel, alignedShortlist, alignedVocabs, null);
-            translationModels.set(pairKey, model);
-            return model;
+            let alignedModel = null;
+            let alignedShortlist = null;
+            let alignedVocab = null;
+            let alignedVocabs = null;
+            try {
+                alignedModel = prepareAlignedMemory(modelBytes, 256);
+                alignedShortlist = prepareAlignedMemory(lexBuf, 64);
+                alignedVocab = prepareAlignedMemory(vocabBuf, 64);
+                alignedVocabs = new Module.AlignedMemoryList();
+                alignedVocabs.push_back(alignedVocab);
+                const model = new Module.TranslationModel(MODEL_CONFIG, alignedModel, alignedShortlist, alignedVocabs, null);
+                translationModels.set(pairKey, model);
+                return model;
+            } catch (error) {
+                deleteWasmObject(alignedVocabs);
+                deleteWasmObject(alignedVocab);
+                deleteWasmObject(alignedShortlist);
+                deleteWasmObject(alignedModel);
+                throw error;
+            }
         })().catch((error) => {
             loadPromises.delete(pairKey);
             throw error;
@@ -176,8 +203,17 @@
                     return;
                 }
                 if (action === 'translate') {
+                    const rawText = message.payload?.text ?? message.text;
+                    if (typeof rawText !== 'string') {
+                        sendResponse({ ok: false, error: 'Nội dung dịch không hợp lệ' });
+                        return;
+                    }
+                    if (rawText.length > MAX_TRANSLATE_TEXT_LENGTH) {
+                        sendResponse({ ok: false, error: 'Nội dung dịch quá dài' });
+                        return;
+                    }
                     await loadModel(pairKey);
-                    const text = translateOnce(pairKey, message.payload?.text ?? message.text);
+                    const text = translateOnce(pairKey, rawText);
                     sendResponse({ ok: true, text });
                     return;
                 }

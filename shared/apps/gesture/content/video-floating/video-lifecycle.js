@@ -30,13 +30,9 @@
                 return;
             }
             applyBoxLayout(loadLayout());
-            ensureLayoutReady()
-                .then((layout) => {
-                    if (layout && isFloatingShellOpen() && isCurrent()) applyBoxLayout(layout);
-                })
-                .catch(() => {
-                    if (isFloatingShellOpen() && isCurrent()) applyBoxLayout(loadLayout());
-                });
+            ensureLayoutReady().then((layout) => {
+                if (layout && isFloatingShellOpen() && isCurrent()) applyBoxLayout(layout);
+            });
         };
 
         const applyTransform = () => {
@@ -101,9 +97,6 @@
             });
         };
 
-        // Only destroy the page-world HLS instance on restore if this session attached one.
-        let sessionAttachedHls = false;
-
         // Listeners, not on* properties: the page keeps its own onplay/onended handlers.
         let unbindCurrentVideo = () => {};
         const bindCurrentVideo = (video, onEnded) => {
@@ -145,11 +138,6 @@
 
         const activateCurrentVideo = (video, onEnded) => {
             if (!video) return;
-            if (!isFeatureEnabled()) {
-                ctx.curVid = video;
-                restore();
-                return;
-            }
             ctx.curVid = video;
             ctx.zoomIdx = 0;
             ctx.rotationAngle = 0;
@@ -173,7 +161,6 @@
                                 type: 'fvp-page-attach-hls',
                                 url: new URL(candidate, location.href).href
                             });
-                            sessionAttachedHls = true;
                         } catch {
                             /* ignore */
                         }
@@ -208,13 +195,8 @@
             ctx.state.isSeeking = false;
             ctx.state.seekDragActive = false;
 
-            // page-api keeps its own handle on the HLS instance it attached, whichever video it is on now;
-            // only destroy it when this session attached one (posting unconditionally would kill an
-            // unrelated page HLS player on non-HLS sites).
-            if (sessionAttachedHls) {
-                sessionAttachedHls = false;
-                videoFloating.core.utils.postToPageWorld({ type: 'fvp-page-destroy-hls' });
-            }
+            // page-api keeps its own handle on the HLS instance it attached, whichever video it is on now.
+            videoFloating.core.utils.postToPageWorld({ type: 'fvp-page-destroy-hls' });
 
             if (ctx.floatedIframe) {
                 restoreFloatedIframe?.({ clearRefs: true });
@@ -276,6 +258,7 @@
             showFloatingShell,
             applyTransform,
             stopProgressLoop,
+            startProgressLoop,
             clearWrapper,
             activateCurrentVideo,
             unbindCurrentVideo: () => unbindCurrentVideo(),

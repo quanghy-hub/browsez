@@ -95,6 +95,12 @@ module.exports = async ({ runTest, assert }) => {
             desktopPager: { ensurePagerStyles() {} },
             stateManagers: { createLongPressManager: () => ({ cancelLongPress() {} }) }
         };
+        let now = 100000;
+        sandbox.Date = class extends Date {
+            static now() {
+                return now;
+            }
+        };
         load(sandbox, 'content/gestures/desktop.js');
         ext.gestures.createDesktopController({
             getConfig: () => ({
@@ -109,6 +115,8 @@ module.exports = async ({ runTest, assert }) => {
                 }
             })
         });
+        // Advance past desktop.js's 1000ms post-load contextmenu guard.
+        now += 1100;
         const contextMenu = (pointerType) => ({
             pointerType,
             target: sandbox.document.body,

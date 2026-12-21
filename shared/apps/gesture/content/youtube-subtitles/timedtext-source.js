@@ -89,21 +89,26 @@
     ];
 
     const getVideoId = (video) => {
-        const candidates = [
-            video?.dataset?.videoId,
-            video?.getAttribute?.('data-video-id'),
-            new URL(globalThis.location?.href || 'https://www.youtube.com/', 'https://www.youtube.com/').searchParams.get('v')
-        ];
+        let urlVideoId;
+        try {
+            urlVideoId =
+                new URL(globalThis.location?.href || 'https://www.youtube.com/', 'https://www.youtube.com/').searchParams.get('v') || '';
+        } catch {
+            urlVideoId = '';
+        }
+        const candidates = [urlVideoId, video?.dataset?.videoId, video?.getAttribute?.('data-video-id')];
         return candidates.map((value) => String(value || '').trim()).find(Boolean) || '';
     };
 
     const readTimedTextUrl = (rawUrl) => {
         try {
             const url = new URL(rawUrl, globalThis.location?.href || 'https://www.youtube.com/');
-            // Chỉ hostname youtube.com (hoặc subdomain) + đúng pathname /api/timedtext mới được
-            // ghi nhận/fetch credentialed: substring '/api/timedtext' ở host/path khác là giả mạo.
+            // Chỉ https + hostname youtube.com (hoặc subdomain) + đúng pathname /api/timedtext mới được
+            // ghi nhận/fetch credentialed: http:// hoặc host/path giả mạo bị loại bỏ.
             const hostname = url.hostname.toLowerCase();
-            if (!(hostname === 'youtube.com' || hostname.endsWith('.youtube.com')) || url.pathname !== '/api/timedtext') return null;
+            if (url.protocol !== 'https:' || !(hostname === 'youtube.com' || hostname.endsWith('.youtube.com')) || url.pathname !== '/api/timedtext') {
+                return null;
+            }
             const params = url.searchParams;
             return {
                 videoId: String(params.get('v') || '').trim(),
@@ -114,6 +119,15 @@
             };
         } catch {
             return null;
+        }
+    };
+
+    const isLiveOrSegmentUrl = (rawUrl) => {
+        try {
+            const params = new URL(rawUrl, globalThis.location?.href || 'https://www.youtube.com/').searchParams;
+            return params.get('live') === '1' || params.has('sq') || params.has('seq');
+        } catch {
+            return false;
         }
     };
 
@@ -287,9 +301,11 @@
             if (captured.get(videoId)?.url === urlParts.url) continue;
             const track = { ...urlParts, capturedAt: Date.now() };
             remember(captured, videoId, track);
-            // Đổi track (lang/kind/tlang): bỏ cues của track cũ để không hiển thị hay dịch nhầm ngôn ngữ.
+            // Đổi track (lang/kind/tlang) hoặc segment live mới: bỏ cues cũ để không đóng băng nội dung cũ.
             const cached = cache.get(videoId);
-            if (cached && (cached.sourceKey ?? cached.trackKey) !== trackKeyOf(track)) cache.delete(videoId);
+            const trackChanged = cached && (cached.sourceKey ?? cached.trackKey) !== trackKeyOf(track);
+            const segmentChanged = cached && isLiveOrSegmentUrl(track.url) && cached.url !== toJson3Url(track.url);
+            if (trackChanged || segmentChanged) cache.delete(videoId);
             notifyCaptureChange(videoId, track);
         }
     };
@@ -341,6 +357,11 @@
                 ...(controller ? { signal: controller.signal } : {})
             });
             if (!response?.ok) throw new Error(`timedtext ${response?.status || 'failed'}`);
+            if (typeof response.text === 'function') {
+                const body = await response.text();
+                if (!body || !body.trim()) return [];
+                return parseTimedTextEvents(body);
+            }
             return parseTimedTextEvents(await response.json());
         } finally {
             if (timer && typeof globalThis.clearTimeout === 'function') globalThis.clearTimeout(timer);
@@ -381,7 +402,8 @@
         if (!url) return Promise.resolve(current?.cues || []);
 
         const sourceKey = trackKeyOf(track);
-        if ((current?.sourceKey ?? current?.trackKey) === sourceKey) {
+        const segmentChanged = isLiveOrSegmentUrl(url) && !!current?.url && current.url !== url;
+        if (!segmentChanged && (current?.sourceKey ?? current?.trackKey) === sourceKey) {
             if (current.pending) return current.pending;
             if (!current.failed) {
                 // Thành công nhưng rỗng: chỉ giữ trong EMPTY_RETRY_MS với cùng URL;
@@ -443,8 +465,12 @@
         getCapturedTrack,
         clearCache(videoId) {
             invalidatePendingLoads();
-            if (videoId) cache.delete(videoId);
-            else cache.clear();
+            if (videoId) {
+                cache.delete(videoId);
+            } else {
+                cache.clear();
+                captured.clear();
+            }
         }
     };
 })();

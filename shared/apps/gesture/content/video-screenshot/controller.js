@@ -160,6 +160,7 @@
                 document.removeEventListener('play', queueSyncTrigger, true);
                 window.clearTimeout(syncTimer);
                 trigger.destroy();
+                document.getElementById?.('gesture-video-screenshot-style')?.remove();
             }
         };
     };

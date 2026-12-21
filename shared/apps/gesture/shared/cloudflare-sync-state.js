@@ -72,6 +72,7 @@
 
     const normalizeReadyProfiles = (value, legacyReady, activeProfile) => {
         const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+        /** @type {Record<string, boolean>} */
         const readyProfiles = {};
         PROFILE_IDS.forEach((profileId) => {
             if (source[profileId] === true) {
@@ -99,7 +100,7 @@
         const readyProfiles = normalizeReadyProfiles(result[KEYS.readyProfiles], result[KEYS.ready], profile);
 
         return {
-            workerUrl: normalizeWorkerUrl(result[KEYS.workerUrl] || DEFAULT_WORKER_URL),
+            workerUrl: normalizeWorkerUrl(result[KEYS.workerUrl] || ''),
             apiCode: String(result[KEYS.apiCode] || '').trim(),
             mode: normalizeMode(result[KEYS.mode]),
             ready: readyProfiles[profile] === true,
@@ -197,7 +198,9 @@
 
     const saveBaseConfig = async (profileId, config) => {
         const result = await getLocal([KEYS.baseConfigs]);
-        const bases = result[KEYS.baseConfigs] && typeof result[KEYS.baseConfigs] === 'object' ? result[KEYS.baseConfigs] : {};
+        const bases = /** @type {Record<string, unknown>} */ (
+            result[KEYS.baseConfigs] && typeof result[KEYS.baseConfigs] === 'object' ? result[KEYS.baseConfigs] : {}
+        );
         await setLocal({ [KEYS.baseConfigs]: { ...bases, [normalizeProfileId(profileId)]: config } });
     };
 

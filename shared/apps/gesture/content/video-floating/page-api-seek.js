@@ -1,33 +1,5 @@
     const clampSeekTime = (value, max) => Math.min(Math.max(0, value), Math.max(0, max));
 
-    // The HLS instance this bridge attached (page-api-quality.js, same bundle scope) restarts
-    // after a seek just like the site's own instance; fall back to window.hlsInstance.
-    const resolveSeekHls = () => {
-        try {
-            if (typeof attachedHls !== 'undefined' && attachedHls) return attachedHls;
-        } catch {
-            // attachedHls lives in an earlier section of the bundle and may not be loaded yet.
-        }
-        return window.hlsInstance || null;
-    };
-
-    // The 700ms confirmation is cancellable: a newer seek, unfloat (guard-mode off) or HLS
-    // destroy bumps the generation and clears the timer, so a stale confirmation can never
-    // re-seek media the user has since moved elsewhere.
-    let seekConfirmTimer = null;
-    let seekGeneration = 0;
-    const cancelPendingSeekConfirm = () => {
-        seekGeneration += 1;
-        if (seekConfirmTimer !== null) {
-            try {
-                clearTimeout(seekConfirmTimer);
-            } catch {
-                // The generation check in the callback still invalidates it.
-            }
-            seekConfirmTimer = null;
-        }
-    };
-
     const resolveSeekMedia = () => {
         const art = window.artInstance;
         if (art && art.video) return art.video;
@@ -63,24 +35,20 @@
         if (duration <= 0) return;
         const requested = hasTime ? payload.time : payload.ratio * duration;
         const target = clampSeekTime(requested, duration - 0.15);
+        const hls = window.hlsInstance || null;
         try {
             media.currentTime = target;
         } catch {
             return;
         }
-        cancelPendingSeekConfirm();
-        const generation = seekGeneration;
-        nudgeHls(resolveSeekHls(), target);
-        seekConfirmTimer = setTimeout(() => {
-            if (generation !== seekGeneration) return;
-            seekConfirmTimer = null;
-            if (resolveSeekMedia() !== media) return;
-            if (typeof media.currentTime !== 'number' || Math.abs(media.currentTime - target) <= 1.5) return;
+        nudgeHls(hls, target);
+        setTimeout(() => {
+            if (Math.abs(media.currentTime - target) <= 1.5) return;
             try {
                 media.currentTime = target;
             } catch {
                 return;
             }
-            nudgeHls(resolveSeekHls(), target);
+            nudgeHls(hls, target);
         }, 700);
     };

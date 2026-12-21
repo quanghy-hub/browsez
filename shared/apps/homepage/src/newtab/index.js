@@ -1,4 +1,5 @@
 import { autoTitle, isHttpUrl } from '../shared/utils/link-utils.js';
+import { createBackHistory } from './back-history.js';
 import { getDomRefs } from './dom.js';
 import { bindDragDrop } from './drag-drop.js';
 import { bindEditModeActivation } from './edit-mode.js';
@@ -58,7 +59,7 @@ import { createUndoBar } from './undo-bar.js';
       window.requestIdleCallback(task, { timeout });
       return;
     }
-    window.setTimeout(task, 32);
+    setTimeout(task, 32);
   }
 
   const homeRenderer = createHomeRenderer({
@@ -80,49 +81,14 @@ import { createUndoBar } from './undo-bar.js';
   }
 
   /* ========== ANDROID SYSTEM BACK GESTURE / BUTTON ========== */
-  // Each open overlay (modal, settings, edit mode) owns one history entry, so
-  // the system Back gesture closes the newest overlay instead of leaving the
-  // page. A programmatic close pops its entry with history.back(); the popstate
-  // that pop causes is skipped so it cannot close anything else. Android only:
-  // desktop browsers keep their normal Back behaviour.
-  const USE_BACK_ENTRIES = isAndroid();
-  const backEntries = { modal: false, settings: false, editMode: false };
-  let skippedPopstates = 0;
-
-  function pushBackEntry(kind) {
-    if (!USE_BACK_ENTRIES || backEntries[kind]) return;
-    try {
-      history.pushState({ browsezView: kind }, '');
-      backEntries[kind] = true;
-    } catch (_) {
-      // Not fatal: the overlay still works, Back just will not close it.
-    }
-  }
-
-  function popBackEntry(kind) {
-    if (!backEntries[kind]) return;
-    backEntries[kind] = false;
-    skippedPopstates += 1;
-    history.back();
-  }
-
-  window.addEventListener('popstate', () => {
-    if (skippedPopstates > 0) {
-      skippedPopstates -= 1;
-      return;
-    }
-    // A system Back press consumed the newest entry: close the newest overlay.
-    if (backEntries.modal) {
-      backEntries.modal = false;
-      modalController.closeModal();
-    } else if (backEntries.settings) {
-      backEntries.settings = false;
-      settingsController.close();
-    } else if (backEntries.editMode) {
-      backEntries.editMode = false;
-      exitEditMode();
-    }
+  const backHistory = createBackHistory({
+    enabled: isAndroid(),
+    onCloseModal: () => modalController.closeModal(),
+    onCloseSettings: () => settingsController.close(),
+    onExitEditMode: () => exitEditMode()
   });
+  const pushBackEntry = (kind) => backHistory.push(kind);
+  const popBackEntry = (kind) => backHistory.pop(kind);
 
   const settingsController = createSettingsController({
     applySettings,
@@ -263,7 +229,7 @@ import { createUndoBar } from './undo-bar.js';
   // Alt+Arrow keys move the focused link / group, Delete removes a link.
   function handleEditModeKeys(e) {
     if (!store.isEditMode || modalController.isOpen() || settingsController.isOpen()) return false;
-    const active = document.activeElement;
+    const active = /** @type {any} */ (document.activeElement);
     const delta =
       e.key === 'ArrowLeft' || e.key === 'ArrowUp'
         ? -1
@@ -304,7 +270,8 @@ import { createUndoBar } from './undo-bar.js';
 
   function bindGridInteractions() {
     document.addEventListener('click', (e) => {
-      const deleteBadge = e.target.closest('.link-edit-badge');
+      const target = /** @type {any} */ (e.target);
+      const deleteBadge = target.closest('.link-edit-badge');
       if (deleteBadge && store.isEditMode) {
         e.preventDefault();
         e.stopPropagation();
@@ -313,14 +280,14 @@ import { createUndoBar } from './undo-bar.js';
         return;
       }
 
-      const link = e.target.closest('.link-item');
+      const link = target.closest('.link-item');
       if (link && store.isEditMode) {
         e.preventDefault();
         openLinkEditor(link.dataset.id);
         return;
       }
 
-      const tab = e.target.closest('#group-tabs .tab');
+      const tab = target.closest('#group-tabs .tab');
       if (tab) {
         if (tab.dataset.action === 'add-group') {
           e.preventDefault();
@@ -344,7 +311,7 @@ import { createUndoBar } from './undo-bar.js';
         return;
       }
 
-      const pinnedHeader = e.target.closest('.pinned-group-header');
+      const pinnedHeader = target.closest('.pinned-group-header');
       if (pinnedHeader && store.isEditMode) {
         e.preventDefault();
         openGroupEditor(pinnedHeader.dataset.groupName);
@@ -355,8 +322,9 @@ import { createUndoBar } from './undo-bar.js';
     // Firefox keeps its native context menu on the new tab page.
     if (isFirefox()) return;
     document.addEventListener('contextmenu', (e) => {
-      const groupTarget = e.target.closest('.group-context-target');
-      const linkTarget = e.target.closest('.link-item[data-id]');
+      const target = /** @type {any} */ (e.target);
+      const groupTarget = target.closest('.group-context-target');
+      const linkTarget = target.closest('.link-item[data-id]');
       if (!groupTarget && !linkTarget) return;
 
       e.preventDefault();
@@ -413,7 +381,7 @@ import { createUndoBar } from './undo-bar.js';
 
   /* ========== KEYBOARD ========== */
   document.addEventListener('keydown', (e) => {
-    const activeEl = document.activeElement;
+    const activeEl = /** @type {any} */ (document.activeElement);
     const isInput =
       activeEl &&
       (activeEl.tagName === 'INPUT' ||

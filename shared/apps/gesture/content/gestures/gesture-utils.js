@@ -78,7 +78,18 @@
     // vài ms). 300ms đủ an toàn mà không nuốt click thật nếu người dùng thao tác tiếp.
     const SUPPRESS_MS = 300;
 
+    const isHttpUrl = (url) => {
+        if (typeof url !== 'string' || !url.trim()) return false;
+        try {
+            const protocol = new URL(url, location.href).protocol;
+            return protocol === 'http:' || protocol === 'https:';
+        } catch {
+            return false;
+        }
+    };
+
     const openTab = async (url, mode, context, suppress) => {
+        if (!isHttpUrl(url)) return;
         // Suppress BEFORE the await so a slow/rejected open cannot leak the browser's
         // synthetic click to the page; suppress again afterwards to cover the whole window.
         suppress(SUPPRESS_MS);
@@ -90,7 +101,7 @@
         }
         if (!response?.ok) {
             try {
-                window.open(url, '_blank', mode === 'fg' ? '' : 'noopener');
+                window.open(url, '_blank', 'noopener');
             } catch {
                 // Trình duyệt chặn popup: bỏ qua — suppress phía trên đã chặn click rò.
             }

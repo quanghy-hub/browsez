@@ -170,6 +170,9 @@
 
         const onKeyDown = (event) => {
             if (event.key === 'Escape') {
+                if (!hasVisibleBubble()) {
+                    return;
+                }
                 sessionManager.hideAllBubbles();
                 const target = lastFocusedElement;
                 lastFocusedElement = null;
@@ -217,6 +220,9 @@
                 return;
             }
             const point = touch.getPrimaryPoint(event);
+            if (!point) {
+                return;
+            }
             const image = imageSessionApi.getImageElement(event.target);
             sessionManager.setTouchCandidate({ x: point.x, y: point.y, image });
             if (
@@ -252,6 +258,10 @@
                 return;
             }
             const point = touch.getPrimaryPoint(event);
+            if (!point) {
+                sessionManager.clearTouchLongPress();
+                return;
+            }
             if (touch.getDistance(point, sessionManager.getTouchCandidate()) > 18) {
                 sessionManager.clearTouchLongPress();
             }
@@ -321,6 +331,9 @@
                 }
                 pointerMoveFrameId = 0;
                 pendingPointerEvent = null;
+                lastPointerTarget = null;
+                lastPointerImage = null;
+                lastFocusedElement = null;
                 actions.cleanupTranslateBoxes?.();
                 sessionManager.destroy();
                 eventManager.destroy();

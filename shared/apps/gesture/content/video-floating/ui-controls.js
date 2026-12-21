@@ -16,22 +16,9 @@
             if (!ctx.floatedIframe) return;
             postToFloatedIframe({ command: 'get-state' });
         };
-        // Hot-path element cache: syncFloatedIframeUI runs on every iframe poll, so repeated
-        // $() ID lookups there are wasted work. Entries are dropped once disconnected.
-        const elCache = new Map();
-        const cachedEl = (id) => {
-            const cached = elCache.get(id);
-            if (cached && cached.isConnected !== false) return cached;
-            const node = $(id);
-            if (node) elCache.set(id, node);
-            else elCache.delete(id);
-            return node;
-        };
-        let lastIframeEl = null;
-        let lastIframeLayoutKey = '';
 
         const updateVolUI = () => {
-            const btn = cachedEl('fvp-vol-btn');
+            const btn = $('fvp-vol-btn');
             if (!btn) return;
             const volume = ctx.floatedIframe
                 ? ctx.iframePlaybackState.muted
@@ -46,41 +33,25 @@
         };
 
         const updateSpeedUI = () => {
-            const speedBtn = cachedEl('fvp-speed');
+            const speedBtn = $('fvp-speed');
             if (!speedBtn) return;
             const rate = ctx.floatedIframe ? ctx.iframePlaybackState.playbackRate || 1 : ctx.curVid?.playbackRate || 1;
             speedBtn.textContent = `${Number(rate).toFixed(1)}x`;
         };
 
-        const hideCenterPlay = (button) => {
-            // A keyboard user who just activated this button must not lose focus to <body>
-            // when it hides on playback start: move focus to the player box first.
-            if (document.activeElement === button) {
-                const target = ctx.box || cachedEl('fvp-wrapper');
-                if (target) {
-                    if (typeof target.getAttribute === 'function' && target.getAttribute('tabindex') === null) {
-                        target.setAttribute?.('tabindex', '-1');
-                    }
-                    target.focus?.();
-                }
-            }
-            button.hidden = true;
-        };
-
         const updatePlaybackOverlayUI = () => {
-            const button = cachedEl('fvp-center-play');
+            const button = $('fvp-center-play');
             if (!button) return;
             const hasActiveMedia = !!(ctx.floatedIframe || ctx.curVid);
             if (!hasActiveMedia) {
-                hideCenterPlay(button);
+                button.hidden = true;
                 return;
             }
             const paused = getPausedState();
             // Paused → show the play glyph, because the action is play (label "Resume video").
             button.textContent = paused ? '▶' : '⏸';
             button.setAttribute('aria-label', paused ? 'Resume video' : 'Pause video');
-            if (!paused) hideCenterPlay(button);
-            else button.hidden = false;
+            button.hidden = !paused;
         };
 
         const togglePlayback = () => {
@@ -122,16 +93,6 @@
             const angle = (ctx.iframePlaybackState.rotationAngle || 0) % 360;
             const mode = FIT_MODES[ctx.iframePlaybackState.fitIdx] || FIT_MODES[0];
             const sideways = isSidewaysAngle(angle);
-            const wrapperRect = cachedEl('fvp-wrapper')?.getBoundingClientRect?.();
-            const boxW = sideways ? wrapperRect?.height : wrapperRect?.width;
-            const boxH = sideways ? wrapperRect?.width : wrapperRect?.height;
-            // Polls and resize bursts repeat this with identical inputs: skip the style
-            // writes (and the layout they would thrash) until something actually changes.
-            const layoutKey = `${mode}|${zoom}|${angle}|${sideways}|${boxW}x${boxH}|${ctx.iframePlaybackState.videoWidth}x${ctx.iframePlaybackState.videoHeight}`;
-            if (lastIframeEl === iframe && lastIframeLayoutKey === layoutKey) return;
-            lastIframeEl = iframe;
-            lastIframeLayoutKey = layoutKey;
-            const [scaleX, scaleY] = getIframeFitScale(mode, boxW, boxH);
             // Outer frame owns presentation: the frame fills the wrapper (sides swapped when sideways).
             iframe.style.position = 'absolute';
             iframe.style.width = '100%';
@@ -140,11 +101,15 @@
             iframe.style.top = '0';
             iframe.style.transformOrigin = 'center center';
             iframe.classList.toggle('fvp-rotated-side', sideways);
+            const wrapperRect = $('fvp-wrapper')?.getBoundingClientRect?.();
+            const boxW = sideways ? wrapperRect?.height : wrapperRect?.width;
+            const boxH = sideways ? wrapperRect?.width : wrapperRect?.height;
+            const [scaleX, scaleY] = getIframeFitScale(mode, boxW, boxH);
             iframe.style.transform = buildMediaTransform({ angle, zoom, scaleX, scaleY });
         };
 
         const syncFloatedIframeUI = () => {
-            const seek = cachedEl('fvp-seek');
+            const seek = $('fvp-seek');
             const duration = ctx.iframePlaybackState.duration || 0;
             const current = ctx.iframePlaybackState.currentTime || 0;
             if (ctx.state.isSeeking && ctx.state.seekPreviewRatio !== null) {
@@ -152,19 +117,19 @@
                 deps.renderSeekPreview(ctx.state.seekPreviewRatio);
             } else {
                 if (seek && duration > 0) seek.value = (current / duration) * 10000;
-                const td = cachedEl('fvp-time-display');
+                const td = $('fvp-time-display');
                 if (td) td.textContent = `${formatTime(current)}/${formatTime(duration)}`;
             }
-            const buffer = cachedEl('fvp-buffer');
-            if (buffer) buffer.style.width = duration > 0 ? `${((Number(ctx.iframePlaybackState.bufferedEnd) || 0) / duration) * 100}%` : '0%';
+            const buffer = $('fvp-buffer');
+            if (buffer) buffer.style.width = duration > 0 ? `${(ctx.iframePlaybackState.bufferedEnd / duration) * 100}%` : '0%';
             updateVolUI();
             updateSpeedUI();
             updatePlaybackOverlayUI();
-            const fit = cachedEl('fvp-fit');
+            const fit = $('fvp-fit');
             if (fit) fit.textContent = FIT_ICONS[ctx.iframePlaybackState.fitIdx] || FIT_ICONS[0];
-            const zoom = cachedEl('fvp-zoom');
+            const zoom = $('fvp-zoom');
             if (zoom) zoom.textContent = ZOOM_ICONS[ctx.iframePlaybackState.zoomIdx] || ZOOM_ICONS[0];
-            const rotate = cachedEl('fvp-rotate');
+            const rotate = $('fvp-rotate');
             if (rotate) rotate.style.transform = `rotate(${ctx.iframePlaybackState.rotationAngle || 0}deg)`;
             if (ctx.floatedIframe) {
                 applyFloatedIframeLayout();
@@ -280,9 +245,7 @@
             const safeLevels = sanitizeQualityLevels(levels);
             popup.replaceChildren();
             safeLevels.forEach((level) => {
-                // A real button: focusable and natively activated by Enter/Space, unlike a bare div.
-                const item = el('button', `fvp-res-item${level.active ? ' active' : ''}`, level.label);
-                item.type = 'button';
+                const item = el('div', `fvp-res-item${level.active ? ' active' : ''}`, level.label);
                 item.onclick = (ev) => {
                     ev.stopPropagation();
                     if (fromIframe && ctx.floatedIframe) postToFloatedIframe({ command: 'set-quality', item: level });
@@ -342,47 +305,22 @@
                 if (event.key !== 'Escape' || !ctx.box || ctx.box.style.display === 'none' || getFullscreenEl()) return;
                 const active = document.activeElement;
                 if (!ctx.box.contains(active) && !ctx.box.matches?.(':hover')) return;
-                // Open popups get Escape first (even with their slider focused, which the
-                // input guard below would otherwise dead-zone); the player stays open.
-                const speedPopup = cachedEl('fvp-speed-popup');
-                const resPopup = cachedEl('fvp-res-popup');
-                const speedOpen = speedPopup?.style.display === 'flex';
-                const resOpen = resPopup?.style.display === 'flex';
-                if (speedOpen || resOpen) {
-                    if (speedOpen) speedPopup.style.display = 'none';
-                    if (resOpen) resPopup.style.display = 'none';
-                    event.preventDefault();
-                    event.stopPropagation();
-                    return;
-                }
-                if (active?.closest?.('input, select, textarea, [contenteditable]') && active !== cachedEl('fvp-seek')) return;
+                if (active?.closest?.('input, select, textarea, [contenteditable]') && active !== $('fvp-seek')) return;
                 event.preventDefault();
                 event.stopPropagation();
                 deps.restore();
             };
             document.addEventListener('keydown', onKeyDown, true);
             let observer = null;
-            let resizeRafId = 0;
-            const wrapper = cachedEl('fvp-wrapper');
+            const wrapper = $('fvp-wrapper');
             if (typeof ResizeObserver === 'function' && wrapper) {
                 observer = new ResizeObserver(() => {
-                    // Coalesce resize bursts into one frame instead of laying out per event.
-                    if (resizeRafId) return;
-                    if (typeof requestAnimationFrame !== 'function') {
-                        if (ctx.floatedIframe) applyFloatedIframeLayout();
-                        return;
-                    }
-                    resizeRafId = requestAnimationFrame(() => {
-                        resizeRafId = 0;
-                        if (ctx.floatedIframe) applyFloatedIframeLayout();
-                    });
+                    if (ctx.floatedIframe) applyFloatedIframeLayout();
                 });
                 observer.observe(wrapper);
             }
             return () => {
                 document.removeEventListener('keydown', onKeyDown, true);
-                if (resizeRafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(resizeRafId);
-                resizeRafId = 0;
                 observer?.disconnect();
             };
         };

@@ -9,22 +9,12 @@
         const cleanupWheelKeyboardSeek = ext.videoFloating.interactions.installWheelKeyboardSeek();
         let controller = null;
         let domReadyHandler = null;
-        // Config pushed before the (deferred) top-frame mount must not be dropped: keep the latest
-        // and replay it onto the controller as soon as it mounts.
-        let pendingConfig = null;
-        let hasPendingConfig = false;
 
         const mountController = () => {
             if (controller) {
                 return controller;
             }
             controller = window !== window.top ? ext.videoFloating.createIframeController() : ext.videoFloating.createTopFrameController();
-            if (hasPendingConfig) {
-                const replay = pendingConfig;
-                pendingConfig = null;
-                hasPendingConfig = false;
-                controller?.onConfigChange?.(replay);
-            }
             return controller;
         };
 
@@ -42,12 +32,7 @@
 
         return {
             onConfigChange(nextConfig) {
-                if (controller) {
-                    controller.onConfigChange?.(nextConfig);
-                } else {
-                    pendingConfig = nextConfig;
-                    hasPendingConfig = true;
-                }
+                controller?.onConfigChange?.(nextConfig);
             },
             destroy() {
                 if (domReadyHandler) {
@@ -63,8 +48,6 @@
                 }
                 controller?.destroy?.();
                 controller = null;
-                pendingConfig = null;
-                hasPendingConfig = false;
                 window.__gestureVideoFloatingController = null;
             }
         };

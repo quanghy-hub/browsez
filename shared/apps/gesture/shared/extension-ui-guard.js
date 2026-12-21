@@ -5,6 +5,7 @@
         '#fvp-master-icon',
         '#fvp-menu',
         '#fvp-container',
+        '#gesture-ext-pager',
         '.gesture-google-search-trigger',
         '.gesture-google-search-panel',
         '#gesture-quick-search-ui-host',
@@ -13,7 +14,14 @@
 
     const getSelectorList = (extraSelectors = []) => [...new Set([...BASE_EXTENSION_UI_SELECTORS, ...extraSelectors].filter(Boolean))];
 
-    const matchesExtensionUi = (node, selector) => node instanceof Element && !!node.closest?.(selector);
+    const matchesExtensionUi = (node, selector) => {
+        if (!(node instanceof Element)) return false;
+        try {
+            return !!node.closest?.(selector);
+        } catch {
+            return false;
+        }
+    };
 
     const isExtensionUiTarget = (eventOrTarget, extraSelectors = []) => {
         const selector = getSelectorList(extraSelectors).join(', ');
@@ -27,6 +35,8 @@
     };
 
     ext.shared.extensionUiGuard = {
+        BASE_EXTENSION_UI_SELECTORS,
+        getSelectorList,
         isExtensionUiTarget
     };
 })();

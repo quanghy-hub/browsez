@@ -82,8 +82,14 @@ const createDesktopEnv = () => {
         querySelector: () => null,
         querySelectorAll: () => []
     };
+    let now = 100000;
     const sandbox = {
         console: { log() {}, warn() {}, error() {} },
+        Date: class extends Date {
+            static now() {
+                return now;
+            }
+        },
         setTimeout,
         clearTimeout,
         URL,
@@ -142,6 +148,8 @@ const createDesktopEnv = () => {
             }
         }
     });
+    // Advance past desktop.js's 1000ms post-load contextmenu guard.
+    now += 1100;
 
     return { sandbox, target, body, opened, closed, gestureUtils: gestures.gestureUtils };
 };
@@ -377,7 +385,7 @@ module.exports = async ({ runTest, assert }) => {
         assert.equal(memory[state.KEYS.workerUrl], '');
         const loaded = await state.loadSettings();
         assert.notEqual(loaded.workerUrl, 'http://worker.example.com', 'sync never targets the plain http worker');
-        assert.equal(loaded.workerUrl, state.DEFAULT_WORKER_URL, 'the stored plain http URL falls back to the https default');
+        assert.equal(loaded.workerUrl, '', 'the stored plain http URL falls back to empty string (never implicit default worker)');
     });
 
     await runTest('privilege: page-api chỉ giữ message của frame player, cờ do trang đặt không bật chế độ mute', () => {

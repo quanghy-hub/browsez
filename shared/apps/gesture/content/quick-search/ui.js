@@ -47,6 +47,14 @@
         return faviconCache.get(domain);
     };
 
+    const isSafeCssColor = (value) => {
+        if (typeof value !== 'string') return false;
+        if (typeof CSS !== 'undefined' && typeof CSS.supports === 'function') {
+            return CSS.supports('color', value) === true;
+        }
+        return /^#[0-9a-f]{3,8}$/i.test(value.trim());
+    };
+
     const createBadgeIcon = (item) => {
         if (!item.badge) {
             return createFallbackIcon(item.label);
@@ -54,7 +62,7 @@
         const badge = document.createElement('span');
         badge.className = 'gesture-quick-search-badge';
         badge.textContent = item.badge;
-        if (item.color) {
+        if (isSafeCssColor(item.color)) {
             badge.style.background = item.color;
         }
         return badge;
@@ -251,12 +259,26 @@
             bubble.className = `gesture-quick-search-bubble gesture-quick-search-bubble-${type}`;
             const grid = document.createElement('div');
             grid.className = 'gesture-quick-search-grid';
+            grid.setAttribute?.('role', 'toolbar');
             bubble.appendChild(grid);
             root.appendChild(bubble);
 
             let lastShowKey = null;
             let buttonHolders = [];
             let previouslyFocusedElement = null;
+
+            grid.addEventListener('keydown', (event) => {
+                if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+                const buttons = [...grid.children];
+                if (!buttons.length) return;
+                const active = getFocusedInsideBubble();
+                const currentIndex = buttons.indexOf(active);
+                const delta = event.key === 'ArrowRight' ? 1 : -1;
+                const nextIndex = currentIndex >= 0 ? (currentIndex + delta + buttons.length) % buttons.length : 0;
+                event.preventDefault?.();
+                event.stopPropagation?.();
+                buttons[nextIndex]?.focus?.();
+            });
 
             const getFocusedInsideBubble = () => {
                 try {
@@ -306,7 +328,8 @@
 
             return {
                 bubble,
-                show(items, x, y, columns = 4) {
+                show(items, x, y, columns = 4, options = {}) {
+                    const autoFocus = options?.focus !== false;
                     // Trang có thể đã xoá host: dựng lại root và gắn lại bubble trước khi hiện.
                     const layer = ensureUiRoot();
                     if (!bubble.isConnected || bubble.parentElement !== layer) {
@@ -319,13 +342,13 @@
                         items.forEach((item, index) => {
                             if (buttonHolders[index]) buttonHolders[index].item = item;
                         });
-                        if (!getFocusedInsideBubble()) {
+                        if (autoFocus && !getFocusedInsideBubble()) {
                             captureExternalFocus();
                             focusFirstButton();
                         }
                         return;
                     }
-                    captureExternalFocus();
+                    if (autoFocus) captureExternalFocus();
                     grid.replaceChildren();
                     buttonHolders = [];
                     const columnCount = Math.max(1, Math.min(columns, Math.ceil(items.length / 2)));
@@ -351,7 +374,7 @@
                     bubble.style.display = 'block';
                     applyBubblePosition(bubble, x, y);
                     lastShowKey = showKey;
-                    focusFirstButton();
+                    if (autoFocus) focusFirstButton();
                 },
                 reposition(x, y) {
                     if (bubble.style.display === 'block') {

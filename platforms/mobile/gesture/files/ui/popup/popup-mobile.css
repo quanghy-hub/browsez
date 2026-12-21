@@ -87,9 +87,15 @@ button.inline-button {
     padding: var(--space-1) 0;
 }
 
-/* Same specificity as button.inline-button, later file wins. */
-button[data-tap] {
+/* Same specificity as button.inline-button, later file wins. Keep compact .drag-handle at 32px. */
+button[data-tap]:not(.drag-handle) {
     min-height: 44px;
+}
+
+.panel-toggle {
+    display: flex;
+    align-items: center;
+    min-height: 32px;
 }
 
 /* popup.css pins the header checkbox at 15px; give it a 32px tap area in this build. */
@@ -102,9 +108,9 @@ button[data-tap] {
 }
 
 .card-title-actions {
-    width: 68px;
+    width: 72px;
     height: 32px;
-    flex: 0 0 68px;
+    flex: 0 0 72px;
 }
 
 .drag-handle {

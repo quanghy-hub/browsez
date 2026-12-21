@@ -2,14 +2,30 @@
     const ext = globalThis.GestureExtension;
     const foundation = globalThis.BrowsezFoundation;
 
+    const WINDOWS_RESERVED_FILENAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
+    const MAX_FILENAME_LENGTH = 200;
+
     ext.shared.domUtils = {
-        sanitizeFilename: (input) =>
-            typeof input === 'string'
-                ? input
-                      .replace(/[<>:"/\\|?*]+/g, '_')
-                      .replace(/\s+/g, ' ')
-                      .trim()
-                : '',
+        sanitizeFilename: (input) => {
+            if (typeof input !== 'string') return '';
+            let name = input
+                // eslint-disable-next-line no-control-regex
+                .replace(/[\x00-\x1f\x7f]+/g, '')
+                .replace(/[<>:"/\\|?*]+/g, '_')
+                .replace(/\s+/g, ' ')
+                .trim()
+                .replace(/[. ]+$/g, '');
+            if (name.length > MAX_FILENAME_LENGTH) {
+                name = name.slice(0, MAX_FILENAME_LENGTH).replace(/[. ]+$/g, '');
+            }
+            if (WINDOWS_RESERVED_FILENAME.test(name)) {
+                name = `_${name}`;
+                if (name.length > MAX_FILENAME_LENGTH) {
+                    name = name.slice(0, MAX_FILENAME_LENGTH).replace(/[. ]+$/g, '');
+                }
+            }
+            return name;
+        },
         copyText: async (value) => {
             if (foundation?.copyText) {
                 return foundation.copyText(value);

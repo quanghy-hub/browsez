@@ -5,23 +5,73 @@
     const OCR_API_TIMEOUT_MS = 45000;
     // OCR chỉ cần ảnh chụp/vùng nhỏ; ảnh khổng lồ từ trang chỉ tốn băng thông và bộ nhớ.
     const OCR_MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+    const OCR_MAX_REDIRECTS = 5;
 
     // Service worker có <all_urls>, nên imageUrl do trang gửi lên là một đường SSRF mù: nếu không chặn,
     // `<img src="http://127.0.0.1:8080/admin">` sẽ khiến extension tải trang nội bộ rồi POST byte lên
     // api.ocr.space. Chỉ nhận http(s) công cộng: mọi đích nội bộ (loopback, LAN, link-local) đều bị chặn.
     const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1']);
-    const isLoopbackHost = (host) => LOOPBACK_HOSTS.has(host) || host.endsWith('.localhost');
+
+    const expandIpv6Words = (rawHost) => {
+        const host = rawHost.toLowerCase();
+        const halves = host.split('::');
+        if (halves.length > 2) return null;
+        const parseSection = (section) => {
+            if (!section) return [];
+            const parts = section.split(':');
+            const words = [];
+            for (let i = 0; i < parts.length; i += 1) {
+                const part = parts[i];
+                if (part.includes('.')) {
+                    if (i !== parts.length - 1) return null;
+                    const octets = part.split('.').map(Number);
+                    if (octets.length !== 4 || octets.some((v) => !Number.isInteger(v) || v < 0 || v > 255)) return null;
+                    words.push((octets[0] << 8) | octets[1], (octets[2] << 8) | octets[3]);
+                } else {
+                    if (!/^[0-9a-f]{1,4}$/.test(part)) return null;
+                    words.push(parseInt(part, 16));
+                }
+            }
+            return words;
+        };
+        const left = parseSection(halves[0]);
+        if (!left) return null;
+        if (halves.length === 1) {
+            return left.length === 8 ? left : null;
+        }
+        const right = parseSection(halves[1]);
+        if (!right) return null;
+        const missing = 8 - (left.length + right.length);
+        if (missing < 1) return null;
+        return [...left, ...new Array(missing).fill(0), ...right];
+    };
 
     // Địa chỉ không được trỏ tới: loopback, private (RFC1918), CGNAT, link-local (gồm cả metadata
-    // 169.254.169.254), IPv6 unique-local/link-local, và các dạng số mà trình duyệt vẫn hiểu là IPv4.
-    const isInternalHost = (host) => {
+    // 169.254.169.254), IPv6 unique-local/link-local/NAT64/discard/doc, IPv4-mapped IPv6, và các dạng số.
+    const isInternalHost = (rawHost) => {
+        const host = String(rawHost || '')
+            .trim()
+            .toLowerCase()
+            .replace(/^\[|\]$/g, '')
+            .replace(/\.+$/, '');
         if (!host) return true;
-        if (isLoopbackHost(host) || host.endsWith('.local')) return true;
+        if (LOOPBACK_HOSTS.has(host) || host.endsWith('.localhost') || host.endsWith('.local')) return true;
         if (host.includes(':')) {
-            if (host === '::' || /^(0{1,4}:){6,7}0{0,3}1$/.test(host)) return true;
-            if (/^fe[89ab][0-9a-f]?:/.test(host)) return true;
-            if (/^f[cd][0-9a-f]{2}:/.test(host)) return true;
-            if (host.startsWith('::ffff:')) return isInternalHost(host.slice('::ffff:'.length));
+            const words = expandIpv6Words(host);
+            if (!words) return true;
+            if (words.every((w) => w === 0)) return true;
+            if (words.slice(0, 7).every((w) => w === 0) && words[7] === 1) return true;
+            if ((words[0] & 0xffc0) === 0xfe80) return true;
+            if ((words[0] & 0xfe00) === 0xfc00) return true;
+            if (words[0] === 0x0100 && words[1] === 0 && words[2] === 0 && words[3] === 0) return true;
+            if (words[0] === 0x2001 && words[1] === 0x0db8) return true;
+            const isV4Mapped = words.slice(0, 5).every((w) => w === 0) && words[5] === 0xffff;
+            const isNat64WellKnown = words[0] === 0x0064 && words[1] === 0xff9b && words.slice(2, 6).every((w) => w === 0);
+            if (isV4Mapped || isNat64WellKnown) {
+                const v4 = `${words[6] >> 8}.${words[6] & 0xff}.${words[7] >> 8}.${words[7] & 0xff}`;
+                return isInternalHost(v4);
+            }
+            if (words[0] === 0x0064 && words[1] === 0xff9b && words[2] === 1) return true;
             return false;
         }
         // Chỉ số và dấu chấm (kể cả "127.1" hay "2130706433") đều là địa chỉ IPv4 với trình duyệt.
@@ -40,6 +90,17 @@
         return a >= 224;
     };
 
+    const normalizeMimeType = (value) =>
+        String(value || '')
+            .split(';')[0]
+            .trim()
+            .toLowerCase();
+
+    const isAllowedImageMime = (value) => {
+        const mime = normalizeMimeType(value);
+        return mime.startsWith('image/') && mime !== 'image/svg+xml';
+    };
+
     // http cho ảnh công khai là chấp nhận được (nhiều site cũ vẫn serve ảnh http), nhưng đích nội bộ thì không.
     const isAllowedImageUrl = (value) => {
         let url;
@@ -49,7 +110,7 @@
             return false;
         }
         if (url.protocol !== 'http:' && url.protocol !== 'https:') return false;
-        return !isInternalHost(url.hostname.toLowerCase().replace(/^\[|\]$/g, ''));
+        return !isInternalHost(url.hostname);
     };
 
     const getFriendlyOcrError = (primaryError, fallbackError) =>
@@ -61,24 +122,84 @@
         return config?.apiServices?.[serviceType]?.providers?.[providerId] || {};
     };
 
-    const buildOcrEndpoint = (endpoint) => endpoint || 'https://api.ocr.space/parse/image';
+    const buildOcrEndpoint = (endpoint) => {
+        const trimmed = String(endpoint || '').trim();
+        if (!trimmed) return 'https://api.ocr.space/parse/image';
+        let parsed;
+        try {
+            parsed = new URL(trimmed);
+        } catch {
+            throw new Error('Endpoint OCR không hợp lệ: chỉ nhận https công cộng');
+        }
+        if (parsed.protocol !== 'https:' || isInternalHost(parsed.hostname)) {
+            throw new Error('Endpoint OCR không hợp lệ: chỉ nhận https công cộng');
+        }
+        return trimmed;
+    };
+
+    const readStreamWithLimit = async (body, maxBytes) => {
+        const reader = body.getReader();
+        const chunks = [];
+        let total = 0;
+        try {
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                if (!value) continue;
+                total += value.byteLength;
+                if (total > maxBytes) {
+                    await reader.cancel?.().catch(() => {});
+                    throw new Error('Ảnh OCR quá lớn (giới hạn 8MB)');
+                }
+                chunks.push(value);
+            }
+        } finally {
+            reader.releaseLock?.();
+        }
+        return { chunks, total };
+    };
 
     const fetchImageBlob = async (imageUrl) => {
         if (!isAllowedImageUrl(imageUrl)) {
             throw new Error('URL ảnh không hợp lệ: chỉ nhận http(s) công cộng');
         }
         const translateApi = ext.background.translateApi;
-        const res = await translateApi.fetchWithTimeout(
-            imageUrl,
-            {
-                credentials: 'omit',
-                cache: 'no-store',
-                redirect: 'follow',
-                referrerPolicy: 'no-referrer'
-            },
-            OCR_IMAGE_FETCH_TIMEOUT_MS,
-            'OCR image fetch timed out'
-        );
+        let currentUrl = imageUrl;
+        let res;
+        for (let hop = 0; hop <= OCR_MAX_REDIRECTS; hop += 1) {
+            res = await translateApi.fetchWithTimeout(
+                currentUrl,
+                {
+                    credentials: 'omit',
+                    cache: 'no-store',
+                    redirect: 'manual',
+                    referrerPolicy: 'no-referrer'
+                },
+                OCR_IMAGE_FETCH_TIMEOUT_MS,
+                'OCR image fetch timed out'
+            );
+            if (res.status >= 300 && res.status < 400) {
+                const location = res.headers?.get?.('location');
+                if (!location || hop === OCR_MAX_REDIRECTS) {
+                    throw new Error('URL ảnh chuyển hướng quá nhiều lần hoặc không hợp lệ');
+                }
+                let nextUrl;
+                try {
+                    nextUrl = new URL(location, currentUrl).toString();
+                } catch {
+                    throw new Error('URL ảnh không hợp lệ sau khi chuyển hướng');
+                }
+                if (!isAllowedImageUrl(nextUrl)) {
+                    throw new Error('URL ảnh không hợp lệ sau khi chuyển hướng');
+                }
+                currentUrl = nextUrl;
+                continue;
+            }
+            if (res.type === 'opaqueredirect') {
+                throw new Error('URL ảnh chuyển hướng không được phép');
+            }
+            break;
+        }
         if (!res.ok) {
             throw new Error(`Image fetch HTTP ${res.status}`);
         }
@@ -90,9 +211,40 @@
         if (declaredLength > OCR_MAX_IMAGE_BYTES) {
             throw new Error('Ảnh OCR quá lớn (giới hạn 8MB)');
         }
-        const blob = await res.blob();
+        const headerMime = normalizeMimeType(res.headers?.get?.('content-type'));
+        // Missing Content-Type hay octet-stream (server ảnh generic) vẫn chấp nhận; loại non-image khác (vd text/html) bị chặn.
+        if (headerMime && headerMime !== 'application/octet-stream' && !isAllowedImageMime(headerMime)) {
+            throw new Error('Phản hồi không phải ảnh hợp lệ');
+        }
+        let blob;
+        if (typeof res.body?.getReader === 'function') {
+            const { chunks, total } = await readStreamWithLimit(res.body, OCR_MAX_IMAGE_BYTES);
+            if (!total) {
+                throw new Error('Ảnh OCR tải về rỗng');
+            }
+            if (typeof Blob === 'function') {
+                blob = new Blob(chunks, { type: headerMime || 'application/octet-stream' });
+            } else {
+                const merged = new Uint8Array(total);
+                let offset = 0;
+                for (const chunk of chunks) {
+                    merged.set(chunk, offset);
+                    offset += chunk.byteLength;
+                }
+                blob = {
+                    type: headerMime || 'application/octet-stream',
+                    size: total,
+                    arrayBuffer: async () => merged.buffer
+                };
+            }
+        } else {
+            blob = await res.blob();
+        }
         if (!blob || !blob.size) {
             throw new Error('Ảnh OCR tải về rỗng');
+        }
+        if (blob.type && normalizeMimeType(blob.type) !== 'application/octet-stream' && !isAllowedImageMime(blob.type)) {
+            throw new Error('Phản hồi không phải ảnh hợp lệ');
         }
         if (blob.size > OCR_MAX_IMAGE_BYTES) {
             throw new Error('Ảnh OCR quá lớn (giới hạn 8MB)');

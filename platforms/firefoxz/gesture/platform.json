@@ -1,10 +1,12 @@
 {
   "manifestPatch": {
     "background": {
-      "service_worker": "background/service-worker.js",
       "scripts": [
         "shared/namespace.js",
         "background/imports.js",
+        "shared/foundation-kit/index.global.js",
+        "shared/url-kit/index.global.js",
+        "shared/offscreen-runtime/index.global.js",
         "shared/sync-core/client.global.js",
         "shared/messaging.js",
         "shared/api-services.js",
@@ -17,6 +19,7 @@
         "shared/cloudflare-sync-api.js",
         "shared/cloudflare-sync-auto.js",
         "shared/cloudflare-sync.js",
+        "shared/lang-detect.js",
         "background/api-services/translate-utils.js",
         "background/api-services/translate-google.js",
         "background/api-services/translate-providers.js",

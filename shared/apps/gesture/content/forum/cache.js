@@ -6,7 +6,22 @@
     // site cannot read it and cannot tell that the extension is installed.
     forumCache.STORAGE_PREFIX = 'gesture_extension_forum_cache_v1:';
 
-    const keyFor = (host) => forumCache.STORAGE_PREFIX + host;
+    const normalizeHost = (host) => {
+        // Strip trailing dots before port so inputs like "Example.COM:8443." drop both consistently.
+        const cleaned = String(host || '')
+            .trim()
+            .toLowerCase()
+            .replace(/\.+$/, '')
+            .replace(/:\d+$/, '')
+            .replace(/\.+$/, '');
+        const sharedNormalize = ext.shared?.config?.normalizeHost || ext.shared?.configUtils?.normalizeHost;
+        if (typeof sharedNormalize === 'function') {
+            return sharedNormalize(cleaned);
+        }
+        return cleaned.startsWith('www.') && cleaned.split('.').length > 2 ? cleaned.slice(4) : cleaned;
+    };
+
+    const keyFor = (host) => forumCache.STORAGE_PREFIX + normalizeHost(host);
 
     forumCache.read = async (host) => {
         try {

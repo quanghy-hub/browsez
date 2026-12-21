@@ -14,9 +14,7 @@
             if (panel) panel.style.opacity = '1';
             clearTimeout(ctx.state.idleTimer);
             ctx.state.idleTimer = setTimeout(() => {
-                const menuEl = ctx.menuRef?.element;
-                const menuOpen = !!menuEl?.style && menuEl.style.display !== 'none';
-                if (ctx.iconRef && !menuOpen) ctx.iconRef.setOpacity(0.4);
+                if (ctx.iconRef && !ctx.menuRef?.element.isConnected) ctx.iconRef.setOpacity(0.4);
                 const p = $('fvp-left-panel');
                 if (p) p.style.opacity = '';
             }, 3000);
@@ -34,15 +32,7 @@
             ctx.iconRef.element.setAttribute('aria-label', 'Floating video menu');
             ctx.iconRef.element.title = 'Floating video menu';
             ctx.iconRef.element.style.zIndex = String(videoFloating.Z_INDEX.icon);
-            const iconEl = ctx.iconRef.element;
-            config.iconPosStorage
-                .load()
-                .then((pos) => {
-                    if (!iconEl?.isConnected || ctx.iconRef?.element !== iconEl) return;
-                    if (typeof config.isFeatureEnabled === 'function' && !config.isFeatureEnabled()) return;
-                    ctx.iconRef.setPosition(pos.left, pos.top);
-                })
-                .catch(() => {});
+            config.iconPosStorage.load().then((pos) => ctx.iconRef.setPosition(pos.left, pos.top));
             config.ensureLayoutReady();
 
             ctx.menuRef = floating.createPanelRoot({ className: 'fvp-menu', hidden: true });

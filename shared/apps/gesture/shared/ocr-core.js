@@ -15,14 +15,14 @@
 
             try {
                 // alwaysResolve: background trả ok:false (vd. thiếu API key) thì hiện đúng lý do đó, không rơi vào catch.
-                const response = await sendRuntimeMessage('gesture-ext/perform-ocr', { imageUrl }, { alwaysResolve: true });
+                const response = /** @type {any} */ (await sendRuntimeMessage('gesture-ext/perform-ocr', { imageUrl }, { alwaysResolve: true }));
 
                 if (!response?.ok) {
                     toast.createToast(response?.error || 'OCR không khả dụng cho ảnh này', x, y, 3500);
                     return;
                 }
 
-                const text = response.text.trim();
+                const text = typeof response.text === 'string' ? response.text.trim() : '';
                 if (!text) {
                     toast.createToast('Không nhận diện được chữ', x, y, 1800);
                     return;

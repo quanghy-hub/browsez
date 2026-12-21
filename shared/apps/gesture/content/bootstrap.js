@@ -10,6 +10,7 @@
         config: null,
         active: false
     };
+    let configUpdatedByListener = false;
 
     const context = {
         getConfig: () => state.config,
@@ -47,11 +48,11 @@
         }
     };
 
-    const getFeatureName = (feature, index) => {
+    const getFeatureName = (feature, index, fallbackName = '') => {
         if (!feature || typeof feature !== 'object') {
-            return `unknown-${index}`;
+            return fallbackName || `unknown-${index}`;
         }
-        return feature.name || feature.id || feature.key || feature.title || `feature-${index}`;
+        return feature.name || feature.id || feature.key || feature.title || fallbackName || `feature-${index}`;
     };
 
     const destroyControllers = () => {
@@ -67,23 +68,24 @@
         state.active = false;
     };
 
-    const startPendingFeatures = () => {
-        const features = [
-            ext.features.googleSearch,
-            ext.features.quickSearch,
-            ext.features.inlineTranslate,
-            ext.features.videoFloating,
-            ext.features.videoScreenshot,
-            ext.features.youtubeSubtitles,
-            ext.features.forum,
-            ext.features.gesturesDesktop,
-            ext.features.gesturesMobile,
-            ext.features.unblockCopy
-        ].filter(Boolean);
+    const FEATURE_ENTRIES = [
+        ['googleSearch', () => ext.features.googleSearch],
+        ['quickSearch', () => ext.features.quickSearch],
+        ['inlineTranslate', () => ext.features.inlineTranslate],
+        ['videoFloating', () => ext.features.videoFloating],
+        ['videoScreenshot', () => ext.features.videoScreenshot],
+        ['youtubeSubtitles', () => ext.features.youtubeSubtitles],
+        ['forum', () => ext.features.forum],
+        ['gesturesDesktop', () => ext.features.gesturesDesktop],
+        ['gesturesMobile', () => ext.features.gesturesMobile],
+        ['unblockCopy', () => ext.features.unblockCopy]
+    ];
 
-        features.forEach((feature, index) => {
-            if (startedFeatures.has(feature)) return;
-            const featureName = getFeatureName(feature, index);
+    const startPendingFeatures = () => {
+        FEATURE_ENTRIES.forEach(([fallbackName, getFeature], index) => {
+            const feature = getFeature();
+            if (!feature || startedFeatures.has(feature)) return;
+            const featureName = getFeatureName(feature, index, fallbackName);
             try {
                 const shouldRun = typeof feature.shouldRun === 'function' ? feature.shouldRun(context) : true;
                 if (!shouldRun) return;
@@ -133,11 +135,13 @@
     ext.shared.storage
         .getConfig()
         .then((config) => {
+            if (configUpdatedByListener) return;
             state.config = config;
             syncFeatureActivation();
         })
         .catch((error) => {
             console.error('[GestureExtension] Failed to load config', error);
+            if (configUpdatedByListener) return;
             notifyBootstrapError('Gesture: không tải được cấu hình, đang dùng mặc định', error);
             state.config = normalizeConfig();
             syncFeatureActivation();
@@ -146,6 +150,7 @@
     if (globalThis.chrome?.storage?.onChanged?.addListener) {
         chrome.storage.onChanged.addListener((changes, areaName) => {
             if (areaName !== 'local' || !changes[STORAGE_KEY]) return;
+            configUpdatedByListener = true;
             state.config = normalizeConfig(changes[STORAGE_KEY].newValue);
             syncFeatureActivation();
         });

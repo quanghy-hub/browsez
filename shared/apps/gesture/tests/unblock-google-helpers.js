@@ -245,7 +245,6 @@ const createPage = ({ selectionText = '' } = {}) => {
     const ext = {
         features: {},
         shared: {
-            extensionUiGuard: { isExtensionUiTarget: () => state.extensionUi },
             domUtils: {
                 copyText: async (text) => {
                     copied.push(text);
@@ -286,7 +285,13 @@ const createPage = ({ selectionText = '' } = {}) => {
         document,
         GestureExtension: ext
     };
+    sandbox.globalThis = sandbox;
     vm.createContext(sandbox);
+    load(sandbox, 'shared/extension-ui-guard.js');
+    ext.shared.extensionUiGuard = {
+        ...ext.shared.extensionUiGuard,
+        isExtensionUiTarget: () => state.extensionUi
+    };
 
     // The page changes its DOM: each connected observer gets a record, as it would after the handler returns.
     const mutateDom = () => {

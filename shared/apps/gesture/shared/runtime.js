@@ -3,10 +3,18 @@
 
     const debounce = (fn, wait) => {
         let timer = null;
-        return (...args) => {
+        const debounced = (...args) => {
             clearTimeout(timer);
-            timer = setTimeout(() => fn(...args), wait);
+            timer = setTimeout(() => {
+                timer = null;
+                fn(...args);
+            }, wait);
         };
+        debounced.cancel = () => {
+            clearTimeout(timer);
+            timer = null;
+        };
+        return debounced;
     };
 
     const isHttpPage = () => location.protocol === 'http:' || location.protocol === 'https:';

@@ -117,15 +117,33 @@
             onStatus({ speaking: false });
         };
 
+        const pausePolling = () => {
+            globalThis.clearInterval(timer);
+            timer = 0;
+            stopSpeaking();
+        };
+
+        const ensurePolling = () => {
+            if (!video || timer) return;
+            timer = globalThis.setInterval(tick, tickMs());
+        };
+
         const onSeeking = () => {
             stopSpeaking();
             lastIndex = -1;
         };
         const onPause = () => speaker.pause();
-        const onPlay = () => speaker.resume();
+        const onPlay = () => {
+            if (video && !timer && state.enabled) {
+                lastIndex = -1;
+                ensurePolling();
+            }
+            speaker.resume();
+        };
         const onEnded = () => {
-            // Video đã kết thúc: dừng hẳn vòng nhịp, không poll nữa cho tới khi start() lại.
-            stop();
+            // Video kết thúc: dừng speech và interval, nhưng giữ listener để tua/phát lại tự tiếp tục.
+            pausePolling();
+            lastIndex = -1;
         };
 
         const EVENTS = [

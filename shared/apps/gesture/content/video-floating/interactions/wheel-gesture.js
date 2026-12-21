@@ -23,39 +23,36 @@
             resetTimer = 0;
         };
 
-        const getDeltaPixels = (event, value) => {
-            const delta = Number(value) || 0;
+        const getDeltaYPixels = (event) => {
+            const delta = Number(event?.deltaY) || 0;
             if (event?.deltaMode === 1) return delta * 16; // DOM_DELTA_LINE
             if (event?.deltaMode === 2) return delta * Math.max(1, window.innerHeight || 0); // DOM_DELTA_PAGE
             return delta;
         };
-        const getDeltaYPixels = (event) => getDeltaPixels(event, event?.deltaY);
 
         const handle = (event) => {
             clearTimeout(resetTimer);
             resetTimer = setTimeout(reset, idleMs);
 
-            const deltaXPixels = getDeltaPixels(event, event.deltaX);
-            const absX = Math.abs(deltaXPixels);
-            const absY = Math.abs(getDeltaYPixels(event));
+            const absX = Math.abs(event.deltaX || 0);
+            const absY = Math.abs(event.deltaY || 0);
             if (absX > 0 && absX >= absY * 0.8) {
                 const isStart = seekPixels === null;
-                seekPixels = (seekPixels || 0) - deltaXPixels;
+                seekPixels = (seekPixels || 0) - (event.deltaX || 0);
                 onSeek?.(seekPixels * seekSecondsPerPixel, isStart);
-                return true;
+                return;
             }
 
-            if (switched) return false;
+            if (switched) return;
             deltaY += getDeltaYPixels(event);
-            if (Math.abs(deltaY) < switchThreshold) return false;
+            if (Math.abs(deltaY) < switchThreshold) return;
             const now = performance.now();
-            if (now - lastSwitchAt < switchCooldownMs) return false;
+            if (now - lastSwitchAt < switchCooldownMs) return;
             const dir = deltaY > 0 ? 1 : -1;
             switched = true;
             deltaY = 0;
             lastSwitchAt = now;
             onSwitch?.(dir);
-            return true;
         };
 
         return {

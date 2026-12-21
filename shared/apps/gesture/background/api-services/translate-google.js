@@ -23,7 +23,25 @@
         try {
             const storageApi = globalThis.chrome?.storage?.session || globalThis.chrome?.storage?.local;
             if (storageApi?.get) {
-                const res = await new Promise((resolve) => storageApi.get([SESSION_COOLDOWN_KEY], resolve));
+                const res = await new Promise((resolve) => {
+                    let settled = false;
+                    const done = (value) => {
+                        if (!settled) {
+                            settled = true;
+                            resolve(value);
+                        }
+                    };
+                    try {
+                        const pending = storageApi.get([SESSION_COOLDOWN_KEY], done);
+                        if (pending && typeof pending.then === 'function') {
+                            pending.then(done, () => done(undefined));
+                        } else if (!pending) {
+                            queueMicrotask(() => done(undefined));
+                        }
+                    } catch {
+                        done(undefined);
+                    }
+                });
                 if (res?.[SESSION_COOLDOWN_KEY] && Date.now() < res[SESSION_COOLDOWN_KEY]) {
                     googleCooldownUntil = res[SESSION_COOLDOWN_KEY];
                     return true;
@@ -97,7 +115,7 @@
     };
 
     const buildGoogleEndpoint = (endpoint) => {
-        return endpoint || 'https://translate.googleapis.com/translate_a/single';
+        return utils.resolveProviderEndpoint(endpoint, 'https://translate.googleapis.com/translate_a/single');
     };
 
     const translateGoogleChunkSerialized = async (text, targetLanguage, providerSettings, signal) => {

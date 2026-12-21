@@ -64,6 +64,25 @@
         };
         // Shadow-DOM events are retargeted to the host at window; use the real target.
         const realTargetOf = (event) => event.composedPath?.()[0] || event.target;
+        const linkHref = (link) => {
+            if (!link) return '';
+            if (typeof link.href === 'string' && link.href) return link.href;
+            const raw = link.getAttribute?.('href') || (typeof link.href?.baseVal === 'string' ? link.href.baseVal : '');
+            if (!raw) return '';
+            try {
+                return new URL(raw, location.href).href;
+            } catch {
+                return '';
+            }
+        };
+        const findTouchById = (touchList, id) => {
+            if (!touchList || id === undefined) return null;
+            for (const item of touchList) {
+                if (item?.identifier === id) return item;
+            }
+            return null;
+        };
+        const hasTouchId = (touchList, id) => !!findTouchById(touchList, id);
         const openTabSafe = (...args) => {
             openTab(...args)?.catch?.(() => {});
         };
@@ -82,9 +101,18 @@
             return false;
         };
 
-        const { stopMomentum, stopEdgeRender, requestEdgeRender, startMomentum } = scroll.createScrollManager(state);
+        const { stopMomentum, stopEdgeRender, requestEdgeRender, startMomentum, destroy: destroyScrollManager } =
+            scroll.createScrollManager(state);
         const { clearTapStart } = stateManagers.createTapManager(state);
         const { cancelLongPress } = stateManagers.createLongPressManager(state);
+        const resetEdgeGesture = () => {
+            state.edge.active = false;
+            state.edge.velocity = 0;
+            state.edge.velocityTime = 0;
+            state.edge.lock = null;
+            stopEdgeRender();
+            stopMomentum();
+        };
 
         ['click', 'auxclick'].forEach((eventName) => {
             addListener(window, eventName, guard, true);
@@ -138,6 +166,7 @@
                     y: touchPoint.clientY,
                     time: Date.now(),
                     target: realTargetOf(event),
+                    identifier: touchPoint.identifier,
                     cancelled: false
                 };
                 const edgeStrength = cfg.edge.enabled ? scroll.getEdgeStrength(touchPoint.clientX, cfg.edge.width, cfg.edge.side) : 0;
@@ -146,6 +175,7 @@
                 if (edgeElement) {
                     state.edge.active = true;
                     state.edge.element = edgeElement;
+                    state.edge.identifier = touchPoint.identifier;
                     state.edge.strength = edgeStrength;
                     state.edge.start = { x: touchPoint.clientX, y: touchPoint.clientY };
                     state.edge.lock = null;
@@ -177,9 +207,11 @@
                     state.lp.active = false;
                     const cfgNow = getConfig();
                     if (!cfgNow.enabled || !cfgNow.lpress.enabled) return;
+                    const href = linkHref(link);
+                    if (!href || !/^https?:/i.test(href)) return;
                     state.lpFired = true;
                     state.lpFiredAt = Date.now();
-                    openTabSafe(link.href, cfgNow.lpress.mode, context, suppress);
+                    openTabSafe(href, cfgNow.lpress.mode, context, suppress);
                 }, Number(cfg.lpress.ms) || 500);
             },
             // Never cancels: long-press and tap tracking only read the touch.
@@ -187,40 +219,60 @@
         );
 
         const onTouchMove = (event) => {
+            const snapshot = configSnapshot || refreshConfigSnapshot();
+            if (!snapshot.enabled || (!state.lp.active && !state.edge.active && !state.tap.start)) {
+                return;
+            }
             if (touch.isExtensionUiTarget(event)) {
                 cancelLongPress();
-                state.edge.active = false;
+                resetEdgeGesture();
                 clearTapStart();
                 return;
             }
-            if (!event.touches) {
+            const touchList = event.touches;
+            if (!touchList) {
                 clearTapStart();
                 return;
             }
 
-            if (state.lp.active && event.touches.length === 1) {
-                const touchPoint = event.touches[0];
-                if (dist(touchPoint.clientX, touchPoint.clientY, state.lp.x, state.lp.y) > TOLERANCE.move) {
+            if (state.lp.active) {
+                const lpTouch =
+                    state.lp.identifier !== undefined
+                        ? findTouchById(touchList, state.lp.identifier)
+                        : touchList.length === 1
+                          ? touchList[0]
+                          : null;
+                if (lpTouch && dist(lpTouch.clientX, lpTouch.clientY, state.lp.x, state.lp.y) > TOLERANCE.move) {
                     cancelLongPress();
                 }
             }
 
-            if (!state.edge.active || event.touches.length !== 1) {
+            const edge = state.edge;
+            const edgeTouch =
+                edge.active &&
+                touchList.length === 1 &&
+                (edge.identifier !== undefined ? findTouchById(touchList, edge.identifier) : touchList[0]);
+
+            if (!edge.active || !edgeTouch) {
                 // Chỉ huỷ tap khi di chuyển thật (>12px) hoặc đa ngón tay; rung nhẹ dưới
                 // ngưỡng vẫn giữ để double-tap đóng tab hoạt động.
-                if (event.touches.length !== 1) {
-                    clearTapStart();
-                } else if (
-                    state.tap.start &&
-                    dist(event.touches[0].clientX, event.touches[0].clientY, state.tap.start.x, state.tap.start.y) > 12
-                ) {
-                    clearTapStart();
+                if (state.tap.start) {
+                    if (touchList.length !== 1) {
+                        clearTapStart();
+                    } else {
+                        const tapTouch =
+                            state.tap.start.identifier !== undefined
+                                ? findTouchById(touchList, state.tap.start.identifier)
+                                : touchList[0];
+                        if (tapTouch && dist(tapTouch.clientX, tapTouch.clientY, state.tap.start.x, state.tap.start.y) > 12) {
+                            clearTapStart();
+                        }
+                    }
                 }
                 return;
             }
 
-            const touchPoint = event.touches[0];
-            const edge = state.edge;
+            const touchPoint = edgeTouch;
             // Khóa hướng khi đã đi đủ 8px: vuốt ngang thì nhả cho OS (back gesture), vuốt dọc thì giữ đến hết cử chỉ.
             if (!edge.lock) {
                 const moveX = Math.abs(touchPoint.clientX - edge.start.x);
@@ -285,18 +337,28 @@
         syncTouchMoveListener();
 
         const onTouchEnd = (event) => {
-            cancelLongPress();
-            if (state.edge.active) {
+            const matchesId = (trackedId) =>
+                trackedId === undefined || !event.changedTouches || hasTouchId(event.changedTouches, trackedId);
+
+            if (state.lp.active && matchesId(state.lp.identifier)) {
+                cancelLongPress();
+            }
+            if (state.edge.active && matchesId(state.edge.identifier)) {
                 state.edge.active = false;
                 const velocityAge = Date.now() - (state.edge.velocityTime || 0);
                 if (Math.abs(state.edge.velocity) > 120 && velocityAge <= 120) {
                     startMomentum(state.edge.velocity);
                 }
+                state.edge.velocity = 0;
+                state.edge.velocityTime = 0;
             }
 
             const start = state.tap.start;
+            if (!start || !matchesId(start.identifier)) {
+                return;
+            }
             clearTapStart();
-            if (!start || start.cancelled || Date.now() - start.time > 250) {
+            if (start.cancelled || Date.now() - start.time > 250) {
                 return;
             }
 
@@ -346,10 +408,18 @@
         addListener(
             window,
             'touchcancel',
-            () => {
-                cancelLongPress();
-                state.edge.active = false;
-                clearTapStart();
+            (event) => {
+                const matchesId = (trackedId) =>
+                    trackedId === undefined || !event?.changedTouches || hasTouchId(event.changedTouches, trackedId);
+                if (state.lp.active && matchesId(state.lp.identifier)) {
+                    cancelLongPress();
+                }
+                if (!event?.changedTouches || matchesId(state.edge.identifier)) {
+                    resetEdgeGesture();
+                }
+                if (state.tap.start && matchesId(state.tap.start.identifier)) {
+                    clearTapStart();
+                }
             },
             { capture: true, passive: true }
         );
@@ -362,20 +432,20 @@
                 // Tắt giữa cử chỉ: dừng các RAF đã xếp hàng (edge render/momentum) và
                 // long-press đang chờ, không chỉ đổi trạng thái listener.
                 if (!snapshot.enabled) {
-                    state.edge.active = false;
-                    stopMomentum();
-                    stopEdgeRender();
+                    resetEdgeGesture();
                     cancelLongPress();
                 } else if (!snapshot.edgeEnabled) {
-                    state.edge.active = false;
-                    stopMomentum();
-                    stopEdgeRender();
+                    resetEdgeGesture();
                 }
             },
             destroy() {
                 cancelLongPress();
-                stopMomentum();
-                stopEdgeRender();
+                destroyScrollManager?.();
+                state.edge.active = false;
+                state.edge.element = null;
+                state.edge.velocity = 0;
+                state.edge.velocityTime = 0;
+                state.edge.lock = null;
                 clearTapStart();
                 touchMoveListeners.splice(0).forEach((remove) => remove());
                 touchEndListeners.splice(0).forEach((remove) => remove());

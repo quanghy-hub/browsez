@@ -78,35 +78,25 @@
             shell.resetIdle();
         };
 
-        const teardownBoxInteraction = () => {
-            activeBoxPointerId = null;
-            activeBoxPointerEl = null;
-            ctx.box?.classList?.remove('fvp-box-interacting');
-            window.removeEventListener('pointermove', handleBoxPointerMove, true);
-            window.removeEventListener('pointerup', handleBoxPointerEnd, true);
-            window.removeEventListener('pointercancel', handleBoxPointerEnd, true);
-            if (ctx.state) {
-                ctx.state.isDrag = false;
-                ctx.state.isResize = false;
-            }
-        };
-
-        // Destroy mid-drag must not leak the window handlers above (they close over ctx/layoutManager).
-        if (Array.isArray(ctx.cleanup)) ctx.cleanup.push(teardownBoxInteraction);
-
         const handleBoxPointerEnd = (event) => {
             if ((event.pointerId ?? 'mouse') !== activeBoxPointerId) return;
             // Tear down before saving: saving throws once the extension has been reloaded under the page.
-            const wasInteracting = ctx.state.isDrag || ctx.state.isResize;
-            teardownBoxInteraction();
-            if (wasInteracting) {
+            activeBoxPointerId = null;
+            ctx.box.classList.remove('fvp-box-interacting');
+            window.removeEventListener('pointermove', handleBoxPointerMove, true);
+            window.removeEventListener('pointerup', handleBoxPointerEnd, true);
+            window.removeEventListener('pointercancel', handleBoxPointerEnd, true);
+            if (ctx.state.isDrag || ctx.state.isResize) {
+                ctx.state.isDrag = false;
+                ctx.state.isResize = false;
                 layoutManager.persistCurrentBoxLayout();
             }
         };
 
         return {
             beginBoxInteraction,
-            destroy: teardownBoxInteraction
+            handleBoxPointerMove,
+            handleBoxPointerEnd
         };
     };
 })();

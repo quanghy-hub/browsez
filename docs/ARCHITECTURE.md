@@ -145,7 +145,48 @@ Sau đó restore: dừng progress loop, unbind video, huỷ RAF seek và timer t
 
 Bất biến: **mỗi lần float phải có đúng một lần restore**. `restoreNode` trả node về placeholder gốc; bỏ qua bước này là video biến mất khỏi trang.
 
-## 5. Nơi đọc tiếp
+## 5. Luồng tải và cache favicon (homepage)
+
+### 5.1. Thứ tự phân giải trên Chromium
+
+Cả nguồn `chrome` lẫn `google` đều dùng chung `faviconCache` (`chrome.storage.local`, key `favicon:<origin>[/<segment>]`, TTL 14 ngày):
+
+1. **Cache hit (`dataUrl` hoặc `resolvedUrl` còn hạn)**: gán thẳng `img.src` ở frame đầu với `img.decoding = 'sync'`, không lên lịch `queueIdleTask`.
+2. **Cache miss — `fetchFaviconDataUrl()`** (chỉ gọi các origin có trong `host_permissions` và `_favicon/` same-origin):
+   - Nguồn `chrome`: `knownUrl` (Gmail/Keep) → `_favicon/` cục bộ (< 10 ms) → rơi về `<img>` `/favicon.ico` (+ `/favicon.svg`, `/favicon.png`, `/apple-touch-icon.png` cho host private/LAN) → `icon.horse` (chỉ host public, timeout 3 s).
+   - Nguồn `google`: `knownUrl` (Gmail/Keep) → `_favicon/` cục bộ (< 10 ms) → Google S2 (`sz=128`) → `icon.horse` (timeout 3 s) → rơi về `<img>` `/favicon.ico` (+ đường dẫn gốc phụ cho host private/LAN).
+   - Host private/LAN (`localhost`, `*.local`, `*.lan`, `*.home`, `*.internal`, `*.arpa`, single-label, dải IPv4/IPv6 private): **tuyệt đối không** gửi hostname ra Google S2 hay `icon.horse`, và trên Chromium không `fetch()` thẳng origin nội bộ.
+3. **Lưu cache**:
+   - Phản hồi `fetch()` hợp lệ (kể cả `_favicon/` same-origin) được lưu thành base64 `dataUrl`.
+   - Phản hồi chỉ tải được qua `<img>` (origin ngoài `host_permissions`) lưu `resolvedUrl` để lần mở sau không lặp lại chuỗi fallback; nếu sau này `onerror` thì tự re-probe 1 lần trước khi ghi fallback ngắn hạn (`FAVICON_RETRY_TTL = 30 phút`).
+   - Bump `FAVICON_FALLBACK_VERSION` (hiện tại `7`) mỗi khi đổi chiến lược phân giải để các entry `fallback` / `resolvedUrl` cũ tự nâng cấp thay vì kẹt 14 ngày.
+
+### 5.2. Các bẫy thực tế đã gặp và bất biến bắt buộc
+
+1. **Helium trả `_favicon/` không có `Content-Type` (`ct=null`, `blob.type === ""`)**:
+   - Nếu đọc thẳng qua `FileReader.readAsDataURL(blob)`, kết quả là `data:application/octet-stream;base64,...` và bị lọc mất bởi `dataUrl.startsWith('data:image/')`.
+   - **Bất biến**: `normalizeImageBlob()` trong [favicon-fetch.js](../shared/apps/homepage/src/newtab/favicon-fetch.js) phải sniff magic bytes (`PNG`, `JPEG`, `GIF`, `ICO`, `WebP`, `SVG`) trước khi gọi `FileReader`.
+2. **Không `fetch()` origin ngoài `host_permissions`**:
+   - Gọi `fetch()` tới trang tuỳ ý (vd. `cme.bvhungvuong.vn`, `127.0.0.1:8384`) chỉ sinh lỗi CORS trên `helium://extensions`.
+   - **Bất biến**: `getFaviconCandidates()` trên Chromium chỉ trả `knownUrl` / Google S2 / `icon.horse`; origin site luôn tải qua `<img>` (`getDirectFaviconFallbacks()`).
+3. **Không chặn cứng `_favicon/` ở `<= 16×16` và không dùng header PNG 16×16 chung cho non-Google**:
+   - Thăm dò globe placeholder thật của trình duyệt 1 lần/phiên qua `http://favicon-probe.invalid/` (cục bộ, ~10 ms) để phân biệt đúng globe placeholder vs icon 16×16 thật.
+   - `iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9h` khớp mọi PNG 16×16, nên chỉ dùng check lỏng cho endpoint Google S2 / `gstatic.com/faviconV2`; nguồn khác chỉ so signature globe riêng `AAACiElEQVQ4EaVTzU8TURCf2tJu`.
+4. **`icon.horse` có thể treo tới timeout** (đo thực tế trên `dichvucong.gov.vn`, `htql.ctump.edu.vn`, `dash.domain.digitalplat.org`):
+   - **Bất biến**: luôn đặt `_favicon/` cục bộ trước `icon.horse` và giới hạn timeout Chromium `3000 ms`.
+5. **Tách riêng `google.com/s2/favicons` khỏi subdomain của Google (`keep.google.com`, `drive.google.com`)**:
+   - `isGoogleFaviconUrl()` phải kiểm tra `hostname` + `pathname`, không dùng `url.includes('google.com')`.
+   - `keep.google.com` (`/favicon.ico` trả HTML rỗng, Google S2 trả 404) dùng `getKnownFaviconUrl()` (`https://ssl.gstatic.com/keep/icon_2020q4v2_128.png`).
+6. **Selector DOM và đa tile cùng key**:
+   - Dùng `getMatchingFaviconImages(key)` (lọc `node.dataset.faviconKey === key`) thay vì ghép chuỗi vào `querySelectorAll`, và giữ `node.dataset.faviconTitle` riêng từng tile.
+7. **Thứ tự vẽ đồng loạt**:
+   - Dùng `img.decoding = 'sync'` và nâng cấp `resolvedUrl` cũ (chưa có `dataUrl`) trong nền mà không nháy chữ cái.
+
+### 5.3. Cách kiểm chứng nhanh trên Helium thật
+
+Unit test Node mock `FileReader` không bắt được lỗi `blob.type === ""` của `_favicon/`. Khi sửa luồng favicon, kiểm tra thêm bằng Helium headless với profile tạm (`mktemp -d`), nạp `dist/chromez/homepage` và gọi `fetchFaviconDataUrl` thật trên `_favicon/` (`http://favicon-probe.invalid/`), `drive.google.com`, `keep.google.com` để xác nhận trả `data:image/png;base64,...` và không có lỗi CORS/console.
+
+## 6. Nơi đọc tiếp
 
 - Mô hình mối đe doạ và xử lý sự cố: [SECURITY.md](SECURITY.md)
 - Phát hành, tag, rollback: [RELEASE.md](RELEASE.md)

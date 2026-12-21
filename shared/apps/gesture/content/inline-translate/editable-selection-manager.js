@@ -34,6 +34,7 @@
             return accentedChars.length >= 2 && accentedWords >= 2;
         };
         let activeController = null;
+        let lastProvider = getSettings().provider;
         const abortActiveTranslation = () => {
             try {
                 activeController?.abort();
@@ -159,8 +160,23 @@
                 return;
             }
 
+            const currentProvider = getSettings().provider;
+            const providerChanged = currentProvider !== lastProvider;
+            lastProvider = currentProvider;
+            if (providerChanged) {
+                state.editableSelectionRequestId += 1;
+                abortActiveTranslation();
+                state.translatedText = '';
+                state.error = '';
+                state.loading = false;
+            }
+
             if (isSameSnapshot(state.snapshot, snapshot)) {
                 state.snapshot = snapshot;
+                if (providerChanged) {
+                    const cached = translator.peek(sourceText, translateOptions());
+                    state.translatedText = cached && cached !== sourceText ? cached : '';
+                }
                 render();
                 return;
             }
@@ -185,11 +201,20 @@
             }, delay);
         };
 
+        const destroy = () => {
+            const state = getEditableSelectionState();
+            window.clearTimeout(state.editableSelectionTimer);
+            state.editableSelectionTimer = 0;
+            hideEditableSelectionPanel();
+            translator.clear();
+        };
+
         return {
             hideEditableSelectionPanel,
             syncEditableSelectionPanel,
             evaluateEditableSelection,
-            scheduleEditableSelectionEvaluation
+            scheduleEditableSelectionEvaluation,
+            destroy
         };
     };
 })();

@@ -12,6 +12,7 @@
         let styleNode = null;
         let observer = null;
         let initialized = false;
+        let destroyed = false;
         let revealTimer = null;
         let earlyStyleRemovalTimer = null;
         let startTimer = null;
@@ -69,6 +70,7 @@
         };
 
         const showContent = () => {
+            if (destroyed) return;
             clearTimeout(revealTimer);
             revealTimer = null;
 
@@ -79,6 +81,7 @@
             clearTimeout(earlyStyleRemovalTimer);
             earlyStyleRemovalTimer = window.setTimeout(() => {
                 earlyStyleRemovalTimer = null;
+                if (destroyed) return;
                 ext.forumEarlyStyle.remove();
             }, currentConfig.fadeTime + 50);
         };
@@ -198,6 +201,7 @@
 
         // Resize khi layout vẫn bật chỉ cân lại cột; đổi trạng thái bật/tắt thì dựng lại như cũ.
         const onResize = debounce(() => {
+            if (destroyed) return;
             if (shouldActivate() && activeWrappers.length) {
                 withApplyingLayout(() => {
                     activeWrappers.forEach((instance) => {
@@ -220,6 +224,7 @@
             });
 
         const debouncedApply = debounce(() => {
+            if (destroyed) return;
             if (!shouldActivate()) {
                 setObserverActive(false);
                 showContent();
@@ -291,6 +296,7 @@
 
             startTimer = window.setTimeout(() => {
                 startTimer = null;
+                if (destroyed) return;
                 refresh();
                 ensureObserver();
             }, currentConfig.initDelay);
@@ -313,11 +319,18 @@
 
         return {
             onConfigChange(nextConfig) {
+                if (destroyed) return;
+                const previousKey = JSON.stringify(currentConfig);
                 currentConfig = getForumConfig(nextConfig, location.host);
+                if (!isXenForoDocument()) return;
+                if (JSON.stringify(currentConfig) === previousKey) return;
                 syncCache();
                 refresh();
             },
             destroy() {
+                destroyed = true;
+                onResize.cancel?.();
+                debouncedApply.cancel?.();
                 clearTimeout(revealTimer);
                 revealTimer = null;
                 clearTimeout(earlyStyleRemovalTimer);

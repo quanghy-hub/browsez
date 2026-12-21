@@ -209,6 +209,89 @@
         return looksEnglish ? 'en' : 'auto';
     };
 
+    const isLocalOrPrivateEndpointHost = (rawHost) => {
+        const host = String(rawHost || '')
+            .trim()
+            .toLowerCase()
+            .replace(/^\[|\]$/g, '')
+            .replace(/\.+$/, '');
+        if (!host) return true;
+        if (host === 'localhost' || host === '127.0.0.1' || host === '::1' || host.endsWith('.localhost') || host.endsWith('.local')) {
+            return true;
+        }
+        if (host.includes(':')) {
+            const halves = host.split('::');
+            if (halves.length > 2) return true;
+            const parsePart = (section) => {
+                if (!section) return [];
+                const parts = section.split(':');
+                const words = [];
+                for (let i = 0; i < parts.length; i += 1) {
+                    const part = parts[i];
+                    if (part.includes('.')) {
+                        if (i !== parts.length - 1) return null;
+                        const octets = part.split('.').map(Number);
+                        if (octets.length !== 4 || octets.some((v) => !Number.isInteger(v) || v < 0 || v > 255)) return null;
+                        words.push((octets[0] << 8) | octets[1], (octets[2] << 8) | octets[3]);
+                    } else if (/^[0-9a-f]{1,4}$/.test(part)) {
+                        words.push(parseInt(part, 16));
+                    } else {
+                        return null;
+                    }
+                }
+                return words;
+            };
+            const left = parsePart(halves[0]);
+            const right = halves.length === 2 ? parsePart(halves[1]) : [];
+            if (!left || !right) return true;
+            const words =
+                halves.length === 1
+                    ? left.length === 8
+                        ? left
+                        : null
+                    : 8 - (left.length + right.length) >= 1
+                      ? [...left, ...new Array(8 - (left.length + right.length)).fill(0), ...right]
+                      : null;
+            if (!words) return true;
+            if (words.every((w) => w === 0) || (words.slice(0, 7).every((w) => w === 0) && words[7] === 1)) return true;
+            if ((words[0] & 0xffc0) === 0xfe80 || (words[0] & 0xfe00) === 0xfc00) return true;
+            if (words[0] === 0x0100 && words[1] === 0 && words[2] === 0 && words[3] === 0) return true;
+            if (words[0] === 0x2001 && words[1] === 0x0db8) return true;
+            const isV4Mapped = words.slice(0, 5).every((w) => w === 0) && words[5] === 0xffff;
+            const isNat64 = words[0] === 0x0064 && words[1] === 0xff9b && words.slice(2, 6).every((w) => w === 0);
+            if (isV4Mapped || isNat64) {
+                return isLocalOrPrivateEndpointHost(`${words[6] >> 8}.${words[6] & 0xff}.${words[7] >> 8}.${words[7] & 0xff}`);
+            }
+            return words[0] === 0x0064 && words[1] === 0xff9b && words[2] === 1;
+        }
+        if (!/^[0-9.]+$/.test(host)) return false;
+        const octets = host.split('.').map(Number);
+        if (octets.length !== 4 || octets.some((value) => !Number.isInteger(value) || value < 0 || value > 255)) return true;
+        const [a, b] = octets;
+        if (a === 0 || a === 10 || a === 127) return true;
+        if (a === 100 && b >= 64 && b <= 127) return true;
+        if (a === 169 && b === 254) return true;
+        if (a === 172 && b >= 16 && b <= 31) return true;
+        if (a === 192 && (b === 0 || b === 168)) return true;
+        if (a === 198 && (b === 18 || b === 19)) return true;
+        return a >= 224;
+    };
+
+    const resolveProviderEndpoint = (endpoint, defaultUrl) => {
+        const trimmed = String(endpoint || '').trim();
+        if (!trimmed) return defaultUrl;
+        let parsed;
+        try {
+            parsed = new URL(trimmed);
+        } catch {
+            throw new Error('Invalid custom provider endpoint: only public https URLs are allowed');
+        }
+        if (parsed.protocol !== 'https:' || isLocalOrPrivateEndpointHost(parsed.hostname)) {
+            throw new Error('Invalid custom provider endpoint: only public https URLs are allowed');
+        }
+        return trimmed;
+    };
+
     const splitTranslateTextDetailed = (text, limit = GOOGLE_TRANSLATE_CHUNK_LIMIT) => {
         const normalized = normalizeTranslateText(text);
         if (!normalized) {
@@ -327,6 +410,7 @@
         GOOGLE_TRANSLATE_CHUNK_LIMIT,
         TRANSLATE_TOTAL_TIMEOUT_MS,
         fetchWithTimeout,
+        resolveProviderEndpoint,
         TRANSLATE_API_TIMEOUT_MS
     };
 })();

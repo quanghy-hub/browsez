@@ -8,15 +8,23 @@
         const { dom, getSettings, editableSelectionManager, blockTranslationManager } = deps;
 
         let lastPointer = { x: 0, y: 0 };
-        let startX = 0;
-        let startY = 0;
+        let startX = null;
+        let startY = null;
         let startTime = 0;
         let startedInVideo = false;
         let threeTouchTimer = 0;
         let syncFrame = 0;
 
+        const resetSwipeState = () => {
+            startX = null;
+            startY = null;
+            startTime = 0;
+            startedInVideo = false;
+        };
+
         const onMouseMove = (event) => {
-            lastPointer = touch.getPrimaryPoint(event);
+            const point = touch.getPrimaryPoint(event);
+            if (point) lastPointer = point;
         };
 
         const getHotkeyPoint = () => {
@@ -92,7 +100,8 @@
         };
 
         const onMouseDown = (event) => {
-            lastPointer = touch.getPrimaryPoint(event);
+            const point = touch.getPrimaryPoint(event);
+            if (point) lastPointer = point;
         };
 
         const onMouseUp = () => {
@@ -137,6 +146,10 @@
                 return;
             }
             const point = touch.getPrimaryPoint(event);
+            if (!point) {
+                resetSwipeState();
+                return;
+            }
             startX = point.x;
             startY = point.y;
             startTime = Date.now();
@@ -147,32 +160,27 @@
             clearThreeTouchTimer();
             const settings = getSettings();
             const elapsed = Date.now() - startTime;
-            if (!settings.swipeEnabled || !startX || elapsed > settings.swipeMaxDurationMs) {
-                startX = 0;
-                startY = 0;
-                startTime = 0;
-                startedInVideo = false;
+            if (!settings.swipeEnabled || typeof startX !== 'number' || typeof startY !== 'number' || elapsed > settings.swipeMaxDurationMs) {
+                resetSwipeState();
                 return;
             }
 
             const point = touch.getPrimaryPoint(event);
+            if (!point) {
+                resetSwipeState();
+                return;
+            }
             const endX = point.x;
             const endY = point.y;
 
             if (startedInVideo || dom.isInVideoZone(endX, endY)) {
-                startX = 0;
-                startY = 0;
-                startTime = 0;
-                startedInVideo = false;
+                resetSwipeState();
                 return;
             }
 
             const deltaX = endX - startX;
             const deltaY = endY - startY;
-            startX = 0;
-            startY = 0;
-            startTime = 0;
-            startedInVideo = false;
+            resetSwipeState();
 
             const validDirection =
                 settings.swipeDir === 'both' ||
@@ -188,10 +196,7 @@
 
         const onTouchCancel = () => {
             clearThreeTouchTimer();
-            startX = 0;
-            startY = 0;
-            startTime = 0;
-            startedInVideo = false;
+            resetSwipeState();
         };
 
         const install = () => {

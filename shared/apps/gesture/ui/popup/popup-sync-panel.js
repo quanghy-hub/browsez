@@ -30,6 +30,7 @@
     };
 
     const loadBackupStatus = async () => {
+        if (!backupStatus) return;
         const result = await storage.getLocal([cloudflareSync.KEYS.status, cloudflareSync.KEYS.statusType]);
         if (result[cloudflareSync.KEYS.status]) {
             backupStatus.textContent = result[cloudflareSync.KEYS.status];
@@ -117,10 +118,25 @@
             return syncSaveChain;
         };
 
+        let isSwitchingProfile = false;
+        const setProfileRadiosDisabled = (disabled) => {
+            if (profileMacbook) profileMacbook.disabled = disabled;
+            if (profileMobile) profileMobile.disabled = disabled;
+        };
+
         const switchProfile = async (nextProfileId) => {
-            const config = getConfig();
-            if (!config || !nextProfileId) return;
+            if (!getConfig() || !nextProfileId || isSwitchingProfile) return;
+            isSwitchingProfile = true;
+            setProfileRadiosDisabled(true);
             try {
+                // Await any in-flight popup save before switching: its finally may
+                // start a queued re-save (queuedSave in popup.js), which installs a
+                // fresh pendingSave, so loop until none remains. Snapshotting the
+                // config before this await would write stale data back below.
+                let pendingSave;
+                while ((pendingSave = typeof getPendingSave === 'function' ? getPendingSave() : null)) {
+                    await pendingSave;
+                }
                 const syncSettings = await cloudflareSync.loadSettings();
                 const currentProfile = syncSettings.profile;
                 if (currentProfile === nextProfileId) return;
@@ -133,10 +149,14 @@
                 const result = await storage.getLocal(['gestureSyncProfiles']);
                 const profiles = result.gestureSyncProfiles || {};
 
+                // Re-read after all awaits above: a save completing meanwhile may
+                // have replaced appState.config; a pre-await snapshot is stale.
+                const freshConfig = getConfig();
+                if (!freshConfig) return;
                 profiles[currentProfile] = {
                     settings: {
                         schema: 1,
-                        config: deepClone(config)
+                        config: deepClone(freshConfig)
                     }
                 };
 
@@ -163,6 +183,9 @@
             } catch (error) {
                 console.error('[GestureExtension][popup] Failed to switch profile', error);
                 setBackupStatus(`Failed to switch profile: ${error.message}`, 'err');
+            } finally {
+                isSwitchingProfile = false;
+                setProfileRadiosDisabled(false);
             }
         };
 
@@ -220,12 +243,21 @@
             backupPush.disabled = true;
             setBackupStatus('Pushing to cloud...');
             try {
+                if (!getConfig()) {
+                    setBackupStatus('Push failed: settings are still loading', 'err');
+                    return;
+                }
                 await flushPendingSyncSave();
                 const pending = getPendingSave();
                 if (pending) {
                     await pending;
                 }
-                const remote = await cloudflareSync.pushConfig(normalizeConfig(getConfig()), getSyncSettingsFromControls());
+                const currentConfig = getConfig();
+                if (!currentConfig) {
+                    setBackupStatus('Push failed: settings are still loading', 'err');
+                    return;
+                }
+                const remote = await cloudflareSync.pushConfig(normalizeConfig(currentConfig), getSyncSettingsFromControls());
                 setBackupStatus(`Push succeeded · ${syncStatusSuffix(remote.revision)}`, 'ok');
             } catch (error) {
                 setBackupStatus(`Push failed: ${error.message}`, 'err');

@@ -31,8 +31,11 @@
             }
         }
 
-        target.value = nextValue;
-        const caret = start + safeText.length;
+        const maxLength = target.maxLength;
+        const clampedValue =
+            typeof maxLength === 'number' && maxLength >= 0 && nextValue.length > maxLength ? nextValue.slice(0, maxLength) : nextValue;
+        target.value = clampedValue;
+        const caret = Math.min(start + safeText.length, clampedValue.length);
         if (typeof target.setSelectionRange === 'function') {
             target.setSelectionRange(caret, caret);
         }
@@ -56,7 +59,6 @@
         if (document.execCommand) {
             const inserted = document.execCommand('insertText', false, safeText);
             if (inserted) {
-                target.dispatchEvent(new Event('input', { bubbles: true }));
                 return true;
             }
         }

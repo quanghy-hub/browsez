@@ -65,14 +65,48 @@
     // Set when storage changes (content script / cloud) while a save snapshot is in
     // flight: that save resolves with a stale config, so re-read after it finishes.
     let refreshAfterSave = false;
-    const hasFocusedControl = () => {
+    let queuedSave = false;
+    let saveErrorBanner = null;
+    const isTyping = () => {
         const active = document.activeElement;
-        if (!active || active === document.body) return false;
-        if (els.popupRoot?.contains && typeof els.popupRoot.contains === 'function') return els.popupRoot.contains(active);
-        return isTyping();
+        if (active instanceof HTMLTextAreaElement) return true;
+        return active instanceof HTMLInputElement && !['checkbox', 'radio', 'button', 'range', 'color'].includes(active.type);
+    };
+    const getSaveErrorBanner = (createIfMissing = false) => {
+        let banner = safeGetElementById('save-status') || saveErrorBanner;
+        if (!banner && createIfMissing && els.popupRoot && typeof document !== 'undefined' && typeof document.createElement === 'function') {
+            banner = document.createElement('p');
+            banner.id = 'save-status';
+            banner.className = 'section-note save-status';
+            banner.setAttribute('role', 'alert');
+            els.popupRoot.appendChild(banner);
+            saveErrorBanner = banner;
+        }
+        return banner;
+    };
+    const showSaveError = (error) => {
+        try {
+            const banner = getSaveErrorBanner(true);
+            if (!banner) return;
+            const detail = error?.message ? String(error.message) : 'Unknown error';
+            banner.textContent = `Save failed: ${detail}`;
+            banner.hidden = false;
+        } catch {
+            // Partial DOM: error banner is best-effort.
+        }
+    };
+    const clearSaveError = () => {
+        try {
+            const banner = getSaveErrorBanner(false);
+            if (!banner) return;
+            banner.textContent = '';
+            banner.hidden = true;
+        } catch {
+            // Partial DOM: error banner is best-effort.
+        }
     };
     const refreshConfigAfterSave = async () => {
-        if (!refreshAfterSave || hasFocusedControl()) return;
+        if (!refreshAfterSave || isTyping()) return;
         refreshAfterSave = false;
         appState.config = await storage.getConfig();
         appState.render();
@@ -80,24 +114,40 @@
 
     const runSave = async () => {
         if (appState.pendingSave) {
+            queuedSave = true;
             return appState.pendingSave;
         }
-        appState.pendingSave = saveEngine
+        clearSaveError();
+        const currentSave = saveEngine
             .save(appState.config, appState.activeHost, els, storage, FIELD_MAP, fieldMapElements)
             .then(async (savedConfig) => {
-                appState.config = savedConfig;
-                appState.render();
-                await refreshConfigAfterSave();
+                if (!refreshAfterSave) {
+                    appState.config = savedConfig;
+                }
+                if (!queuedSave) {
+                    if (!refreshAfterSave) {
+                        appState.render();
+                    }
+                    await refreshConfigAfterSave();
+                }
                 return appState.config;
             })
             .catch((error) => {
                 console.error('[GestureExtension][popup] save failed', error);
+                showSaveError(error);
                 throw error;
             })
             .finally(() => {
                 appState.pendingSave = null;
+                if (queuedSave) {
+                    queuedSave = false;
+                    runSave().catch(() => {
+                        // runSave already reports the failure.
+                    });
+                }
             });
-        return appState.pendingSave;
+        appState.pendingSave = currentSave;
+        return currentSave;
     };
 
     const getActiveTab = () =>
@@ -140,11 +190,6 @@
     // Cập nhật bản config của popup để lần lưu sau không ghi đè thay đổi đó. Form chỉ vẽ lại khi
     // không có lần lưu đang chờ (lần lưu đó tự vẽ lại) và người dùng không đang gõ (vẽ lại khi rời ô).
     let renderWhenIdle = false;
-    const isTyping = () => {
-        const active = document.activeElement;
-        if (active instanceof HTMLTextAreaElement) return true;
-        return active instanceof HTMLInputElement && !['checkbox', 'radio', 'button', 'range', 'color'].includes(active.type);
-    };
     chrome.storage.onChanged.addListener((changes, areaName) => {
         if (areaName !== 'local' || !changes[STORAGE_KEY] || !appState.isReady) return;
         const next = normalizeConfig(changes[STORAGE_KEY].newValue);

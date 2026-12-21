@@ -1,6 +1,7 @@
 (() => {
     const ext = globalThis.GestureExtension;
-    const apiServices = (ext.shared.apiServices = ext.shared.apiServices || {});
+    ext.shared.apiServices = ext.shared.apiServices || /** @type {NonNullable<GestureExtensionShared['apiServices']>} */ ({});
+    const apiServices = /** @type {NonNullable<GestureExtensionShared['apiServices']>} */ (ext.shared.apiServices);
 
     const TRANSLATE_PROVIDER_OPTIONS = Object.freeze([
         { id: 'google', label: 'Google Translate' },

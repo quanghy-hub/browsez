@@ -15,15 +15,6 @@
     const queryAllDeep = (sel) => (getUtils().queryAllDeep ? getUtils().queryAllDeep(sel) : [...document.querySelectorAll(sel)]);
     const getFullscreenEl = () => (getUtils().getFullscreenEl ? getUtils().getFullscreenEl() : document.fullscreenElement || null);
 
-    // Exact / subdomain host checks: substring matching lets music.youtube.com.evil.com bypass as music host.
-    const pageHostname = () => (typeof location !== 'undefined' ? location.hostname || '' : '');
-    const isExactHost = (host) => pageHostname() === host;
-    const isHostOrSubdomain = (host) => {
-        const h = pageHostname();
-        return h === host || h.endsWith(`.${host}`);
-    };
-    const isMusicYouTubeHost = () => isExactHost('music.youtube.com');
-
     const isTopVideoCandidate = (video, rect = getRect(video)) => {
         if (!rect?.width || !rect?.height) return false;
         const points = [
@@ -79,7 +70,7 @@
     const isDetectableVideo = (video) => {
         if (!video || !video.isConnected) return false;
         if (video.tagName === 'AUDIO') return true;
-        if (isMusicYouTubeHost()) return true;
+        if (typeof location !== 'undefined' && location.hostname && location.hostname.includes('music.youtube.com')) return true;
 
         if (video.currentTime > 0 || (Number.isFinite(video.duration) && video.duration > 0 && !video.paused)) return true;
         if (video.readyState > 0 || (video.videoWidth > 0 && video.videoHeight > 0)) return true;
@@ -179,28 +170,17 @@
             const clean = raw.trim();
             return isValidMediaUrl(clean) ? clean : '';
         }
-        return '';
+        return raw ? String(raw) : '';
     };
 
     const collectDirectVideos = () => {
         const unique = new Set();
-        const isTikTokPage = isHostOrSubdomain('tiktok.com');
-        const isYouTubePage = isHostOrSubdomain('youtube.com') || isHostOrSubdomain('youtube-nocookie.com');
-        const isYtMusicPage = isMusicYouTubeHost();
-        // Hoisted once before the loop, guarded: utils may be absent, and the wrapper does not change mid-scan.
-        const wrapperHasVideo = (() => {
-            try {
-                return !!getUtils().$?.('fvp-wrapper')?.querySelector?.('video');
-            } catch {
-                return false;
-            }
-        })();
         for (const video of queryAllDeep('video, audio')) {
             if (!video?.isConnected || video.closest('#fvp-wrapper')) continue;
 
             if (!isDetectableVideo(video)) continue;
 
-            const isTikTok = isTikTokPage;
+            const isTikTok = typeof location !== 'undefined' && location.hostname?.includes('tiktok.com');
 
             try {
                 const style = window.getComputedStyle(video);
@@ -225,15 +205,18 @@
                 if (!isMostlyInViewport(video)) continue;
             }
 
-            const isYouTube = isYouTubePage;
+            const isYouTube =
+                typeof location !== 'undefined' &&
+                (location.hostname?.includes('youtube.com') || location.hostname?.includes('youtube-nocookie.com'));
             if (isYouTube) {
                 const isMainPlayer = video.classList?.contains?.('html5-main-video') || video.closest?.('#movie_player');
                 if (!isMainPlayer) continue;
-                if (wrapperHasVideo) continue;
+                const wrapper = videoFloating.core.utils.$('fvp-wrapper');
+                if (wrapper?.querySelector('video')) continue;
             }
 
             const isAudio = video.tagName === 'AUDIO';
-            const isYtMusic = isYtMusicPage;
+            const isYtMusic = typeof location !== 'undefined' && location.hostname?.includes('music.youtube.com');
             const rect = getRect(video);
             const sourceCandidate = getVideoSourceCandidate(video);
             const hasMediaSource = Boolean(sourceCandidate);
@@ -364,7 +347,10 @@
         getDirectVideoSequence,
         getDirectVideos,
         getFullscreenMedia,
+        isVisibleIframe,
+        getIframeSrc,
         isLikelyVideoIframe,
+        isRedundantIframeCandidate,
         getTrackedIframeEntries,
         getUntrackedVideoIframes,
         isVideoActivelyPlaying,

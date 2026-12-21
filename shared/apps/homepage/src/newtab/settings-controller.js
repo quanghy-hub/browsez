@@ -6,7 +6,7 @@ import { isFirefox } from './platform.js';
 const FAVICON_ORIGINS = [
   'https://www.google.com/*',
   'https://*.gstatic.com/*',
-  'https://icons.duckduckgo.com/*'
+  'https://icon.horse/*'
 ];
 
 export function createSettingsController({

@@ -4,18 +4,21 @@
     const createMemoryCache = ({ maxSize = 200 } = {}) => {
         const store = new Map();
         const trim = () => {
-            if (store.size <= maxSize) return;
-            const oldestKeys = [...store.entries()]
-                .sort((a, b) => (a[1]?.ts ?? 0) - (b[1]?.ts ?? 0))
-                .slice(0, store.size - maxSize)
-                .map(([key]) => key);
-            oldestKeys.forEach((key) => store.delete(key));
+            while (store.size > maxSize) {
+                const oldestKey = store.keys().next().value;
+                store.delete(oldestKey);
+            }
         };
         return {
             get(key) {
-                return store.get(key);
+                if (!store.has(key)) return undefined;
+                const entry = store.get(key);
+                store.delete(key);
+                store.set(key, entry);
+                return entry;
             },
             set(key, value) {
+                if (store.has(key)) store.delete(key);
                 store.set(key, { ...value, ts: value?.ts ?? Date.now() });
                 trim();
             },
@@ -42,6 +45,10 @@
         if (signal?.aborted) throw createAbortError(signal);
     };
 
+    /**
+     * @param {string} text
+     * @param {TranslateOptions} [options]
+     */
     const translateDetailed = async (
         text,
         { cache, provider, targetLanguage, cleanResult = false, offlineBudgetMs, sourceLanguage, signal } = {}
@@ -60,8 +67,10 @@
             };
         }
 
+        const cacheKey = `${provider || ''}|${sourceLanguage || 'auto'}|${targetLanguage || ''}|${key}`;
+
         if (cache) {
-            const cached = cache.get(key);
+            const cached = cache.get(cacheKey);
             if (cached?.result) {
                 return {
                     text: key,
@@ -84,6 +93,7 @@
             ...(sourceLanguage ? { sourceLanguage } : {}),
             ...(Number.isFinite(offlineBudgetMs) ? { offlineBudgetMs } : {})
         });
+        /** @type {any} */
         let payload;
         if (signal) {
             let onAbort;
@@ -113,7 +123,7 @@
         }
 
         if (cache && result) {
-            cache.set(key, {
+            cache.set(cacheKey, {
                 result,
                 provider: payload?.provider || provider || '',
                 sourceLanguage: payload?.sourceLanguage || 'auto',

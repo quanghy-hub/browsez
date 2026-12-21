@@ -65,12 +65,16 @@
             },
             destroy() {
                 window.clearTimeout(state.editableSelectionTimer);
+                state.editableSelectionTimer = 0;
+                editableSelectionManager.destroy?.();
                 hideEditableSelectionPanelRef.current?.();
+                dom.destroyEditableSelectionPanel?.();
                 // Huỷ mọi request dịch đang chờ + đóng các khung đang mở.
                 blockTranslationManager.abortAll?.();
                 actions.clearCache();
                 uninstallEvents();
                 dom.removeAllTranslationBoxes();
+                dom.removeStyles?.();
             }
         };
     };

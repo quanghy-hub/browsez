@@ -6,7 +6,8 @@ import {
   getStateEndpoint,
   mergeLocalAddsIntoRemote,
   mergeDeletedMaps,
-  normalizeWorkerUrl
+  normalizeWorkerUrl,
+  pullCloudflareState
 } from '../src/newtab/sync-api.js';
 import {
   normalizeDeletedMap,
@@ -154,10 +155,10 @@ test('merges deletedMap tombstones from both sides keeping the newest timestamp'
 
 test('mergeDeletedMaps unions maps and ignores invalid entries', () => {
   const now = Date.now();
-  assert.deepEqual(
-    mergeDeletedMaps({ a: now - 3 }, { a: now - 1, b: now - 2 }, { b: 'x' }),
-    { a: now - 1, b: now - 2 }
-  );
+  assert.deepEqual(mergeDeletedMaps({ a: now - 3 }, { a: now - 1, b: now - 2 }, { b: 'x' }), {
+    a: now - 1,
+    b: now - 2
+  });
   assert.deepEqual(mergeDeletedMaps(null, undefined), {});
 });
 
@@ -422,5 +423,22 @@ test('edits landing mid-push keep the pending flag so nothing is lost', async (t
     setCalls.filter((entry) => 'syncPending' in entry).length,
     0,
     'pending flag must stay set until the newer edit is confirmed pushed'
+  );
+});
+
+test('pullCloudflareState aborts and rejects when the worker hangs', async (t) => {
+  mockGlobal(t, 'fetch', (_url, opts) => {
+    return new Promise((_resolve, reject) => {
+      opts.signal.addEventListener('abort', () => {
+        const err = new Error('The operation was aborted');
+        err.name = 'AbortError';
+        reject(err);
+      });
+    });
+  });
+
+  await assert.rejects(
+    pullCloudflareState('https://worker.dev', 'secret', { timeoutMs: 15 }),
+    /timed out after 15ms/
   );
 });

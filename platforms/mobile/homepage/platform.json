@@ -7,6 +7,8 @@
     "package-lock.json",
     "CHROMEWEBSTORE.md",
     "README.md",
-    "eslint.config.mjs"
+    "eslint.config.mjs",
+    "jsconfig.json",
+    "scripts/smoke-helium.mjs"
   ]
 }

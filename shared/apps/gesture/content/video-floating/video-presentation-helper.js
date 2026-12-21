@@ -18,8 +18,7 @@
             objectFit: '',
             objectPosition: '',
             transform: '',
-            transition: '',
-            opacity: ''
+            transition: ''
         });
     };
 
@@ -84,6 +83,7 @@
 
     videoFloating.presentationHelper = {
         captureVideoPresentation,
+        resetVideoPresentation,
         restoreVideoPresentation,
         moveNode,
         restoreNode,

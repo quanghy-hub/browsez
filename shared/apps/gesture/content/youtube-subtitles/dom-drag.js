@@ -12,7 +12,7 @@
             let pending = null;
             let destroyed = false;
 
-            const applyPosition = (left, top) => {
+            const applyPosition = (left, top, { dragging = true } = {}) => {
                 // Luôn đặt theo cạnh trái/trên: vị trí lưu lại khôi phục đúng chỗ, không lật hay giật nửa khung.
                 const nextLeft = Math.max(0, Math.min(left, window.innerWidth - (container.offsetWidth || 0)));
                 const nextTop = Math.max(0, Math.min(top, window.innerHeight - (container.offsetHeight || 0)));
@@ -28,7 +28,9 @@
                         container.style[property] = value;
                     }
                 }
-                container.classList.add('yt-sub-dragging');
+                if (dragging) {
+                    container.classList.add('yt-sub-dragging');
+                }
                 container.dataset.dragLeft = String(nextLeft);
                 container.dataset.dragTop = String(nextTop);
                 return { left: nextLeft, top: nextTop };
@@ -107,13 +109,15 @@
                 else if (event.key === 'ArrowDown') deltaY = step;
                 else return;
                 event.preventDefault?.();
+                event.stopPropagation?.();
                 flushPending();
                 const rect = container.getBoundingClientRect?.();
                 const storedLeft = Number(container.dataset.dragLeft);
                 const storedTop = Number(container.dataset.dragTop);
                 const baseLeft = Number.isFinite(storedLeft) && container.dataset.dragLeft ? storedLeft : rect?.left || 0;
                 const baseTop = Number.isFinite(storedTop) && container.dataset.dragTop ? storedTop : rect?.top || 0;
-                applyPosition(baseLeft + deltaX, baseTop + deltaY);
+                applyPosition(baseLeft + deltaX, baseTop + deltaY, { dragging: false });
+                container.classList.remove('yt-sub-dragging');
                 persistCurrentPosition();
             };
             container.addEventListener('keydown', onKeyDown);

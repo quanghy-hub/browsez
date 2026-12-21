@@ -35,10 +35,11 @@
     const EDITABLE_TAGS = ['INPUT', 'TEXTAREA', 'SELECT'];
     // A cancelled selectstart inside these is intentional (buttons, media, form fields), not a copy block.
     const NON_TEXT_SELECTOR = 'button, [draggable="true"], canvas, svg, video, [role="slider"], [role="button"], input, textarea, select';
-    // Extension UI roots (mirrors shared/extension-ui-guard.js) are never forced selectable.
-    const EXTENSION_UI_SELECTOR =
-        '#fvp-master-icon, #fvp-menu, #fvp-container, .gesture-google-search-trigger, .gesture-google-search-panel, #gesture-quick-search-ui-host, .gesture-quick-search-bubble';
-    const STYLE_EXCLUDED_SELECTOR = `${NON_TEXT_SELECTOR}, ${EXTENSION_UI_SELECTOR}`;
+    // Extension UI roots from shared/extension-ui-guard.js are never forced selectable.
+    const getStyleExcludedSelector = () => {
+        const uiSelectors = UI_GUARD?.getSelectorList?.() || UI_GUARD?.BASE_EXTENSION_UI_SELECTORS || [];
+        return [NON_TEXT_SELECTOR, ...uiSelectors].filter(Boolean).join(', ');
+    };
     const MIN_TEXT_LENGTH = 20;
     const CONTEXT_MENU_PROBE_MS = 300;
     const BLOCKED_HANDLER_SELECTOR = BLOCKED_HANDLER_NAMES.map((name) => `[${name}]`).join(',');
@@ -49,7 +50,7 @@
     // Removes only the handler attributes for `types` (default: all). Non-Element/Document roots
     // (e.g. window, whose handler props are not visible here) are ignored.
     const clearBlockingHandlers = (root, types = ALL_TYPES, deep = true) => {
-        if (!(root instanceof Element || root instanceof Document)) return;
+        if (!(root instanceof Element || (typeof Document !== 'undefined' && root instanceof Document) || root === document)) return;
         const names = handlerNamesForTypes(types);
         if (!names.length) return;
         const hasHandler = (node) => node instanceof Element && names.some((name) => node.hasAttribute?.(name));
@@ -87,7 +88,7 @@
         style.textContent = `
             html.gesture-unblock-copy,
             html.gesture-unblock-copy body,
-            html.gesture-unblock-copy body *:not(${STYLE_EXCLUDED_SELECTOR}) {
+            html.gesture-unblock-copy body *:not(${getStyleExcludedSelector()}) {
                 -webkit-user-select: text !important;
                 user-select: text !important;
             }
@@ -226,19 +227,20 @@
         // Ctrl+C/X/A are only swallowed when the page blocks the matching copy/cut/selection event,
         // because keyboard-driven copy blockers cancel the shortcut before any copy event fires.
         const unblockCopyShortcut = (event) => {
-            if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
-            shortcutSelectionBefore = selectionSnapshot();
+            if (!isEnabled()) return;
+            if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
             const type = SHORTCUT_TYPES.get(String(event.key || '').toLowerCase());
             if (!type) return;
             if (!isUserEvent(event) || isEditableEvent(event)) return;
-            if (isEnabled() && !blockedTypes.has(type) && detectCopyProtection().has(type)) activate([type]);
+            if (type === 'selectstart') shortcutSelectionBefore = selectionSnapshot();
+            if (!blockedTypes.has(type) && detectCopyProtection().has(type)) activate([type]);
             if (!shouldAllow(event, type)) return;
             clearBlockingHandlers(event.target, [type], false);
             event.stopImmediatePropagation();
         };
 
         const startObserver = () => {
-            if (observer || !document.documentElement) return;
+            if (observer || !document.documentElement || typeof MutationObserver !== 'function') return;
             observer = new MutationObserver((records) => {
                 if (!active || !isEnabled()) return;
                 const seenRoots = new Set();
@@ -357,7 +359,7 @@
         };
 
         const detectShortcut = (event) => {
-            if (!(event.ctrlKey || event.metaKey) || event.altKey || !event.defaultPrevented) return;
+            if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || !event.defaultPrevented) return;
             if (!canDetect(event) || isEditableEvent(event)) return;
             const type = SHORTCUT_TYPES.get(String(event.key || '').toLowerCase());
             if (!type) return;
@@ -428,7 +430,15 @@
 
         const armContextMenuProbe = (event) => {
             stopProbe();
-            if (!canDetect(event) || blockedTypes.has('contextmenu') || !document.documentElement) return;
+            if (
+                !canDetect(event) ||
+                isEditableEvent(event) ||
+                blockedTypes.has('contextmenu') ||
+                !document.documentElement ||
+                typeof MutationObserver !== 'function'
+            ) {
+                return;
+            }
             const observer = new MutationObserver((records) => {
                 if (isMenuLikeMutation(records)) stopProbe();
             });
@@ -444,7 +454,7 @@
 
         const detectContextMenu = (event) => {
             if (!probe) return;
-            if (!event.defaultPrevented || !canDetect(event)) {
+            if (!event.defaultPrevented || !canDetect(event) || isEditableEvent(event)) {
                 stopProbe();
                 return;
             }

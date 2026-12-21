@@ -119,12 +119,10 @@
             const handleWrapperWheel = (event) => {
                 if (ctx.box?.style.display === 'none') return;
                 if (isWrapperToggleBlockedTarget(event.target)) return;
-                // Delegate first: only cancel when the wheel gesture actually seeks or switches,
-                // otherwise a plain vertical scroll over the box must keep propagating.
-                if (!wheel.handle(event)) return;
                 if (event.cancelable) event.preventDefault();
                 event.stopPropagation();
                 event.stopImmediatePropagation?.();
+                wheel.handle(event);
             };
 
             const wrapperEl = $('fvp-wrapper');

@@ -3,8 +3,7 @@
     const videoFloating = (ext.videoFloating = ext.videoFloating || {});
 
     videoFloating.createVideoSwitcher = (ctx, deps, videoCollection, videoLifecycle) => {
-        const { el, $, updatePlaybackOverlayUI, isFeatureEnabled } = deps;
-        const featureOff = () => typeof isFeatureEnabled === 'function' && !isFeatureEnabled();
+        const { el, $, updatePlaybackOverlayUI } = deps;
         const { restoreNode, restoreVideoPresentation, captureVideoPresentation, createTransitionLayer, moveNode } =
             videoFloating.presentationHelper;
 
@@ -23,13 +22,8 @@
             button.click();
 
             const timers = [];
-            let floatTimer = null;
             const stop = () => {
                 timers.forEach((timer) => window.clearTimeout(timer));
-                if (floatTimer) {
-                    window.clearTimeout(floatTimer);
-                    floatTimer = null;
-                }
                 window.removeEventListener('play', onPlay, true);
                 window.removeEventListener('playing', onPlay, true);
                 if (ctx.cancelFeedFollow === stop) ctx.cancelFeedFollow = null;
@@ -37,18 +31,8 @@
             const onPlay = (event) => {
                 const video = event.target;
                 if (video?.tagName !== 'VIDEO' || !video.isConnected || video.closest('#fvp-wrapper')) return;
-                // Detach the follow listeners and the follow timeout, but keep the 80ms float timer
-                // cancellable through ctx.cancelFeedFollow (= stop) until it fires: restore() calls it,
-                // so a close during the delay cannot re-open the shell afterwards.
-                timers.forEach((timer) => window.clearTimeout(timer));
-                window.removeEventListener('play', onPlay, true);
-                window.removeEventListener('playing', onPlay, true);
-                floatTimer = window.setTimeout(() => {
-                    floatTimer = null;
-                    if (ctx.cancelFeedFollow === stop) ctx.cancelFeedFollow = null;
-                    if (featureOff()) return;
-                    floatFunc?.(video);
-                }, 80);
+                stop();
+                timers.push(window.setTimeout(() => floatFunc?.(video), 80));
             };
             window.addEventListener('play', onPlay, true);
             window.addEventListener('playing', onPlay, true);
@@ -75,10 +59,6 @@
         };
 
         const switchVid = (dir, floatFunc, onEnded) => {
-            if (featureOff()) {
-                videoLifecycle.restore?.(() => cleanupSwitchTransition());
-                return;
-            }
             if (ctx.state.isSwitchingVideo) return;
             const sequence = videoCollection.getVideos();
             if (!sequence.length) return;
@@ -126,26 +106,21 @@
                 nextParent
             };
 
-            const reducedMotion = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-            let outgoingLayer = null;
-            let incomingLayer = null;
-            if (!reducedMotion) {
-                videoLifecycle.clearWrapper(wrapper, [currentVideo]);
-                outgoingLayer = createTransitionLayer(currentVideo, dir > 0 ? 'is-outgoing-up' : 'is-outgoing-down', el, wrapper);
-                incomingLayer = createTransitionLayer(
-                    nextVideo,
-                    dir > 0 ? 'is-incoming-from-bottom' : 'is-incoming-from-top',
-                    el,
-                    wrapper
-                );
-                if (!outgoingLayer || !incomingLayer) {
-                    ctx.state.switchTransition = null;
-                    restoreNode(nextVideo, nextParent, nextPlaceholder);
-                    restoreVideoPresentation(nextVideo);
-                    ctx.state.isSwitchingVideo = false;
-                    floatFunc?.(nextVideo);
-                    return;
-                }
+            videoLifecycle.clearWrapper(wrapper, [currentVideo]);
+            const outgoingLayer = createTransitionLayer(currentVideo, dir > 0 ? 'is-outgoing-up' : 'is-outgoing-down', el, wrapper);
+            const incomingLayer = createTransitionLayer(
+                nextVideo,
+                dir > 0 ? 'is-incoming-from-bottom' : 'is-incoming-from-top',
+                el,
+                wrapper
+            );
+            if (!outgoingLayer || !incomingLayer) {
+                ctx.state.switchTransition = null;
+                restoreNode(nextVideo, nextParent, nextPlaceholder);
+                restoreVideoPresentation(nextVideo);
+                ctx.state.isSwitchingVideo = false;
+                floatFunc?.(nextVideo);
+                return;
             }
 
             nextVideo.style.objectFit = videoFloating.FIT_MODES[ctx.fitIdx];
@@ -154,24 +129,16 @@
             });
             videoCollection.updateVideoOrderUI(nextVideo);
 
-            if (!reducedMotion) {
-                requestAnimationFrame(() => {
-                    outgoingLayer.classList.add('is-animating');
-                    incomingLayer.classList.add('is-animating');
-                });
-            }
+            requestAnimationFrame(() => {
+                outgoingLayer.classList.add('is-animating');
+                incomingLayer.classList.add('is-animating');
+            });
 
             const finalizeSwitch = () => {
                 if (!ctx.state.isSwitchingVideo) return;
                 clearTimeout(ctx.state.transitionTimer);
                 ctx.state.transitionTimer = 0;
                 ctx.state.isSwitchingVideo = false;
-                if (featureOff()) {
-                    nextVideo.pause?.();
-                    cleanupSwitchTransition();
-                    videoLifecycle.restore?.();
-                    return;
-                }
                 restoreNode(currentVideo, previousParent, previousPlaceholder);
                 restoreVideoPresentation(currentVideo);
                 currentVideo.pause?.();
@@ -179,14 +146,13 @@
                 ctx.origPar = nextParent;
                 ctx.ph = nextPlaceholder;
                 moveNode(wrapper, nextVideo);
-                outgoingLayer?.remove();
-                incomingLayer?.remove();
+                outgoingLayer.remove();
+                incomingLayer.remove();
                 videoLifecycle.clearWrapper(wrapper, [nextVideo]);
                 videoLifecycle.activateCurrentVideo(nextVideo, onEnded);
             };
 
-            if (reducedMotion) finalizeSwitch();
-            else ctx.state.transitionTimer = setTimeout(finalizeSwitch, 260);
+            ctx.state.transitionTimer = setTimeout(finalizeSwitch, 260);
         };
 
         return {

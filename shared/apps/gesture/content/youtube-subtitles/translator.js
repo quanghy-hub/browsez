@@ -58,6 +58,15 @@
         return letters.length && latin.length >= letters.length * 0.9 ? 'en' : '';
     };
 
+    const keyFor = (text, targetLanguage = cacheLanguage) => {
+        const key = String(text || '').trim();
+        if (!key) {
+            return { key: '', sourceLanguage: '', cacheKey: '' };
+        }
+        const sourceLanguage = resolveSourceLanguage(key, targetLanguage);
+        return { key, sourceLanguage, cacheKey: `${sourceLanguage}\u0000${key}` };
+    };
+
     youtubeSubtitles.translator = {
         setTargetLanguage,
         setSourceLanguageProvider(provider) {
@@ -65,55 +74,67 @@
         },
         isOffline: () => offlineActive,
         clearCache() {
-            cache.clear();
+            cache = createCache();
+            pending = new Map();
             offlineActive = false;
+            generation += 1;
         },
         hasCached(text) {
-            const key = String(text || '').trim();
-            return !!key && !!cache.get(key)?.result;
+            const { cacheKey } = keyFor(text);
+            return !!cacheKey && !!cache.get(cacheKey)?.result;
         },
         // Bản dịch đã có (thường do prefetch) để hiện ngay cùng câu gốc, không chờ request.
         getCached(text) {
-            const key = String(text || '').trim();
-            return (key && cache.get(key)?.result) || '';
+            const { cacheKey } = keyFor(text);
+            return (cacheKey && cache.get(cacheKey)?.result) || '';
         },
-        translateCaption(text, settings) {
-            const key = String(text || '').trim();
-            if (!key) {
+        translateCaption(text, settings, options) {
+            const rawKey = String(text || '').trim();
+            if (!rawKey) {
                 return Promise.resolve({ text: '', error: '' });
             }
             // Thiếu targetLang thì giữ cache/ngôn ngữ hiện tại, không xoá cả cache 5000 entry.
             if (settings?.targetLang != null) setTargetLanguage(settings.targetLang);
-            const cached = cache.get(key);
+            const targetLanguage = settings?.targetLang;
+            const { key, sourceLanguage, cacheKey } = keyFor(rawKey, targetLanguage);
+            const cached = cache.get(cacheKey);
             if (cached?.result) {
                 return Promise.resolve({ text: cached.result, error: '' });
             }
-            const sourceLanguage = resolveSourceLanguage(key, settings?.targetLang);
             // Phụ đề đã bằng ngôn ngữ đích (video lồng tiếng Việt, đích tiếng Việt): không dịch, nhớ là "giống gốc"
             // để khung phụ đề chỉ hiện một dòng và prefetch không xếp lại câu này.
-            if (sourceLanguage && sourceLanguage === baseLang(settings?.targetLang)) {
-                cache.set(key, { result: key });
+            if (sourceLanguage && sourceLanguage === baseLang(targetLanguage)) {
+                cache.set(cacheKey, { result: key });
                 return Promise.resolve({ text: key, error: '' });
             }
-            let promise = pending.get(key);
+            const signal = options?.signal || settings?.signal;
+            let promise = pending.get(cacheKey);
             if (!promise) {
                 const requestCache = cache;
                 const requestPending = pending;
                 const requestGeneration = generation;
-                const requestTargetLang = settings?.targetLang;
+                const requestTargetLang = targetLanguage;
                 promise = (async () => {
                     const isStale = () => requestGeneration !== generation || requestCache !== cache;
                     try {
                         const result = await translateDetailed(key, {
-                            cache: requestCache,
                             targetLanguage: requestTargetLang,
-                            sourceLanguage
+                            sourceLanguage,
+                            ...(signal ? { signal } : {})
                         });
-                        // Đổi ngôn ngữ đích giữa chừng: bỏ bản dịch ngôn ngữ cũ, caller hiện câu gốc
-                        // rồi nhịp render kế sẽ xin lại bằng ngôn ngữ mới.
+                        // Đổi ngôn ngữ đích hoặc xoá cache giữa chừng: bỏ bản dịch cũ, caller hiện câu gốc
+                        // rồi nhịp render kế sẽ xin lại bằng ngôn ngữ/video mới.
                         if (isStale()) return { text: '', error: '' };
                         const translated = String(result?.translatedText || '').trim();
                         if (translated) {
+                            requestCache.set(cacheKey, {
+                                result: translated,
+                                provider: result?.provider || '',
+                                sourceLanguage: result?.sourceLanguage || sourceLanguage || 'auto',
+                                targetLanguage: result?.targetLanguage || requestTargetLang || '',
+                                fallbackReason: result?.fallbackReason || '',
+                                ts: Date.now()
+                            });
                             offlineActive = result?.provider === 'bergamot-offline';
                             return { text: translated, error: '' };
                         }
@@ -124,10 +145,10 @@
                         offlineActive = false;
                         return { text: '', error: String(error?.message || 'Lỗi dịch tạm thời, thử lại sau.') };
                     } finally {
-                        requestPending.delete(key);
+                        requestPending.delete(cacheKey);
                     }
                 })();
-                requestPending.set(key, promise);
+                requestPending.set(cacheKey, promise);
             }
             return promise;
         }

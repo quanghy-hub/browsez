@@ -57,7 +57,7 @@ module.exports = async ({ runTest, assert }) => {
 
     await runTest('cloudflareSync: loadSettings nạp cấu hình mặc định', async () => {
         const settings = await cloudflareSync.loadSettings();
-        assert.equal(settings.workerUrl, 'https://extension.quavav15-6.workers.dev');
+        assert.equal(settings.workerUrl, '');
         assert.equal(settings.profile, 'macbook');
         assert.equal(settings.mode, 'manual');
     });

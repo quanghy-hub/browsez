@@ -52,6 +52,7 @@
         return {
             showSeekNotice,
             destroySeekNotice,
+            removeSeekNotice: destroySeekNotice,
             destroy: destroySeekNotice,
             remove: destroySeekNotice
         };

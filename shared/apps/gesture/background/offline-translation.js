@@ -94,8 +94,10 @@
     const MODEL_CONFIG = store.MODEL_CONFIG;
 
     let state = { status: 'idle', step: 0, totalSteps: TOTAL_STEPS, label: '', error: '' };
+    let stateDirty = false;
     let readyCache = null;
     let downloadChain = null;
+    let activeDownloadAbort = null;
     // Token hủy tải: removeModel() tăng token này để vòng tải đang bay dừng lại
     // thay vì ghi đè file vừa xoá rồi nạp sẵn model đã bị xoá.
     let downloadGeneration = 0;
@@ -142,6 +144,10 @@
     chrome.storage.local
         .get(STATE_KEY)
         .then((saved) => {
+            // Không để hydration trễ từ storage ghi đè trạng thái live mới hơn.
+            if (stateDirty) {
+                return;
+            }
             if (saved && saved[STATE_KEY]) {
                 state = { ...state, ...saved[STATE_KEY] };
                 if (state.status === 'downloading') {
@@ -173,6 +179,7 @@
     };
 
     const setState = async (patch) => {
+        stateDirty = true;
         state = { ...state, ...patch };
         await persistState();
     };
@@ -222,30 +229,74 @@
     // ---- Host dự phòng cho MOBILE (Kiwi/Chromium Android) -------------------
     /* global importScripts */
     let swLoadPromises = new Map();
+    let swRuntimePromise = null;
     let swService = null;
     const swModels = new Map();
 
-    async function ensureSwRuntime() {
+    const deleteWasmObject = (obj) => {
+        try {
+            obj?.delete?.();
+        } catch {
+            // Bỏ qua lỗi giải phóng WASM khi dọn dẹp để không che lỗi gốc.
+        }
+    };
+
+    const deleteSwModels = () => {
+        for (const model of swModels.values()) {
+            deleteWasmObject(model);
+        }
+        swModels.clear();
+        swLoadPromises.clear();
+    };
+
+    const resetSwRuntime = () => {
+        deleteSwModels();
+        deleteWasmObject(swService);
+        swService = null;
+        swRuntimePromise = null;
+    };
+
+    function ensureSwRuntime() {
         if (swService) {
-            return;
+            return Promise.resolve();
         }
-        const [glueBuf, wasmBytes] = await Promise.all([idbGet('engine.glue'), idbGet('engine.wasm')]);
-        if (!glueBuf || !wasmBytes) {
-            throw new Error('Thiếu engine offline trong IndexedDB');
+        if (swRuntimePromise) {
+            return swRuntimePromise;
         }
-        const glueText = typeof glueBuf === 'string' ? glueBuf : new TextDecoder().decode(glueBuf);
-        const glueUrl = URL.createObjectURL(new Blob([glueText], { type: 'text/javascript' }));
-        self.Module = { wasmBinary: wasmBytes, print() {}, printErr() {} };
-        await new Promise((resolve, reject) => {
-            const timeout = setTimeout(() => reject(new Error('SW WASM init timeout')), 30000);
-            self.Module.onRuntimeInitialized = () => {
-                clearTimeout(timeout);
-                resolve();
-            };
-            importScripts(glueUrl);
+        swRuntimePromise = (async () => {
+            if (typeof globalThis.WorkerGlobalScope !== 'function' || typeof importScripts !== 'function') {
+                throw new Error('Môi trường hiện tại không hỗ trợ chạy WASM trực tiếp (thiếu WorkerGlobalScope)');
+            }
+            const [glueBuf, wasmBytes] = await Promise.all([idbGet('engine.glue'), idbGet('engine.wasm')]);
+            if (!glueBuf || !wasmBytes) {
+                throw new Error('Thiếu engine offline trong IndexedDB');
+            }
+            const glueText = typeof glueBuf === 'string' ? glueBuf : new TextDecoder().decode(glueBuf);
+            const glueUrl = URL.createObjectURL(new Blob([glueText], { type: 'text/javascript' }));
+            try {
+                self.Module = { wasmBinary: wasmBytes, print() {}, printErr() {} };
+                await new Promise((resolve, reject) => {
+                    const timeout = setTimeout(() => reject(new Error('SW WASM init timeout')), 30000);
+                    self.Module.onRuntimeInitialized = () => {
+                        clearTimeout(timeout);
+                        resolve();
+                    };
+                    try {
+                        importScripts(glueUrl);
+                    } catch (error) {
+                        clearTimeout(timeout);
+                        reject(error);
+                    }
+                });
+                swService = new self.Module.BlockingService({ cacheSize: 64 });
+            } finally {
+                URL.revokeObjectURL(glueUrl);
+            }
+        })().catch((error) => {
+            swRuntimePromise = null;
+            throw error;
         });
-        URL.revokeObjectURL(glueUrl);
-        swService = new self.Module.BlockingService({ cacheSize: 64 });
+        return swRuntimePromise;
     }
 
     async function ensureSwModel(pairKey) {
@@ -266,13 +317,26 @@
             if (!modelBytes || !lexBuf || !vocabBuf) {
                 throw new Error(`Thiếu model ${pairKey}`);
             }
-            const alignedModel = prepareAligned(modelBytes, self.Module, 256);
-            const alignedShortlist = prepareAligned(lexBuf, self.Module, 64);
-            const alignedVocabs = new self.Module.AlignedMemoryList();
-            alignedVocabs.push_back(prepareAligned(vocabBuf, self.Module, 64));
-            const model = new self.Module.TranslationModel(MODEL_CONFIG, alignedModel, alignedShortlist, alignedVocabs, null);
-            swModels.set(pairKey, model);
-            return model;
+            let alignedModel = null;
+            let alignedShortlist = null;
+            let alignedVocab = null;
+            let alignedVocabs = null;
+            try {
+                alignedModel = prepareAligned(modelBytes, self.Module, 256);
+                alignedShortlist = prepareAligned(lexBuf, self.Module, 64);
+                alignedVocab = prepareAligned(vocabBuf, self.Module, 64);
+                alignedVocabs = new self.Module.AlignedMemoryList();
+                alignedVocabs.push_back(alignedVocab);
+                const model = new self.Module.TranslationModel(MODEL_CONFIG, alignedModel, alignedShortlist, alignedVocabs, null);
+                swModels.set(pairKey, model);
+                return model;
+            } catch (error) {
+                deleteWasmObject(alignedVocabs);
+                deleteWasmObject(alignedVocab);
+                deleteWasmObject(alignedShortlist);
+                deleteWasmObject(alignedModel);
+                throw error;
+            }
         })().catch((error) => {
             swLoadPromises.delete(pairKey);
             throw error;
@@ -413,6 +477,8 @@
         }
         downloadChain = (async () => {
             const generation = downloadGeneration;
+            const abortController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            activeDownloadAbort = abortController;
             const cancelled = () => ({ ok: false, error: 'Đã huỷ tải offline' });
             try {
                 await setState({ status: 'downloading', step: 0, totalSteps: TOTAL_STEPS, label: '', error: '' });
@@ -422,10 +488,13 @@
                         continue;
                     }
                     await setState({ step: index, label: `Đang tải ${item.label}…` });
-                    const compressed = await fetchBuffer(item.url);
+                    const compressed = await fetchBuffer(item.url, abortController ? { signal: abortController.signal } : undefined);
                     const raw = await gunzipIfNeeded(compressed, item.gz);
                     if (item.sha256 && (await sha256Hex(raw)) !== item.sha256) {
                         throw new Error(`Checksum sai cho ${item.label}`);
+                    }
+                    if (generation !== downloadGeneration) {
+                        return cancelled();
                     }
                     await idbPut(item.key, item.isText ? new TextDecoder().decode(raw) : raw);
                     // removeModel() đã tăng token trong lúc tải: dừng lặng lẽ,
@@ -439,16 +508,21 @@
                 }
                 readyCache = null;
                 verifiedPairs.clear();
-                swModels.clear();
-                swLoadPromises.clear();
+                deleteSwModels();
                 await setState({ status: 'ready', step: TOTAL_STEPS, label: 'Đã sẵn sàng', error: '' });
                 // Nạp sẵn vào bộ nhớ để lượt dịch đầu tiên không trả chi phí nạp lạnh.
                 void prewarm();
                 return { ok: true };
             } catch (error) {
+                if (generation !== downloadGeneration) {
+                    return cancelled();
+                }
                 await setState({ status: 'error', error: String(error?.message || error) });
                 return { ok: false, error: String(error?.message || error) };
             } finally {
+                if (activeDownloadAbort === abortController) {
+                    activeDownloadAbort = null;
+                }
                 downloadChain = null;
             }
         })();
@@ -459,6 +533,11 @@
         // Huỷ lượt tải đang bay trước: tăng token để vòng tải dừng sau file
         // vừa ghi, rồi chờ nó kết thúc mới xoá — tránh file bị ghi lại sau xoá.
         downloadGeneration += 1;
+        try {
+            activeDownloadAbort?.abort();
+        } catch {
+            // AbortController của môi trường khác.
+        }
         if (downloadChain) {
             try {
                 await downloadChain;
@@ -467,11 +546,10 @@
             }
         }
         await Promise.all([...TRANSLATE_REQUIRED_KEYS, ...LEGACY_KEYS].map((key) => idbDelete(key)));
-        readyCache = null;
+        readyCache = false;
         verifiedPairs.clear();
         loadInFlight.clear();
-        swModels.clear();
-        swLoadPromises.clear();
+        resetSwRuntime();
         // Giải phóng WASM Bergamot đang nằm trong offscreen.
         await globalThis.BrowsezOffscreen?.closeOffscreenDocument?.();
         await setState({ status: 'idle', step: 0, label: '', error: '' });
@@ -511,7 +589,8 @@
             let result = null;
             if (typeof chrome.offscreen?.createDocument === 'function') {
                 let expired = false;
-                const translatePromise = sendToEngine('offline-engine/translate', { text, pair: pairKey }, 10000)
+                let timer = null;
+                const translatePromise = sendToEngine('offline-engine/translate', { text, pair: pairKey }, budget)
                     .then((response) => String(response?.text || '').trim() || null)
                     .catch((error) => {
                         failure = { reason: 'engine-error', message: error?.message || String(error) };
@@ -519,13 +598,15 @@
                     });
                 const winner = await Promise.race([
                     translatePromise,
-                    new Promise((resolve) =>
-                        setTimeout(() => {
+                    new Promise((resolve) => {
+                        timer = setTimeout(() => {
                             expired = true;
                             resolve(undefined);
-                        }, budget)
-                    )
-                ]);
+                        }, budget);
+                    })
+                ]).finally(() => {
+                    if (timer) clearTimeout(timer);
+                });
                 result = winner ?? null;
                 if (!result && expired) {
                     failure = { reason: 'translate-timeout', message: `Engine không trả lời trong ${budget}ms` };

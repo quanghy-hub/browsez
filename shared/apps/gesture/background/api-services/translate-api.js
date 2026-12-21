@@ -123,6 +123,9 @@
                     if (deadlineExceeded) {
                         throw timeoutError(fallbackError);
                     }
+                    if (controller.signal.aborted || fallbackError?.name === 'AbortError') {
+                        throw fallbackError;
+                    }
                     throw new Error(google.getFriendlyTranslateError(primaryError, fallbackError), { cause: fallbackError });
                 }
             }

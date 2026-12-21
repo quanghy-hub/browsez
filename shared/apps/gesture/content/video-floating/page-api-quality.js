@@ -1,66 +1,5 @@
-    // Only media the extension itself floated (wrapped) or a verified Artplayer video may be
-    // driven by quality/HLS/source switching. The page's first video/audio is never a fallback:
-    // with nothing floating it would silently change an unrelated element.
-    const getFloatingVideo = () => {
-        const wrapped = document.querySelector('#fvp-wrapper video, #fvp-wrapper audio');
-        if (wrapped) return wrapped;
-        const artVideo = window.artInstance && window.artInstance.video;
-        return artVideo || null;
-    };
-    // URLs the floating media element itself declares: its src/currentSrc, the data-* candidate
-    // pool the detector harvests, and every <source> child's src/data-*. The legitimate
-    // attach-hls sender resolves exactly this pool against the page — often a cross-origin CDN —
-    // so the allowlist must cover the whole pool, not just currentSrc/src (which are empty in
-    // precisely the case the sender fires: media with data-*/<source> candidates but no src yet).
-    const MEDIA_URL_KEYS = [
-        ['source', 'data-source'],
-        ['src', 'data-src'],
-        ['videoSrc', 'data-video-src'],
-        ['url', 'data-url'],
-        ['file', 'data-file'],
-        ['hls', 'data-hls'],
-        ['mp4', 'data-mp4'],
-        ['original', 'data-original']
-    ];
-    const collectMediaOwnUrls = (video) => {
-        const urls = new Set();
-        const add = (value) => {
-            if (!value || typeof value !== 'string') return;
-            try {
-                urls.add(new URL(value.trim(), location.href).href);
-            } catch {
-                // Unparseable candidates never match a parsed attach URL.
-            }
-        };
-        const addFrom = (element) => {
-            if (!element) return;
-            add(element.src);
-            add(element.getAttribute?.('src'));
-            for (const [datasetKey, attribute] of MEDIA_URL_KEYS) {
-                add(element.dataset?.[datasetKey]);
-                add(element.getAttribute?.(attribute));
-            }
-        };
-        add(video.currentSrc);
-        addFrom(video);
-        try {
-            for (const sourceElement of video.querySelectorAll?.('source') || []) {
-                addFrom(sourceElement);
-            }
-        } catch {
-            // A hostile or broken media subtree must not break the guard.
-        }
-        return urls;
-    };
-    const isFloatingMediaOwnUrl = (href) => {
-        const video = getFloatingVideo();
-        if (!video) return false;
-        try {
-            return collectMediaOwnUrls(video).has(href);
-        } catch {
-            return false;
-        }
-    };
+    const getFloatingVideo = () =>
+        document.querySelector('#fvp-wrapper video, #fvp-wrapper audio') || document.querySelector('video, audio');
     // Posted to this same window only (structured clone, works across Firefox Xrays).
     const postBridgeMessage = (payload) => {
         try {
@@ -118,12 +57,7 @@
     };
 
     const detectVideoJsPlayer = (video) => {
-        let player;
-        try {
-            player = video?.player || video?.__player || (video ? window.videojs?.getPlayer?.(video.id || video.getAttribute?.('id')) : undefined);
-        } catch {
-            return null;
-        }
+        const player = video?.player || video?.__player || window.videojs?.getPlayer?.(video.id || video.getAttribute('id'));
         if (!player?.qualityLevels) return null;
         return {
             type: 'videojs',
@@ -259,35 +193,21 @@
         };
     };
 
-    // One throwing detector must not break resolution of the others (or the reply entirely).
-    const tryDetectQualityPlayer = (detect) => {
-        try {
-            return detect();
-        } catch {
-            return null;
-        }
-    };
-
     const resolveQualityController = () => {
         const video = getFloatingVideo();
         return (
-            tryDetectQualityPlayer(() => detectYouTubePlayer()) ||
-            tryDetectQualityPlayer(() => detectVideoJsPlayer(video)) ||
-            tryDetectQualityPlayer(() => detectHlsPlayer(video)) ||
-            tryDetectQualityPlayer(() => detectShakaPlayer(video)) ||
-            tryDetectQualityPlayer(() => detectPlyrPlayer(video)) ||
-            tryDetectQualityPlayer(() => detectSourceLevels(video))
+            detectYouTubePlayer() ||
+            detectVideoJsPlayer(video) ||
+            detectHlsPlayer(video) ||
+            detectShakaPlayer(video) ||
+            detectPlyrPlayer(video) ||
+            detectSourceLevels(video)
         );
     };
 
     const handleGetQuality = () => {
-        let levels = [];
-        try {
-            const controller = resolveQualityController();
-            levels = controller ? uniqueLevels(controller.getLevels() || []) : [];
-        } catch {
-            levels = [];
-        }
+        const controller = resolveQualityController();
+        const levels = controller ? uniqueLevels(controller.getLevels() || []) : [];
         postBridgeMessage({ type: 'fvp-page-quality-result', detail: levels });
     };
 
@@ -305,12 +225,7 @@
         // Only accept a level the player itself currently offers — never an arbitrary
         // value (e.g. a foreign URL that would be assigned to video.src).
         const key = `${item.type}:${String(item.value)}`;
-        let known;
-        try {
-            known = (controller.getLevels() || []).find((level) => `${level.type}:${String(level.value)}` === key);
-        } catch {
-            return;
-        }
+        const known = (controller.getLevels() || []).find((level) => `${level.type}:${String(level.value)}` === key);
         if (!known) return;
         try {
             controller.setQuality(known);
@@ -326,12 +241,6 @@
     let attachedHls = null;
 
     const handleDestroyHls = () => {
-        // Unfloat/destroy also invalidates any pending seek confirmation (page-api-seek.js).
-        try {
-            if (typeof cancelPendingSeekConfirm === 'function') cancelPendingSeekConfirm();
-        } catch {
-            // The seek section may not be loaded yet during initial script setup.
-        }
         if (!attachedHls) return;
         try {
             attachedHls.destroy();
@@ -356,10 +265,6 @@
         source = parsedUrl.href;
         const video = getFloatingVideo();
         if (!video) return;
-        // Same-window page scripts share this bridge, so a syntactically valid foreign URL is not
-        // enough: only same-origin URLs or URLs the floating media element itself declares
-        // (src/data-*/<source> pool, resolved) may be attached.
-        if (parsedUrl.origin !== location.origin && !isFloatingMediaOwnUrl(source)) return;
         handleDestroyHls();
         if (window.Hls && window.Hls.isSupported()) {
             try {

@@ -121,10 +121,12 @@
             if (!button) {
                 return;
             }
-            button.classList.toggle('is-active', enabled);
-            button.innerHTML = enabled ? ICONS.translateActive : ICONS.translate;
-            button.title = enabled ? 'Tắt dịch (⌥T / Alt+T)' : 'Dịch phụ đề (⌥T / Alt+T)';
-            button.setAttribute('aria-label', enabled ? 'Tắt dịch phụ đề' : 'Dịch phụ đề');
+            const active = !!enabled;
+            button.classList.toggle('is-active', active);
+            button.innerHTML = active ? ICONS.translateActive : ICONS.translate;
+            button.title = active ? 'Tắt dịch (⌥T / Alt+T)' : 'Dịch phụ đề (⌥T / Alt+T)';
+            button.setAttribute('aria-label', active ? 'Tắt dịch phụ đề' : 'Dịch phụ đề');
+            button.setAttribute('aria-pressed', active ? 'true' : 'false');
         },
         removeTranslateButtons() {
             teardownFloatingButton('gesture-youtube-subtitles-toggle');

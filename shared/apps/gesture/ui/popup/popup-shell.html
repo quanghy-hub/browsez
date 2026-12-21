@@ -25,6 +25,8 @@
                 </div>
             </header>
 
+            <p id="save-status" class="section-note save-status" role="alert" hidden></p>
+
             <!-- Firefox only: popup.js shows this while <all_urls> site access is not granted yet. -->
             <section id="permission-warning-card" class="card permission-warning-card" style="display: none" role="alert">
                 <h2 class="card-title">Site access needed</h2>
@@ -48,14 +50,17 @@
 
             <!-- Unblock Copy -->
             <section class="card" data-panel-id="unblock-copy">
-                <h2
-                    class="card-title card-title-with-toggle"
-                    data-panel-header
-                    aria-controls="panel-unblock-copy"
-                    aria-expanded="false"
-                    aria-label="Open Unblock Copy settings"
-                >
-                    <span>Unblock Copy</span
+                <h2 class="card-title card-title-with-toggle" data-panel-header>
+                    <button
+                        type="button"
+                        class="panel-toggle"
+                        data-panel-toggle
+                        aria-controls="panel-unblock-copy"
+                        aria-expanded="false"
+                        aria-label="Open Unblock Copy settings"
+                    >
+                        <span>Unblock Copy</span>
+                    </button
                     ><span class="card-title-actions"
                         ><button data-tap class="drag-handle" type="button" data-drag-handle aria-label="Drag to reorder Unblock Copy"></button
                         ><input id="feature-unblock-copy-enabled" type="checkbox" data-tap aria-label="Enable Unblock Copy"
@@ -75,14 +80,17 @@
 
             <!-- Gestures -->
             <section class="card" data-panel-id="gestures">
-                <h2
-                    class="card-title card-title-with-toggle"
-                    data-panel-header
-                    aria-controls="panel-gestures"
-                    aria-expanded="false"
-                    aria-label="Open Gestures settings"
-                >
-                    <span>Gestures</span
+                <h2 class="card-title card-title-with-toggle" data-panel-header>
+                    <button
+                        type="button"
+                        class="panel-toggle"
+                        data-panel-toggle
+                        aria-controls="panel-gestures"
+                        aria-expanded="false"
+                        aria-label="Open Gestures settings"
+                    >
+                        <span>Gestures</span>
+                    </button
                     ><span class="card-title-actions"
                         ><button data-tap class="drag-handle" type="button" data-drag-handle aria-label="Drag to reorder Gestures"></button
                         ><input id="feature-gestures-enabled" type="checkbox" data-tap aria-label="Enable Gestures"
@@ -112,7 +120,7 @@
                             <span class="label-sub">Mode</span>
                             <span class="param"
                                 ><span class="param-name">Open</span
-                                ><select data-tap id="g-lp-mode">
+                                ><select data-tap id="g-lp-mode" aria-label="Long press open mode">
                                     <option value="bg">Bg</option>
                                     <option value="fg">Fg</option>
                                 </select></span
@@ -124,7 +132,7 @@
                             <span class="label-sub">Delay</span>
                             <span class="param"
                                 ><span class="param-name">Ms</span
-                                ><input id="g-lp-ms" class="num small" type="number" data-tap min="200" max="2000" step="50"
+                                ><input id="g-lp-ms" class="num small" type="number" data-tap min="200" max="2000" step="50" aria-label="Long press delay (ms)"
                             /></span>
                             <span class="toggle toggle-empty"></span>
                         </div>
@@ -134,7 +142,7 @@
                             <span class="label-sub">Mode</span>
                             <span class="param"
                                 ><span class="param-name">Open</span
-                                ><select data-tap id="g-rc-mode">
+                                ><select data-tap id="g-rc-mode" aria-label="Right click link open mode">
                                     <option value="bg">Bg</option>
                                     <option value="fg">Fg</option>
                                 </select></span
@@ -147,7 +155,7 @@
                             <span class="label-sub">Close tab</span>
                             <span class="param"
                                 ><span class="param-name">Ms</span
-                                ><input id="g-close-tab-ms" class="num small" type="number" data-tap min="50" max="1000" step="10"
+                                ><input id="g-close-tab-ms" class="num small" type="number" data-tap min="50" max="1000" step="10" aria-label="Double click/tap close tab delay (ms)"
                             /></span>
                             <span class="toggle"><input id="g-close-tab-enabled" type="checkbox" data-tap /></span>
                         </div>
@@ -156,7 +164,7 @@
                             <label class="label-main" for="g-pager-enabled">Pager</label>
                             <span class="label-sub">Hops</span>
                             <span class="param"
-                                ><span class="param-name">Max</span><input id="g-pager-hops" class="num xs" type="number" data-tap min="1" max="5"
+                                ><span class="param-name">Max</span><input id="g-pager-hops" class="num xs" type="number" data-tap min="1" max="5" aria-label="Pager max hops"
                             /></span>
                             <span class="toggle"><input id="g-pager-enabled" type="checkbox" data-tap /></span>
                         </div>
@@ -169,7 +177,7 @@
                             <span class="label-sub">Side</span>
                             <span class="param"
                                 ><span class="param-name">Side</span
-                                ><select data-tap id="g-edge-side">
+                                ><select data-tap id="g-edge-side" aria-label="Edge scroll side">
                                     <option value="both">Both</option>
                                     <option value="left">Left</option>
                                     <option value="right">Right</option>
@@ -181,7 +189,7 @@
                             <span class="label-main label-main-empty"></span>
                             <span class="label-sub">Width</span>
                             <span class="param"
-                                ><span class="param-name">Px</span><input id="g-edge-width" class="num xs" type="number" data-tap min="20" max="120"
+                                ><span class="param-name">Px</span><input id="g-edge-width" class="num xs" type="number" data-tap min="20" max="120" aria-label="Edge scroll width (px)"
                             /></span>
                             <span class="toggle toggle-empty"></span>
                         </div>
@@ -189,7 +197,7 @@
                             <span class="label-main label-main-empty"></span>
                             <span class="label-sub">Speed</span>
                             <span class="param"
-                                ><span class="param-name">Rate</span><input id="g-edge-speed" class="num xs" type="number" data-tap min="1" max="10"
+                                ><span class="param-name">Rate</span><input id="g-edge-speed" class="num xs" type="number" data-tap min="1" max="10" aria-label="Edge scroll speed"
                             /></span>
                             <span class="toggle toggle-empty"></span>
                         </div>
@@ -199,14 +207,17 @@
 
             <!-- Floating Video -->
             <section class="card" data-panel-id="floating-video">
-                <h2
-                    class="card-title card-title-with-toggle"
-                    data-panel-header
-                    aria-controls="panel-video-floating"
-                    aria-expanded="false"
-                    aria-label="Open Floating Video settings"
-                >
-                    <span>Floating Video</span
+                <h2 class="card-title card-title-with-toggle" data-panel-header>
+                    <button
+                        type="button"
+                        class="panel-toggle"
+                        data-panel-toggle
+                        aria-controls="panel-video-floating"
+                        aria-expanded="false"
+                        aria-label="Open Floating Video settings"
+                    >
+                        <span>Floating Video</span>
+                    </button
                     ><span class="card-title-actions"
                         ><button data-tap class="drag-handle" type="button" data-drag-handle aria-label="Drag to reorder Floating Video"></button
                         ><input id="feature-video-floating-enabled" type="checkbox" data-tap aria-label="Enable Floating Video"
@@ -228,7 +239,7 @@
                             <span class="label-sub">Short</span>
                             <span class="param"
                                 ><span class="param-name">Rate</span
-                                ><input id="video-floating-swipe-short" class="num xs" type="number" data-tap min="0.05" max="1" step="0.05"
+                                ><input id="video-floating-swipe-short" class="num xs" type="number" data-tap min="0.05" max="1" step="0.05" aria-label="Short swipe rate"
                             /></span>
                             <span class="toggle toggle-empty"></span>
                         </div>
@@ -237,7 +248,7 @@
                             <span class="label-sub">Long</span>
                             <span class="param"
                                 ><span class="param-name">Rate</span
-                                ><input id="video-floating-swipe-long" class="num xs" type="number" data-tap min="0.05" max="1" step="0.05"
+                                ><input id="video-floating-swipe-long" class="num xs" type="number" data-tap min="0.05" max="1" step="0.05" aria-label="Long swipe rate"
                             /></span>
                             <span class="toggle toggle-empty"></span>
                         </div>
@@ -246,7 +257,7 @@
                             <span class="label-sub">Switch</span>
                             <span class="param"
                                 ><span class="param-name">Px</span
-                                ><input id="video-floating-short-threshold" class="num xs" type="number" data-tap min="50" max="1000" step="10"
+                                ><input id="video-floating-short-threshold" class="num xs" type="number" data-tap min="50" max="1000" step="10" aria-label="Swipe short/long switch threshold (px)"
                             /></span>
                             <span class="toggle toggle-empty"></span>
                         </div>
@@ -264,7 +275,7 @@
                             <span class="label-sub">Diagonal</span>
                             <span class="param"
                                 ><span class="param-name">Rate</span
-                                ><input id="video-floating-diagonal-threshold" class="num xs" type="number" data-tap min="0.5" max="5" step="0.05"
+                                ><input id="video-floating-diagonal-threshold" class="num xs" type="number" data-tap min="0.5" max="5" step="0.05" aria-label="Diagonal gesture threshold"
                             /></span>
                             <span class="toggle toggle-empty"></span>
                         </div>
@@ -273,7 +284,7 @@
                             <span class="label-sub">Throttle</span>
                             <span class="param"
                                 ><span class="param-name">Ms</span
-                                ><input id="video-floating-throttle" class="num xs" type="number" data-tap min="0" max="100" step="5"
+                                ><input id="video-floating-throttle" class="num xs" type="number" data-tap min="0" max="100" step="5" aria-label="Gesture throttle (ms)"
                             /></span>
                             <span class="toggle toggle-empty"></span>
                         </div>
@@ -309,14 +320,17 @@
 
             <!-- Quick Search -->
             <section class="card" data-panel-id="quick-search">
-                <h2
-                    class="card-title card-title-with-toggle"
-                    data-panel-header
-                    aria-controls="panel-quick-search"
-                    aria-expanded="false"
-                    aria-label="Open Quick Search settings"
-                >
-                    <span>Quick Search</span
+                <h2 class="card-title card-title-with-toggle" data-panel-header>
+                    <button
+                        type="button"
+                        class="panel-toggle"
+                        data-panel-toggle
+                        aria-controls="panel-quick-search"
+                        aria-expanded="false"
+                        aria-label="Open Quick Search settings"
+                    >
+                        <span>Quick Search</span>
+                    </button
                     ><span class="card-title-actions"
                         ><button data-tap class="drag-handle" type="button" data-drag-handle aria-label="Drag to reorder Quick Search"></button
                         ><input id="feature-quick-search-enabled" type="checkbox" data-tap aria-label="Enable Quick Search"
@@ -407,14 +421,17 @@
 
             <!-- Inline Translate -->
             <section class="card" data-panel-id="inline-translate">
-                <h2
-                    class="card-title card-title-with-toggle"
-                    data-panel-header
-                    aria-controls="panel-inline-translate"
-                    aria-expanded="false"
-                    aria-label="Open Inline Translate settings"
-                >
-                    <span>Inline Translate</span
+                <h2 class="card-title card-title-with-toggle" data-panel-header>
+                    <button
+                        type="button"
+                        class="panel-toggle"
+                        data-panel-toggle
+                        aria-controls="panel-inline-translate"
+                        aria-expanded="false"
+                        aria-label="Open Inline Translate settings"
+                    >
+                        <span>Inline Translate</span>
+                    </button
                     ><span class="card-title-actions"
                         ><button data-tap class="drag-handle" type="button" data-drag-handle aria-label="Drag to reorder Inline Translate"></button
                         ><input id="feature-inline-translate-enabled" type="checkbox" data-tap aria-label="Enable Inline Translate"
@@ -427,7 +444,7 @@
                             <span class="label-sub">Key</span>
                             <span class="param"
                                 ><span class="param-name">Key</span
-                                ><select data-tap id="inline-translate-hotkey">
+                                ><select data-tap id="inline-translate-hotkey" aria-label="Inline translate hotkey">
                                     <option value="ctrl+d">Ctrl + D</option>
                                     <option value="f2">F2</option>
                                 </select></span
@@ -451,7 +468,7 @@
                             <span class="label-sub">Direction</span>
                             <span class="param"
                                 ><span class="param-name">Swipe</span
-                                ><select data-tap id="inline-translate-swipe-dir">
+                                ><select data-tap id="inline-translate-swipe-dir" aria-label="Inline translate swipe direction">
                                     <option value="both">Both</option>
                                     <option value="left">Left</option>
                                     <option value="right">Right</option>
@@ -464,7 +481,7 @@
                             <span class="label-sub">Distance</span>
                             <span class="param"
                                 ><span class="param-name">Px</span
-                                ><input id="inline-translate-swipe-px" class="num xs" type="number" data-tap min="20" max="240" step="5"
+                                ><input id="inline-translate-swipe-px" class="num xs" type="number" data-tap min="20" max="240" step="5" aria-label="Inline translate swipe distance (px)"
                             /></span>
                             <span class="toggle toggle-empty"></span>
                         </div>
@@ -480,6 +497,7 @@
                                     min="100"
                                     max="1500"
                                     step="50"
+                                    aria-label="Inline translate swipe max duration (ms)"
                             /></span>
                             <span class="toggle toggle-empty"></span>
                         </div>
@@ -506,14 +524,17 @@
 
             <!-- YouTube Subtitles -->
             <section class="card" data-panel-id="youtube-subtitles">
-                <h2
-                    class="card-title card-title-with-toggle"
-                    data-panel-header
-                    aria-controls="panel-youtube-subtitles"
-                    aria-expanded="false"
-                    aria-label="Open YouTube Subtitles settings"
-                >
-                    <span>YouTube Subtitles</span
+                <h2 class="card-title card-title-with-toggle" data-panel-header>
+                    <button
+                        type="button"
+                        class="panel-toggle"
+                        data-panel-toggle
+                        aria-controls="panel-youtube-subtitles"
+                        aria-expanded="false"
+                        aria-label="Open YouTube Subtitles settings"
+                    >
+                        <span>YouTube Subtitles</span>
+                    </button
                     ><span class="card-title-actions"
                         ><button data-tap class="drag-handle" type="button" data-drag-handle aria-label="Drag to reorder YouTube Subtitles"></button
                         ><input id="feature-youtube-subtitles-enabled" type="checkbox" data-tap aria-label="Enable YouTube Subtitles"
@@ -535,7 +556,7 @@
                             <span class="label-sub">Font</span>
                             <span class="param"
                                 ><span class="param-name">Font</span
-                                ><input id="youtube-subtitles-font-size" class="num xs" type="number" data-tap min="12" max="32"
+                                ><input id="youtube-subtitles-font-size" class="num xs" type="number" data-tap min="12" max="32" aria-label="Original subtitle font size"
                             /></span>
                             <span class="toggle"><input id="youtube-subtitles-show-original" type="checkbox" data-tap /></span>
                         </div>
@@ -570,7 +591,7 @@
                             <span class="label-sub">Voice</span>
                             <span class="param"
                                 ><span class="param-name">Voice</span
-                                ><input id="youtube-subtitles-tts-voice" class="num small" type="text" data-tap maxlength="40" placeholder="auto"
+                                ><input id="youtube-subtitles-tts-voice" class="num small" type="text" data-tap maxlength="40" placeholder="auto" aria-label="Read aloud voice"
                             /></span>
                             <span class="toggle"><input id="youtube-subtitles-tts-enabled" type="checkbox" data-tap aria-label="Read translated subtitles aloud" /></span>
                         </div>
@@ -599,14 +620,17 @@
 
             <!-- API Services -->
             <section class="card" data-panel-id="api-services">
-                <h2
-                    class="card-title card-title-with-toggle"
-                    data-panel-header
-                    aria-controls="panel-api-services"
-                    aria-expanded="false"
-                    aria-label="Open API Services settings"
-                >
-                    <span>API Services</span
+                <h2 class="card-title card-title-with-toggle" data-panel-header>
+                    <button
+                        type="button"
+                        class="panel-toggle"
+                        data-panel-toggle
+                        aria-controls="panel-api-services"
+                        aria-expanded="false"
+                        aria-label="Open API Services settings"
+                    >
+                        <span>API Services</span>
+                    </button
                     ><span class="card-title-actions"
                         ><button data-tap class="drag-handle" type="button" data-drag-handle aria-label="Drag to reorder API Services"></button
                     ></span>
@@ -622,8 +646,8 @@
                         <div class="item item-sub">
                             <span class="label-main label-main-empty"></span>
                             <span class="label-sub">Fallback</span>
-                            <span class="param"><select data-tap id="api-translate-fallback-provider"></select></span>
-                            <span class="toggle"><input id="api-translate-fallback-enabled" type="checkbox" data-tap /></span>
+                            <span class="param"><select data-tap id="api-translate-fallback-provider" aria-label="Translate fallback provider"></select></span>
+                            <span class="toggle"><input id="api-translate-fallback-enabled" type="checkbox" data-tap aria-label="Enable translate fallback" /></span>
                         </div>
                         <div class="item item-sub">
                             <span class="label-main label-main-empty"></span>
@@ -634,7 +658,7 @@
                         <div class="item item-sub">
                             <span class="label-main label-main-empty"></span>
                             <span class="label-sub">Fallback key</span>
-                            <span class="param"><input id="api-translate-fallback-api-key" type="password" data-tap autocomplete="off" /></span>
+                            <span class="param"><input id="api-translate-fallback-api-key" type="password" data-tap autocomplete="off" aria-label="Translate fallback API key" /></span>
                             <span class="toggle toggle-empty"></span>
                         </div>
 
@@ -647,19 +671,19 @@
                         <div class="item item-sub">
                             <span class="label-main label-main-empty"></span>
                             <span class="label-sub">Fallback</span>
-                            <span class="param"><select data-tap id="api-ocr-fallback-provider"></select></span>
-                            <span class="toggle"><input id="api-ocr-fallback-enabled" type="checkbox" data-tap /></span>
+                            <span class="param"><select data-tap id="api-ocr-fallback-provider" aria-label="OCR fallback provider"></select></span>
+                            <span class="toggle"><input id="api-ocr-fallback-enabled" type="checkbox" data-tap aria-label="Enable OCR fallback" /></span>
                         </div>
                         <div class="item item-sub">
                             <span class="label-main label-main-empty"></span>
                             <span class="label-sub">API key</span>
-                            <span class="param"><input id="api-ocr-api-key" type="password" data-tap autocomplete="off" /></span>
+                            <span class="param"><input id="api-ocr-api-key" type="password" data-tap autocomplete="off" aria-label="OCR API key" /></span>
                             <span class="toggle toggle-empty"></span>
                         </div>
                         <div class="item item-sub">
                             <span class="label-main label-main-empty"></span>
                             <span class="label-sub">Fallback key</span>
-                            <span class="param"><input id="api-ocr-fallback-api-key" type="password" data-tap autocomplete="off" /></span>
+                            <span class="param"><input id="api-ocr-fallback-api-key" type="password" data-tap autocomplete="off" aria-label="OCR fallback API key" /></span>
                             <span class="toggle toggle-empty"></span>
                         </div>
 
@@ -683,22 +707,25 @@
 
             <!-- Cloudflare Sync -->
             <section class="card" data-panel-id="backup">
-                <h2
-                    class="card-title card-title-with-toggle"
-                    data-panel-header
-                    aria-controls="panel-backup"
-                    aria-expanded="false"
-                    aria-label="Open Cloudflare Sync settings"
-                >
-                    <span>Cloudflare Sync</span
+                <h2 class="card-title card-title-with-toggle" data-panel-header>
+                    <button
+                        type="button"
+                        class="panel-toggle"
+                        data-panel-toggle
+                        aria-controls="panel-backup"
+                        aria-expanded="false"
+                        aria-label="Open Cloudflare Sync settings"
+                    >
+                        <span>Cloudflare Sync</span>
+                    </button
                     ><span class="card-title-actions"
                         ><button data-tap class="drag-handle" type="button" data-drag-handle aria-label="Drag to reorder Cloudflare Sync"></button
                     ></span>
                 </h2>
                 <div id="panel-backup" class="panel-body is-collapsed">
                     <div class="backup-controls">
-                        <input id="backup-worker-url" class="wide" type="url" data-tap autocomplete="off" placeholder="Worker URL" />
-                        <input id="backup-api-code" class="wide" type="password" data-tap autocomplete="off" placeholder="API Code" />
+                        <input id="backup-worker-url" class="wide" type="url" data-tap autocomplete="off" placeholder="Worker URL" aria-label="Worker URL" />
+                        <input id="backup-api-code" class="wide" type="password" data-tap autocomplete="off" placeholder="API Code" aria-label="API Code" />
 
                         <div class="sync-profile-selection">
                             <span class="sync-label">Active Profile:</span>
@@ -721,14 +748,17 @@
             <!-- Forum -->
             <!--@if forum-->
             <section class="card" data-panel-id="forum">
-                <h2
-                    class="card-title card-title-with-toggle"
-                    data-panel-header
-                    aria-controls="panel-forum"
-                    aria-expanded="false"
-                    aria-label="Open Forum settings"
-                >
-                    <span>Forum</span
+                <h2 class="card-title card-title-with-toggle" data-panel-header>
+                    <button
+                        type="button"
+                        class="panel-toggle"
+                        data-panel-toggle
+                        aria-controls="panel-forum"
+                        aria-expanded="false"
+                        aria-label="Open Forum settings"
+                    >
+                        <span>Forum</span>
+                    </button
                     ><span class="card-title-actions"
                         ><button data-tap class="drag-handle" type="button" data-drag-handle aria-label="Drag to reorder Forum"></button
                         ><input id="feature-forum-enabled" type="checkbox" data-tap aria-label="Enable Forum"
@@ -757,7 +787,7 @@
                             <span class="label-main label-main-empty"></span>
                             <span class="label-sub">Gap</span>
                             <span class="param"
-                                ><span class="param-name">Px</span><input id="forum-gap" class="num xs" type="number" data-tap min="0" max="24"
+                                ><span class="param-name">Px</span><input id="forum-gap" class="num xs" type="number" data-tap min="0" max="24" aria-label="Forum gap (px)"
                             /></span>
                             <span class="toggle toggle-empty"></span>
                         </div>
@@ -765,7 +795,7 @@
                             <span class="label-main label-main-empty"></span>
                             <span class="label-sub">Fade</span>
                             <span class="param"
-                                ><span class="param-name">Ms</span><input id="forum-fade" class="num xs" type="number" data-tap min="0" max="1000"
+                                ><span class="param-name">Ms</span><input id="forum-fade" class="num xs" type="number" data-tap min="0" max="1000" aria-label="Forum fade duration (ms)"
                             /></span>
                             <span class="toggle toggle-empty"></span>
                         </div>
@@ -773,7 +803,7 @@
                             <span class="label-main label-main-empty"></span>
                             <span class="label-sub">Delay</span>
                             <span class="param"
-                                ><span class="param-name">Ms</span><input id="forum-delay" class="num xs" type="number" data-tap min="0" max="1000"
+                                ><span class="param-name">Ms</span><input id="forum-delay" class="num xs" type="number" data-tap min="0" max="1000" aria-label="Forum init delay (ms)"
                             /></span>
                             <span class="toggle toggle-empty"></span>
                         </div>

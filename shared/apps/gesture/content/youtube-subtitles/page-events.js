@@ -34,10 +34,24 @@
                     return;
                 }
                 const rect = container.getBoundingClientRect();
-                if (rect.left < 0) container.style.left = '0px';
-                if (rect.top < 0) container.style.top = '0px';
-                if (rect.right > window.innerWidth) container.style.left = `${window.innerWidth - container.offsetWidth}px`;
-                if (rect.bottom > window.innerHeight) container.style.top = `${window.innerHeight - container.offsetHeight}px`;
+                let nextLeft = null;
+                let nextTop = null;
+                if (rect.left < 0) nextLeft = 0;
+                if (rect.top < 0) nextTop = 0;
+                if (rect.right > window.innerWidth) {
+                    nextLeft = Math.max(0, window.innerWidth - (container.offsetWidth || 0));
+                }
+                if (rect.bottom > window.innerHeight) {
+                    nextTop = Math.max(0, window.innerHeight - (container.offsetHeight || 0));
+                }
+                if (nextLeft !== null) {
+                    container.style.left = `${nextLeft}px`;
+                    container.dataset.dragLeft = String(nextLeft);
+                }
+                if (nextTop !== null) {
+                    container.style.top = `${nextTop}px`;
+                    container.dataset.dragTop = String(nextTop);
+                }
             };
 
             const onKeyDown = (event) => {
@@ -113,6 +127,7 @@
                 const shouldResume = state.enabled || settings()?.enabled || settings()?.ttsEnabled;
                 stopTranslationMode();
                 youtubeSubtitles.translator.clearCache();
+                youtubeSubtitles.timedtextSource?.clearCache?.();
                 scheduleNavigationResume(shouldResume);
             };
 

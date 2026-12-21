@@ -16,24 +16,54 @@
     const IDB_NAME = 'gesture-offline-translate-v1';
     const IDB_STORE = 'files';
 
+    let dbPromise = null;
+
     function openDb() {
-        return new Promise((resolve, reject) => {
+        if (dbPromise) {
+            return dbPromise;
+        }
+        dbPromise = new Promise((resolve, reject) => {
             const req = indexedDB.open(IDB_NAME, 1);
             req.onupgradeneeded = () => {
                 if (!req.result.objectStoreNames.contains(IDB_STORE)) {
                     req.result.createObjectStore(IDB_STORE);
                 }
             };
-            req.onsuccess = () => resolve(req.result);
-            req.onerror = () => reject(req.error);
+            req.onblocked = () => {
+                dbPromise = null;
+                reject(new Error('IndexedDB bị khoá'));
+            };
+            req.onsuccess = () => {
+                const db = req.result;
+                db.onversionchange = () => {
+                    try {
+                        db.close?.();
+                    } catch {
+                        // Bỏ qua lỗi đóng kết nối cũ.
+                    }
+                    dbPromise = null;
+                };
+                db.onclose = () => {
+                    dbPromise = null;
+                };
+                resolve(db);
+            };
+            req.onerror = () => {
+                dbPromise = null;
+                reject(req.error);
+            };
         });
+        return dbPromise;
     }
 
     function idbGet(key) {
         return openDb().then(
             (db) =>
                 new Promise((resolve, reject) => {
-                    const req = db.transaction(IDB_STORE, 'readonly').objectStore(IDB_STORE).get(key);
+                    const tx = db.transaction(IDB_STORE, 'readonly');
+                    const req = tx.objectStore(IDB_STORE).get(key);
+                    tx.onabort = () => reject(tx.error || new Error('Transaction aborted'));
+                    tx.onerror = () => reject(tx.error || new Error('Transaction error'));
                     req.onsuccess = () => resolve(req.result || null);
                     req.onerror = () => reject(req.error);
                 })
@@ -47,6 +77,7 @@
                     const tx = db.transaction(IDB_STORE, 'readwrite');
                     tx.objectStore(IDB_STORE).put(buffer, key);
                     tx.oncomplete = () => resolve();
+                    tx.onabort = () => reject(tx.error || new Error('Transaction aborted'));
                     tx.onerror = () => reject(tx.error);
                 })
         );
@@ -59,6 +90,7 @@
                     const tx = db.transaction(IDB_STORE, 'readwrite');
                     tx.objectStore(IDB_STORE).delete(key);
                     tx.oncomplete = () => resolve();
+                    tx.onabort = () => reject(tx.error || new Error('Transaction aborted'));
                     tx.onerror = () => reject(tx.error);
                 })
         );
@@ -71,7 +103,10 @@
             .join('');
     }
 
-    async function gunzipIfNeeded(buffer, isGz) {
+    const DEFAULT_MAX_DECOMPRESSED_BYTES = 128 * 1024 * 1024;
+    const DEFAULT_FETCH_TIMEOUT_MS = 60000;
+
+    async function gunzipIfNeeded(buffer, isGz, maxBytes = DEFAULT_MAX_DECOMPRESSED_BYTES) {
         if (!isGz) {
             return buffer;
         }
@@ -79,15 +114,60 @@
             throw new Error('Trình duyệt không hỗ trợ DecompressionStream (cần Chromium ≥ 80)');
         }
         const stream = new Response(buffer).body.pipeThrough(new DecompressionStream('gzip'));
-        return new Response(stream).arrayBuffer();
+        const limit = Number.isFinite(maxBytes) && maxBytes > 0 ? maxBytes : Infinity;
+        if (!Number.isFinite(limit)) {
+            return new Response(stream).arrayBuffer();
+        }
+        const reader = stream.getReader();
+        const chunks = [];
+        let total = 0;
+        try {
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                total += value.byteLength;
+                if (total > limit) {
+                    await reader.cancel?.().catch(() => {});
+                    throw new Error(`Dữ liệu giải nén quá lớn (vượt giới hạn ${limit} bytes)`);
+                }
+                chunks.push(value);
+            }
+        } finally {
+            reader.releaseLock?.();
+        }
+        const out = new Uint8Array(total);
+        let offset = 0;
+        for (const chunk of chunks) {
+            out.set(chunk, offset);
+            offset += chunk.byteLength;
+        }
+        return out.buffer;
     }
 
-    async function fetchBuffer(url) {
-        const response = await fetch(url);
-        if (!response.ok) {
-            throw new Error(`HTTP ${response.status} — ${url}`);
+    async function fetchBuffer(url, { timeoutMs = DEFAULT_FETCH_TIMEOUT_MS, signal } = {}) {
+        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        let timer = null;
+        const onAbort = () => controller?.abort(signal?.reason);
+        if (controller) {
+            if (signal?.aborted) {
+                onAbort();
+            } else if (signal) {
+                signal.addEventListener?.('abort', onAbort, { once: true });
+            }
+            if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+                timer = setTimeout(() => controller.abort(new Error(`Fetch timeout sau ${timeoutMs}ms — ${url}`)), timeoutMs);
+            }
         }
-        return response.arrayBuffer();
+        try {
+            const response = await fetch(url, controller ? { signal: controller.signal } : undefined);
+            if (!response.ok) {
+                throw new Error(`HTTP ${response.status} — ${url}`);
+            }
+            return await response.arrayBuffer();
+        } finally {
+            if (timer) clearTimeout(timer);
+            signal?.removeEventListener?.('abort', onAbort);
+        }
     }
 
     // ---- Bergamot decoder config (dùng chung SW fallback + offscreen) -----------
@@ -121,7 +201,11 @@ gemm-precision: int8shiftAll
             return globalThis.BrowsezOffscreen.hasOffscreenDocument({ url: 'offscreen/engine.html' });
         }
         if (chrome.runtime.getContexts) {
-            const contexts = await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] });
+            const targetUrl = chrome.runtime.getURL?.('offscreen/engine.html');
+            const filter = targetUrl
+                ? { contextTypes: ['OFFSCREEN_DOCUMENT'], documentUrls: [targetUrl] }
+                : { contextTypes: ['OFFSCREEN_DOCUMENT'] };
+            const contexts = await chrome.runtime.getContexts(filter);
             return contexts.length > 0;
         }
         const clients = await self.clients.matchAll({ includeUncontrolled: true });
@@ -132,7 +216,7 @@ gemm-precision: int8shiftAll
         if (globalThis.BrowsezOffscreen?.ensureOffscreenDocument) {
             return globalThis.BrowsezOffscreen.ensureOffscreenDocument({
                 url: 'offscreen/engine.html',
-                reasons: ['WORKERS', 'AUDIO_PLAYBACK'],
+                reasons: ['WORKERS'],
                 justification: 'Chạy mô hình dịch offline Bergamot WASM'
             });
         }
@@ -144,7 +228,7 @@ gemm-precision: int8shiftAll
             chrome.offscreen
                 .createDocument({
                     url: 'offscreen/engine.html',
-                    reasons: ['WORKERS', 'AUDIO_PLAYBACK'],
+                    reasons: ['WORKERS'],
                     justification: 'Chạy mô hình dịch offline Bergamot WASM'
                 })
                 .catch((error) => {

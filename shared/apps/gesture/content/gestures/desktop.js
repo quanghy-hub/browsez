@@ -74,11 +74,11 @@
         const linkHref = (link) => {
             if (!link) return '';
             if (typeof link.href === 'string' && link.href) return link.href;
-            const raw = link.getAttribute?.('href') || link.href?.baseVal || '';
+            const raw = link.getAttribute?.('href') || (typeof link.href?.baseVal === 'string' ? link.href.baseVal : '');
             try {
                 return raw ? new URL(raw, location.href).href : '';
             } catch {
-                return typeof raw === 'string' ? raw : '';
+                return '';
             }
         };
         const openTabSafe = (...args) => {
@@ -129,20 +129,24 @@
 
         const { cancelLongPress } = longPress.createLongPressManager(state);
 
-        const resetAllState = () => {
-            cancelLongPress();
+        const resetPagerState = () => {
             clearTimeout(state.pager.timer);
             state.pager.timer = null;
             state.pager.dir = 0;
             state.pager.hops = 0;
-            state.lpFired = false;
-            clearRcHandled();
-            state.closeClick.last = null;
-            state.suppressUntil = 0;
             hidePagerIcon();
             state.pagerIndicator?.remove();
             state.pagerIndicator = null;
             document.getElementById('gesture-ext-pager-style')?.remove();
+        };
+
+        const resetAllState = () => {
+            cancelLongPress();
+            resetPagerState();
+            state.lpFired = false;
+            clearRcHandled();
+            state.closeClick.last = null;
+            state.suppressUntil = 0;
         };
 
         if (getConfig().enabled && getConfig().pager?.enabled) pager.ensurePagerStyles();
@@ -214,6 +218,7 @@
                 const currentDir = dir;
                 const currentHops = state.pager.hops;
                 state.pager.timer = window.setTimeout(() => {
+                    state.pager.timer = null;
                     hidePagerIcon();
                     const isStale = !(state.pager.dir === currentDir && state.pager.hops === currentHops);
                     if (state.pager.dir === currentDir && state.pager.hops === currentHops) {
@@ -266,8 +271,10 @@
                     const cfgNow = getConfig();
                     if (!cfgNow.enabled || !cfgNow.lpress.enabled) return;
                     if (hasNonCollapsedSelection()) return;
+                    const href = linkHref(link);
+                    if (!href || !/^https?:/i.test(href)) return;
                     state.lpFired = true;
-                    openTabSafe(linkHref(link), cfgNow.lpress.mode, context, suppress);
+                    openTabSafe(href, cfgNow.lpress.mode, context, suppress);
                 }, getConfig().lpress.ms);
             },
             true
@@ -292,7 +299,22 @@
         );
 
         ['pointerup', 'pointercancel'].forEach((eventName) => {
-            addListener(window, eventName, cancelLongPress, true);
+            addListener(
+                window,
+                eventName,
+                (event) => {
+                    if (
+                        state.lp.active &&
+                        event?.pointerId !== undefined &&
+                        state.lp.pointerId !== undefined &&
+                        event.pointerId !== state.lp.pointerId
+                    ) {
+                        return;
+                    }
+                    cancelLongPress();
+                },
+                true
+            );
         });
 
         // pointerleave ở capture trên window cũng bắn cho descendant rời phần tử con;
@@ -330,7 +352,10 @@
                 if (!cfg.enabled || !cfg.closeTab?.enabled) return;
                 if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
                 const realTarget = realTargetOf(event);
-                if (touch.isExtensionUiTarget(event) || isEditable(realTarget) || isInteractive(realTarget)) return;
+                if (touch.isExtensionUiTarget(event) || isEditable(realTarget) || isInteractive(realTarget)) {
+                    state.closeClick.last = null;
+                    return;
+                }
                 // Double-click chọn chữ không đóng tab: chỉ cử chỉ ở vùng trống mới đóng.
                 if (hasNonCollapsedSelection() || isTextTarget(realTarget)) {
                     state.closeClick.last = null;
@@ -386,10 +411,14 @@
             (event) => {
                 if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
 
-                if (state.rcHandled || guard(event)) {
+                const isKeyboardContextMenu = !event.pointerType && event.button === 0;
+                if (guard(event) || (state.rcHandled && !isKeyboardContextMenu)) {
                     event.preventDefault();
                     event.stopPropagation();
                     return;
+                }
+                if (isKeyboardContextMenu && state.rcHandled) {
+                    clearRcHandled();
                 }
 
                 // A touch long-press also fires contextmenu; that case belongs to the mobile
@@ -402,6 +431,7 @@
                     return;
                 }
                 if (event.sourceCapabilities?.firesTouchEvents) return;
+                if (Date.now() - pageLoadTime < 1000) return;
 
                 const cfg = getConfig();
                 if (!cfg.enabled || !cfg.rclick.enabled) return;
@@ -426,14 +456,11 @@
                     return;
                 }
                 if (cfg.pager?.enabled) pager.ensurePagerStyles();
+                else resetPagerState();
                 if (!cfg.lpress.enabled) cancelLongPress();
             },
             destroy() {
-                cancelLongPress();
-                clearTimeout(state.pager.timer);
-                hidePagerIcon();
-                state.pagerIndicator?.remove();
-                document.getElementById('gesture-ext-pager-style')?.remove();
+                resetAllState();
                 listeners.splice(0).forEach((remove) => remove());
             }
         };

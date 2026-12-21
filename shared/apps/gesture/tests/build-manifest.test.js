@@ -1,6 +1,7 @@
 // Build và manifest: bundle tồn tại đủ lớn, SW_IMPORT_PATHS hợp lệ, manifest tối thiểu
 // quyền, không hardcode API key và build chạy sạch.
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { sandbox, toMainContext } = require('./harness.js');
@@ -56,6 +57,8 @@ module.exports = async ({ runTest, assert }) => {
         assert.ok(apiKeyInRuntime, 'ocrApi must be loaded');
         const ocrApiSource = fs.readFileSync(path.resolve(__dirname, '..', 'background/api-services/ocr-api.js'), 'utf8');
         assert.equal(ocrApiSource.includes('helloworld'), false, 'ocr-api.js must not hardcode a demo API key');
+        const configNormalizeSource = fs.readFileSync(path.resolve(__dirname, '..', 'shared/config-normalize.js'), 'utf8');
+        assert.equal(configNormalizeSource.includes('helloworld'), false, 'config-normalize.js must not hardcode a demo API key');
     });
 
     runTest('manifest: permission surface tối thiểu (không khai báo quyền tabs)', () => {
@@ -66,6 +69,7 @@ module.exports = async ({ runTest, assert }) => {
         const isFirefox = Array.isArray(manifest.background?.scripts);
         const expected = ['storage', 'unlimitedStorage', 'downloads', 'clipboardWrite'];
         if (!isFirefox) expected.push('offscreen');
+        expected.push('alarms');
         assert.deepEqual(permissions, expected);
         assert.equal(permissions.includes('scripting'), false, 'scripting chỉ cần cho dynamic registration đã bị xoá');
         assert.equal(permissions.includes('tabs'), false, 'tabs không được khai báo: dùng host permissions');
@@ -83,6 +87,16 @@ module.exports = async ({ runTest, assert }) => {
 
     runTest('build: validateSwImports + bundles chạy thành công qua npm run build', () => {
         const output = execFileSync(process.execPath, [path.resolve(__dirname, '..', 'scripts/build.js')], {
+            encoding: 'utf8'
+        });
+        assert.match(output, /Service worker imports validated/);
+        assert.match(output, /All bundles built successfully/);
+    });
+
+    runTest('build: scripts/build.js chạy được từ cwd khác (dùng import.meta.url thay vì process.cwd())', () => {
+        const buildScript = path.resolve(__dirname, '..', 'scripts/build.js');
+        const output = execFileSync(process.execPath, [buildScript], {
+            cwd: os.tmpdir(),
             encoding: 'utf8'
         });
         assert.match(output, /Service worker imports validated/);

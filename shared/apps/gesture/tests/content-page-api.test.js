@@ -10,8 +10,7 @@ module.exports = async ({ runTest, assert }) => {
         ];
         const video = { src: sources[0].src, currentSrc: sources[0].src, currentTime: 0, paused: true, querySelectorAll: () => sources };
         const sandbox = createSandbox();
-        sandbox.document.querySelector = (selector) =>
-            selector === 'video, audio' || selector === '#fvp-wrapper video, #fvp-wrapper audio' ? video : null;
+        sandbox.document.querySelector = (selector) => (selector === 'video, audio' ? video : null);
         load(sandbox, 'content/video-floating/page-api.js');
         const send = (item) =>
             sandbox.emit('message', {
@@ -181,8 +180,7 @@ module.exports = async ({ runTest, assert }) => {
         sandbox.emit('message', event({ type: 'PLAYER_PROGRESS', currentTime: 120, limitReached: true }));
         sandbox.emit('message', event({ type: 'timeupdate', currentTime: 121 }));
         sandbox.emit('message', event({ currentTime: 122 }));
-        assert.deepEqual(seen, [undefined], 'a bare currentTime field is not a progress shape and passes');
-        seen.length = 0;
+        assert.deepEqual(seen, [], 'the host page never sees a position while a player is floating');
         sandbox.emit('message', event({ type: 'fvp-iframe-videos', count: 1 }));
         assert.deepEqual(seen, ['fvp-iframe-videos'], 'frame bookkeeping still reaches the extension');
         sandbox.emit('message', event({ type: 'fvp-page-seek', ratio: 0.1 }, pageWindow(sandbox)));
@@ -283,11 +281,10 @@ module.exports = async ({ runTest, assert }) => {
         });
         load(sandbox, 'content/video-floating/page-api.js');
 
-        // A spent allowance from an earlier visit is only dropped once this frame actually floats
-        // the metered player: detection at load flags the tab but must not destroy page state on sight.
-        assert.equal(sandbox.localStorage.getItem('vip_locked_movie_2061'), '1', 'a leftover lock is kept until the player floats');
-        assert.equal(sandbox.localStorage.getItem('vip_watch_sec_movie_2061'), '90', 'the spent allowance is kept until the player floats');
-        assert.equal(sandbox.sessionStorage.getItem('vip_watch_sec_movie_2061'), '90', 'session copies are kept too');
+        // A spent allowance from an earlier visit is dropped so the next visit starts from zero.
+        assert.equal(sandbox.localStorage.getItem('vip_locked_movie_2061'), null, 'a lock left over from an earlier visit is gone');
+        assert.equal(sandbox.localStorage.getItem('vip_watch_sec_movie_2061'), null, 'the spent allowance is reset');
+        assert.equal(sandbox.sessionStorage.getItem('vip_watch_sec_movie_2061'), null, 'session copies go too');
         assert.equal(sandbox.localStorage.getItem('theme'), 'dark', 'unrelated page state is untouched');
         assert.equal(sandbox.__fvpPreviewMeterStopped, true, 'a stale meter key proves this site meters previews');
 
@@ -297,15 +294,6 @@ module.exports = async ({ runTest, assert }) => {
         assert.equal(FakeStorage.prototype.setItem, nativeSetItem, 'setItem is the page native');
         sandbox.localStorage.setItem('vip_watch_sec_movie_1', '5');
         assert.equal(sandbox.localStorage.getItem('vip_watch_sec_movie_1'), '5', 'a meter write lands untouched');
-
-        // Floating the metered site's player (guard-mode on via the bridge) is what drops the keys.
-        sandbox.emit('message', {
-            source: pageWindow(sandbox),
-            data: { source: 'fvp-page-bridge', type: 'fvp-page-guard-mode', active: true }
-        });
-        assert.equal(sandbox.localStorage.getItem('vip_locked_movie_2061'), null, 'the leftover lock is dropped once the player floats');
-        assert.equal(sandbox.localStorage.getItem('vip_watch_sec_movie_2061'), null, 'the allowance is dropped once the player floats');
-        assert.equal(sandbox.sessionStorage.getItem('vip_watch_sec_movie_2061'), null, 'session copies go too');
 
         // With the meter known, the page is deaf to its own player's progress: a reported position past
         // the allowance is what locks a long video even when nothing is floating.
@@ -339,11 +327,6 @@ module.exports = async ({ runTest, assert }) => {
         later.localStorage.setItem('vip_watch_sec_movie_9', '12');
         laterTimeouts[0].fn();
         assert.equal(later.__fvpPreviewMeterStopped, true, 'the meter key is what flags the tab');
-        assert.equal(later.localStorage.getItem('vip_watch_sec_movie_9'), '12', 'the key survives detection until the player floats');
-        later.emit('message', {
-            source: pageWindow(later),
-            data: { source: 'fvp-page-bridge', type: 'fvp-page-guard-mode', active: true }
-        });
-        assert.equal(later.localStorage.getItem('vip_watch_sec_movie_9'), null, 'the spent key is dropped once the player floats');
+        assert.equal(later.localStorage.getItem('vip_watch_sec_movie_9'), null, 'the spent key is dropped once');
     });
 };

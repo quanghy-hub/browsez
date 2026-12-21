@@ -3,7 +3,7 @@
     const { deepClone, mergeObjects, clampNumber, normalizeMode, normalizeSide, normalizeExcludedHosts, normalizeProviderSettings } =
         ext.shared.configUtils;
     const { DEFAULT_POPUP_PANEL_ORDER, DEFAULT_CONFIG } = ext.shared.configSchema;
-    const apiServicesUtils = ext.shared.apiServices || {};
+    const apiServicesUtils = /** @type {NonNullable<GestureExtensionShared['apiServices']>} */ (ext.shared.apiServices || {});
     const DEFAULT_API_SERVICES = apiServicesUtils.DEFAULT_API_SERVICES || {
         translate: {
             activeProvider: 'google',
@@ -20,7 +20,7 @@
             fallbackEnabled: false,
             fallbackProvider: 'ocrspace-alt',
             providers: {
-                ocrspace: { enabled: true, apiKey: 'helloworld', endpoint: '' },
+                ocrspace: { enabled: true, apiKey: '', endpoint: '' },
                 'ocrspace-alt': { enabled: false, apiKey: '', endpoint: '' }
             }
         }
@@ -57,6 +57,7 @@
         };
         const next = value && typeof value === 'object' ? value : {};
         const providerDefaults = defaults.providers && typeof defaults.providers === 'object' ? defaults.providers : {};
+        /** @type {Record<string, ProviderSettings>} */
         const providers = {};
 
         for (const providerId of Object.keys(providerDefaults)) {
@@ -237,6 +238,7 @@
         config.forum.defaults.fadeTime = clampNumber(config.forum.defaults.fadeTime, 150, 0, 1000);
         config.forum.defaults.initDelay = clampNumber(config.forum.defaults.initDelay, 100, 0, 1000);
 
+        /** @type {Record<string, ForumHostConfig>} */
         const normalizedHosts = {};
         const hosts = config.forum.hosts && typeof config.forum.hosts === 'object' ? config.forum.hosts : {};
         for (const [host, values] of Object.entries(hosts)) {
@@ -286,7 +288,13 @@
         config.gestures.mobile.edge.speed = clampNumber(config.gestures.mobile.edge.speed, 3, 1, 10);
         config.gestures.mobile.edge.side = normalizeSide(config.gestures.mobile.edge.side);
 
-        config._isNormalized = true;
+        delete config._isNormalized;
+        Object.defineProperty(config, '_isNormalized', {
+            value: true,
+            enumerable: false,
+            configurable: true,
+            writable: true
+        });
         return config;
     };
 

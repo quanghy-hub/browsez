@@ -100,7 +100,7 @@ module.exports = async ({ runTest, assert }) => {
             }
         };
         ctx.globalThis = ctx;
-        ctx.GestureExtension = { background: {} };
+        ctx.GestureExtension = { background: { ocrApi: { isAllowedImageUrl: () => true } } };
         vm.runInNewContext(source, ctx);
         const handlers = ctx.GestureExtension.background.messageHandlers;
         const fromPage = { tab: { id: 1, url: 'https://www.example.com/page' }, url: 'https://www.example.com/page' };
