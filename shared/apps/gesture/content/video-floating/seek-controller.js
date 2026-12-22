@@ -14,6 +14,8 @@
             const td = $('fvp-time-display');
             if (td) td.textContent = `${formatTime(currentTime)}/${formatTime(duration)}`;
         };
+        let seekResetTimer = 0;
+
         const flushPendingSeek = (force = false) => {
             ctx.state.seekApplyRaf = 0;
             if (ctx.state.pendingSeekRatio === null) return;
@@ -24,6 +26,7 @@
                 return;
             }
             ctx.state.lastSeekCommitAt = now;
+            if (!force) ctx.state.pendingSeekRatio = null;
             if (ctx.floatedIframe) {
                 deps.postToFloatedIframe({ command: 'seek-to-ratio', ratio });
             } else if (ctx.curVid?.duration) {
@@ -39,14 +42,20 @@
         };
         const endSeekInteraction = () => {
             ctx.state.seekDragActive = false;
+            if (ctx.state.seekApplyRaf) {
+                cancelAnimationFrame(ctx.state.seekApplyRaf);
+                ctx.state.seekApplyRaf = 0;
+            }
             if (ctx.state.pendingSeekRatio !== null) {
                 flushPendingSeek(true);
                 ctx.state.pendingSeekRatio = null;
             }
 
-            // Keep isSeeking = true and preserve seekPreviewRatio for a brief period to allow the player to update its currentTime
-            // and avoid snapping back to the old playback position.
-            setTimeout(() => {
+            // Keep isSeeking = true and preserve seekPreviewRatio briefly so the player catches up
+            // without snapping back to the old playback position.
+            clearTimeout(seekResetTimer);
+            seekResetTimer = setTimeout(() => {
+                seekResetTimer = 0;
                 if (!ctx.state.seekDragActive) {
                     ctx.state.isSeeking = false;
                     ctx.state.seekPreviewRatio = null;
@@ -56,19 +65,12 @@
 
         const bind = () => {
             const seekEl = $('fvp-seek');
+            if (!seekEl) return () => {};
 
             const handleInput = () => {
                 ctx.state.isSeeking = true;
                 ctx.state.seekDragActive = true;
                 const ratio = parseFloat(seekEl.value) / 10000;
-                ctx.state.seekPreviewRatio = ratio;
-
-                // Update the preview immediately
-                const duration = getActiveSeekDuration();
-                const currentTime = duration > 0 ? clamp(ratio, 0, 1) * duration : 0;
-                const td = $('fvp-time-display');
-                if (td) td.textContent = `${formatTime(currentTime)}/${formatTime(duration)}`;
-
                 scheduleSeekApply(ratio);
             };
 
@@ -82,6 +84,8 @@
             seekEl.addEventListener('change', handleChange);
 
             return () => {
+                clearTimeout(seekResetTimer);
+                seekResetTimer = 0;
                 seekEl.removeEventListener('input', handleInput);
                 seekEl.removeEventListener('change', handleChange);
             };

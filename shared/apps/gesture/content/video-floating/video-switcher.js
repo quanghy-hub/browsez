@@ -24,6 +24,7 @@
             const timers = [];
             const stop = () => {
                 timers.forEach((timer) => window.clearTimeout(timer));
+                timers.length = 0;
                 window.removeEventListener('play', onPlay, true);
                 window.removeEventListener('playing', onPlay, true);
                 if (ctx.cancelFeedFollow === stop) ctx.cancelFeedFollow = null;
@@ -32,7 +33,17 @@
                 const video = event.target;
                 if (video?.tagName !== 'VIDEO' || !video.isConnected || video.closest('#fvp-wrapper')) return;
                 stop();
-                timers.push(window.setTimeout(() => floatFunc?.(video), 80));
+                const handoffTimer = window.setTimeout(() => {
+                    if (ctx.cancelFeedFollow === cancelHandoff) ctx.cancelFeedFollow = null;
+                    if (!ctx.box || ctx.box.style.display === 'none') return;
+                    floatFunc?.(video);
+                }, 80);
+                const cancelHandoff = () => {
+                    window.clearTimeout(handoffTimer);
+                    if (ctx.cancelFeedFollow === cancelHandoff) ctx.cancelFeedFollow = null;
+                };
+                cancelFeedFollow = cancelHandoff;
+                ctx.cancelFeedFollow = cancelHandoff;
             };
             window.addEventListener('play', onPlay, true);
             window.addEventListener('playing', onPlay, true);
@@ -41,7 +52,13 @@
             ctx.cancelFeedFollow = stop;
         };
 
+        let switchRafId = 0;
+
         const cleanupSwitchTransition = () => {
+            if (switchRafId) {
+                cancelAnimationFrame(switchRafId);
+                switchRafId = 0;
+            }
             const transition = ctx.state.switchTransition;
             if (!transition) return false;
             const { currentVideo, previousPlaceholder, previousParent, nextVideo, nextPlaceholder, nextParent } = transition;
@@ -59,7 +76,7 @@
         };
 
         const switchVid = (dir, floatFunc, onEnded) => {
-            if (ctx.state.isSwitchingVideo) return;
+            if (ctx.state.isSwitchingVideo || ctx.floatedIframe) return;
             const sequence = videoCollection.getVideos();
             if (!sequence.length) return;
             const currentIndex = ctx.curVid && sequence.includes(ctx.curVid) ? sequence.indexOf(ctx.curVid) : 0;
@@ -129,13 +146,18 @@
             });
             videoCollection.updateVideoOrderUI(nextVideo);
 
-            requestAnimationFrame(() => {
+            switchRafId = requestAnimationFrame(() => {
+                switchRafId = 0;
                 outgoingLayer.classList.add('is-animating');
                 incomingLayer.classList.add('is-animating');
             });
 
             const finalizeSwitch = () => {
                 if (!ctx.state.isSwitchingVideo) return;
+                if (switchRafId) {
+                    cancelAnimationFrame(switchRafId);
+                    switchRafId = 0;
+                }
                 clearTimeout(ctx.state.transitionTimer);
                 ctx.state.transitionTimer = 0;
                 ctx.state.isSwitchingVideo = false;

@@ -59,6 +59,12 @@
             postToFloatedIframe({ command: 'get-state' });
         };
 
+        const onFloatedFrameReloaded = (iframe) => {
+            if (ctx.floatedIframe !== iframe) return;
+            floatedFrameReloaded = true;
+            ctx.floatedIframeKey = '';
+        };
+
         const restoreFloatedIframe = ({ clearRefs = false } = {}) => {
             const iframe = ctx.floatedIframe;
             if (!iframe) return;
@@ -77,6 +83,7 @@
             ctx.floatedIframe = null;
             ctx.iframeOrigPar = null;
             ctx.iframePh = null;
+            ctx.iframeOrigStyle = null;
             resetIframePlaybackState();
         };
 
@@ -84,7 +91,7 @@
             if (!isFeatureEnabled() || !iframe?.parentNode) return;
             const shouldApplyLayout = !videoLifecycle.isFloatingShellOpen();
             if (ctx.floatedIframe) {
-                restoreFloatedIframe();
+                restoreFloatedIframe({ clearRefs: true });
             }
             if (ctx.curVid) {
                 restoreFunc?.(false, true); // Partial restore to clear curVid
@@ -108,10 +115,11 @@
             const kept = moveNode(wrapper, iframe);
             floatedFrameReloaded = !kept;
             if (!kept) ctx.iframeFrameKeys.delete(iframe);
-            const onLoad = () => {
+            const onLoad = (event) => {
+                if (event && event.isTrusted === false) return;
                 if (ctx.floatedIframe !== iframe) return;
                 // Any load after the float is a fresh document (reload, or the player navigated).
-                floatedFrameReloaded = true;
+                onFloatedFrameReloaded(iframe);
                 requestFrameKey(iframe);
             };
             iframe.addEventListener('load', onLoad);
@@ -119,9 +127,9 @@
                 iframe.removeEventListener('load', onLoad);
                 detachLoadListener = () => {};
             };
-            const knownKey = ctx.iframeFrameKeys.get(iframe);
+            const knownKey = kept ? ctx.iframeFrameKeys.get(iframe) : '';
             if (knownKey) adoptFrameKey(iframe, knownKey);
-            requestFrameKey(iframe);
+            if (kept) requestFrameKey(iframe);
             setPageGuardMode(true);
 
             videoLifecycle.showFloatingShell({
@@ -133,10 +141,13 @@
             updatePlaybackOverlayUI?.();
             ctx.iframeStatePollTimer = setInterval(() => {
                 if (!iframe.isConnected) {
-                    // Frame was removed from the document: stop polling a dead iframe and run the
-                    // existing restore cleanup (which clears this interval).
-                    if (ctx.floatedIframe === iframe) restoreFloatedIframe();
-                    else clearInterval(ctx.iframeStatePollTimer);
+                    // Frame was removed from the document: stop polling and fully clear the shell.
+                    if (ctx.floatedIframe === iframe) {
+                        restoreFloatedIframe({ clearRefs: true });
+                        if (ctx.box) ctx.box.style.display = 'none';
+                        videoCollection.updateVideoOrderUI(null);
+                        updatePlaybackOverlayUI?.();
+                    } else clearInterval(ctx.iframeStatePollTimer);
                     return;
                 }
                 if (!document.hidden) postToFloatedIframe({ command: 'get-state' });
@@ -147,7 +158,9 @@
             resetIframePlaybackState,
             restoreFloatedIframe,
             floatIframe,
-            adoptFrameKey
+            adoptFrameKey,
+            requestFrameKey,
+            onFloatedFrameReloaded
         };
     };
 })();

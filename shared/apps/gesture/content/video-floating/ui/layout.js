@@ -36,7 +36,9 @@
         const getDefaultLayout = () => {
             const { horizontal, vertical } = getBoxViewportInsets();
             const preferredWidth =
-                window.innerWidth <= 640 ? window.innerWidth - horizontal * 2 + MOBILE_EDGE_OVERSCAN : Math.round(window.innerWidth * 0.88);
+                window.innerWidth <= MOBILE_VIEWPORT_MAX_WIDTH
+                    ? window.innerWidth - horizontal * 2 + MOBILE_EDGE_OVERSCAN
+                    : Math.round(window.innerWidth * 0.88);
             const width = Math.min(Math.max(preferredWidth, 260), Math.max(260, Math.min(680, getMaxBoxWidth())));
             const height = Math.min(Math.max(Math.round((width * 9) / 16), 160), Math.max(160, window.innerHeight - vertical * 2));
             const centered = {
@@ -117,7 +119,7 @@
             if (!panel || !ctx.box || ctx.box.style.display === 'none') return;
             const visibleItems = [...panel.children].filter((node) => {
                 if (!(node instanceof HTMLElement)) return false;
-                if (node.id === 'fvp-res-popup') return false;
+                if (node.id === 'fvp-res-popup' || node.id === 'fvp-speed-popup') return false;
                 const style = getComputedStyle(node);
                 return style.display !== 'none' && style.position !== 'absolute';
             });
@@ -144,6 +146,20 @@
             panel.style.gridTemplateRows = `repeat(${rows}, ${cellHeight}px)`;
             panel.style.gridAutoColumns = `${cellHeight}px`;
             panel.style.columnGap = `${rowGap}px`;
+            const cols = Math.ceil(itemCount / rows);
+            const panelHeight = rows * cellHeight + (rows - 1) * rowGap;
+            if (boxHeight < panelHeight + reservedTop + reservedBottom) {
+                panel.style.top = `${reservedTop}px`;
+                panel.style.transform = 'none';
+            } else {
+                panel.style.top = '50%';
+                panel.style.transform = 'translateY(-50%)';
+            }
+            const dragHandle = $('fvp-left-drag');
+            const resizeBl = ctx.box.querySelector?.('.fvp-resize-bl');
+            const extraWidth = Math.max(0, cols - 1) * (cellHeight + rowGap);
+            if (dragHandle) dragHandle.style.left = `${22 + extraWidth}px`;
+            if (resizeBl) resizeBl.style.left = `${34 + extraWidth}px`;
         };
 
         const applyBoxLayout = (layout) => {

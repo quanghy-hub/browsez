@@ -116,16 +116,36 @@
             'set-speed'
         ]);
 
+        const MAX_FORWARD_HOPS = 8;
+        const FORWARDED_ALLOWED_KEYS = new Set(['kind', 'command', 'active', 'reloaded', 'ratio', 'delta', 'dir', 'level', 'rate', 'speed', 'value', 'url', 'mode']);
+
+        const pickForwarded = (data, origin, hops) => {
+            const out = { replyTo: origin.replyTo, root: origin.root, hops };
+            for (const [k, v] of Object.entries(data || {})) {
+                if (FORWARDED_ALLOWED_KEYS.has(k)) out[k] = v;
+            }
+            return out;
+        };
+
         const handleCommand = (command, data, origin) => {
-            const forwarded = { ...data, replyTo: origin.replyTo, root: origin.root };
+            const hops = Number.isInteger(data?._hops) ? data._hops : Number.isInteger(data?.hops) ? data.hops : 0;
+            if (hops >= MAX_FORWARD_HOPS) return;
+            const forwarded = pickForwarded(data, origin, hops + 1);
             if (command === 'set-floating-active') {
-                session = data.active ? origin : null;
+                if (data.active) {
+                    if (session && (session.replyTo !== origin.replyTo || session.root !== origin.root)) return;
+                    session = origin;
+                } else {
+                    if (!session || session.replyTo !== origin.replyTo || session.root !== origin.root) return;
+                    session = null;
+                }
                 setFloatingActive(!!data.active, { reloaded: data.reloaded === true });
                 forwardToChildren(forwarded);
                 postIframeState();
                 return;
             }
-            session = origin;
+            if (session && (session.replyTo !== origin.replyTo || session.root !== origin.root)) return;
+            if (!session) session = origin;
 
             const video = videoManager.getCurrentIframeVideo();
             if (!video) {
@@ -197,11 +217,21 @@
             handleCommand(command, data, { replyTo, root });
         };
 
+        let lastQualityForwardAt = 0;
+        const isIframeElement = (node) =>
+            !!node &&
+            (typeof HTMLIFrameElement === 'function'
+                ? node instanceof HTMLIFrameElement
+                : String(node.tagName || '').toUpperCase() === 'IFRAME');
+
         const onWindowMessage = (event) => {
             if (!event || !event.data || typeof event.data !== 'object') return;
 
             if (event.source === window && event.data.source === FVP_IFRAME_BRIDGE) {
                 if (event.data.type === 'fvp-page-quality-result') {
+                    const now = Date.now();
+                    if (now - lastQualityForwardAt < 250) return;
+                    lastQualityForwardAt = now;
                     sendToSession({ kind: 'quality', detail: sanitizeQualityLevels(event.data.detail) });
                 }
                 return;
@@ -219,22 +249,23 @@
                 if (event.source === window) return;
                 const frame = findFrameElement(event.source);
                 if (!frame) return;
+                const expectedOrigin = getOriginOf(frame.src || frame.getAttribute?.('src'));
+                if (expectedOrigin && event.origin && event.origin !== expectedOrigin) return;
                 // Pin the first accepted key per source Window (see core/controller.js): a later
-                // differing key from the same Window is ignored (key and count), so page JS inside
-                // a child iframe cannot hijack routing. Reload = new Window = accepted again.
+                // differing or missing key from the same Window is ignored silently (key and count),
+                // and self/duplicate keys are rejected to prevent forwarding IPC loops.
                 const incomingKey = event.data.key;
-                const sourceIsObject = !!event.source && (typeof event.source === 'object' || typeof event.source === 'function');
-                if (videoFloating.isFrameKey(incomingKey) && sourceIsObject) {
-                    const pinnedKey = childFrameKeysBySource.get(event.source);
-                    if (pinnedKey && pinnedKey !== incomingKey) {
-                        try {
-                            console?.warn?.('[browsez] ignoring fvp-iframe-videos with a differing key from an already-keyed child window');
-                        } catch {
-                            // Warning is best-effort.
-                        }
-                        return;
+                if (incomingKey === channel.key) return;
+                if (videoFloating.isFrameKey(incomingKey)) {
+                    for (const [otherFrame, entry] of childFrames) {
+                        if (otherFrame !== frame && entry.key === incomingKey) return;
                     }
-                    if (!pinnedKey) childFrameKeysBySource.set(event.source, incomingKey);
+                }
+                const sourceIsObject = !!event.source && (typeof event.source === 'object' || typeof event.source === 'function');
+                if (sourceIsObject) {
+                    const pinnedKey = childFrameKeysBySource.get(event.source);
+                    if (pinnedKey && incomingKey !== pinnedKey) return;
+                    if (!pinnedKey && videoFloating.isFrameKey(incomingKey)) childFrameKeysBySource.set(event.source, incomingKey);
                 }
                 const count = Math.max(0, Math.min(1000, Number(event.data.count) || 0));
                 if (count > 0 && videoFloating.isFrameKey(incomingKey)) childFrames.set(frame, { key: incomingKey, count });
@@ -243,11 +274,29 @@
             }
         };
 
+        const onFrameLoad = (event) => {
+            if (event?.isTrusted === false) return;
+            const target = event?.target;
+            if (!target || target === window || !isIframeElement(target) || !target.contentWindow) return;
+            const frame = findFrameElement(target.contentWindow);
+            if (!frame || frame !== target) return;
+            childFrameKeysBySource.delete(target.contentWindow);
+            childFrames.delete(frame);
+            postVideoCount();
+            try {
+                target.contentWindow.postMessage({ type: 'fvp-iframe-hello' }, '*');
+            } catch {
+                // Frame may be mid-navigation; its own startup announce will re-pin.
+            }
+        };
+
         const install = () => {
             window.addEventListener('message', onWindowMessage);
+            window.addEventListener('load', onFrameLoad, true);
             const removeChannelListener = channel.onMessage(onChannelMessage);
             return () => {
                 window.removeEventListener('message', onWindowMessage);
+                window.removeEventListener('load', onFrameLoad, true);
                 removeChannelListener();
             };
         };

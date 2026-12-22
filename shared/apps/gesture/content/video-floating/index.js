@@ -30,7 +30,7 @@
             mountController();
         }
 
-        return {
+        const handle = {
             onConfigChange(nextConfig) {
                 controller?.onConfigChange?.(nextConfig);
             },
@@ -48,9 +48,12 @@
                 }
                 controller?.destroy?.();
                 controller = null;
-                window.__gestureVideoFloatingController = null;
+                if (window.__gestureVideoFloatingController === handle) {
+                    window.__gestureVideoFloatingController = null;
+                }
             }
         };
+        return handle;
     };
 
     const ensureStarted = () => {

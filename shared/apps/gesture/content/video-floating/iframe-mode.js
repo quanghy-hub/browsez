@@ -19,6 +19,7 @@
         } catch {
             return '';
         }
+        if (target.protocol !== 'https:' && !(current.protocol === 'http:' && target.protocol === 'http:')) return '';
         if (target.host === current.host) return '';
         if (target.pathname !== current.pathname) return '';
         return target.href;
@@ -127,6 +128,8 @@
         const getFloatingActive = () => isFloatingActive;
 
         const recoverFromDeadMirror = () => {
+            if (document.hidden) return;
+            if (videoManager?.getOwnVideoCount?.() > 0) return;
             const body = document.body;
             if (!body || typeof body.textContent !== 'string') return;
             if (!MIRROR_FAILURE_PATTERN.test(body.textContent)) return;

@@ -23,10 +23,10 @@
             resetTimer = 0;
         };
 
-        const getDeltaYPixels = (event) => {
-            const delta = Number(event?.deltaY) || 0;
-            if (event?.deltaMode === 1) return delta * 16; // DOM_DELTA_LINE
-            if (event?.deltaMode === 2) return delta * Math.max(1, window.innerHeight || 0); // DOM_DELTA_PAGE
+        const normalizeDeltaPixels = (rawDelta, deltaMode, pageSize) => {
+            const delta = Number(rawDelta) || 0;
+            if (deltaMode === 1) return delta * 16; // DOM_DELTA_LINE
+            if (deltaMode === 2) return delta * Math.max(1, pageSize || 0); // DOM_DELTA_PAGE
             return delta;
         };
 
@@ -34,17 +34,19 @@
             clearTimeout(resetTimer);
             resetTimer = setTimeout(reset, idleMs);
 
-            const absX = Math.abs(event.deltaX || 0);
-            const absY = Math.abs(event.deltaY || 0);
+            const dx = normalizeDeltaPixels(event?.deltaX, event?.deltaMode, window.innerWidth);
+            const dy = normalizeDeltaPixels(event?.deltaY, event?.deltaMode, window.innerHeight);
+            const absX = Math.abs(dx);
+            const absY = Math.abs(dy);
             if (absX > 0 && absX >= absY * 0.8) {
                 const isStart = seekPixels === null;
-                seekPixels = (seekPixels || 0) - (event.deltaX || 0);
+                seekPixels = (seekPixels || 0) - dx;
                 onSeek?.(seekPixels * seekSecondsPerPixel, isStart);
                 return;
             }
 
             if (switched) return;
-            deltaY += getDeltaYPixels(event);
+            deltaY += dy;
             if (Math.abs(deltaY) < switchThreshold) return;
             const now = performance.now();
             if (now - lastSwitchAt < switchCooldownMs) return;

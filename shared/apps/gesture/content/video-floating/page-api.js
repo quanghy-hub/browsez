@@ -6,8 +6,7 @@
         if (!data || typeof data !== 'object') return false;
         const type = data.type || data.event;
         if (type === 'PLAYER_PROGRESS' || type === 'timeupdate') return true;
-        const currentTime = Number(data.currentTime);
-        return Number.isFinite(currentTime) && currentTime > 0;
+        return typeof data.currentTime === 'number' && Number.isFinite(data.currentTime) && data.currentTime > 0;
     };
 
     // Muting a message is a denial-of-service lever, so it is scoped to the frame the guard actually

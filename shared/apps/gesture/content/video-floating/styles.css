@@ -385,7 +385,8 @@
 }
 
 #fvp-left-panel:hover,
-#fvp-left-panel:active {
+#fvp-left-panel:active,
+#fvp-left-panel:focus-within {
     opacity: 1;
 }
 
@@ -424,13 +425,6 @@
 
 #fvp-left-panel .fvp-side-badge[hidden] {
     display: none !important;
-}
-
-#fvp-left-panel .fvp-separator {
-    width: 20px;
-    height: 1px;
-    background: rgba(255, 255, 255, 0.15);
-    margin: 0;
 }
 
 #fvp-close:hover,
@@ -748,4 +742,40 @@
 .vf-notice.show {
     opacity: 1;
     transform: scale(1);
+}
+
+#fvp-speed-popup {
+    position: absolute;
+    left: 38px;
+    z-index: 100;
+}
+
+@media (pointer: coarse) {
+    #fvp-left-panel .fvp-btn {
+        min-width: 36px;
+        min-height: 36px;
+    }
+
+    .fvp-resize-handle {
+        width: 44px;
+        height: 44px;
+    }
+
+    .fvp-res-item,
+    .fvp-menu-item {
+        min-height: 44px;
+        display: flex;
+        align-items: center;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    #fvp-container,
+    #fvp-container *,
+    .vf-notice,
+    #fvp-master-icon,
+    #fvp-menu {
+        animation: none !important;
+        transition: none !important;
+    }
 }

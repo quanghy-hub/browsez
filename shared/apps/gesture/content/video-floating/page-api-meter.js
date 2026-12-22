@@ -79,7 +79,9 @@
                 }
             }
         }
+        const SAFE_COOKIE_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
         for (const key of keys) {
+            if (!SAFE_COOKIE_NAME.test(key)) continue;
             try {
                 document.cookie = `${key}=; Max-Age=0; path=/`;
                 document.cookie = `${key}=; Max-Age=0; path=/; domain=.${window.location.hostname.replace(/^www\./, '')}`;

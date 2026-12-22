@@ -21,6 +21,8 @@
             if (!noticeEl) {
                 noticeEl = document.createElement('div');
                 noticeEl.className = 'vf-notice';
+                noticeEl.setAttribute('role', 'status');
+                noticeEl.setAttribute('aria-live', 'polite');
             }
             // Last child, so it stacks above the floating box at the same z-index.
             if (host.lastElementChild !== noticeEl) host.appendChild(noticeEl);

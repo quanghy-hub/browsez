@@ -219,4 +219,145 @@ module.exports = async ({ runTest, assert }) => {
         controls.syncFloatedIframeUI();
         assert.ok(!iframe.classList.contains('fvp-rotated-side'));
     });
+
+    await runTest('floating iframe: pin key theo WindowProxy bị chặn im lặng trước reload, nhưng mở lại sau sự kiện load', () => {
+        const stub = () =>
+            new Proxy(function () {}, { get: (_, key) => (key === 'then' ? undefined : stub()), apply: () => stub(), set: () => true });
+        const adopted = [];
+        const requested = [];
+        const warnings = [];
+        const sandbox = createSandbox();
+        sandbox.console.warn = (...args) => warnings.push(args.join(' '));
+        installFakeChrome(sandbox);
+        sandbox.GestureExtension.videoFloating = {
+            core: {
+                config: {
+                    TOUCH_SWITCH_VIDEO_EVENT: 'fvp-touch-switch',
+                    bindStorageListener: stub(),
+                    loadCfgAsync() {},
+                    isFeatureEnabled: () => true
+                }
+            },
+            ui: stub(),
+            media: stub(),
+            createFloatingSession: () =>
+                new Proxy(
+                    {
+                        adoptFrameKey: (_iframe, key) => adopted.push(key),
+                        requestFrameKey: (frame) => requested.push(frame)
+                    },
+                    { get: (target, key) => (key in target ? target[key] : stub()) }
+                ),
+            createSeekController: stub(),
+            createUiControls: stub(),
+            interactions: { createGesturesHandler: stub(), createDragResizeHandler: stub(), createIconHandler: stub() }
+        };
+        load(sandbox, 'content/video-floating/core/state.js');
+        load(sandbox, 'content/video-floating/core/utils.js');
+        load(sandbox, 'content/video-floating/frame-channel.js');
+        load(sandbox, 'content/video-floating/core/controller.js');
+        const { videoFloating } = sandbox.GestureExtension;
+        const createContext = videoFloating.core.createContext;
+        let ctx = null;
+        videoFloating.core.createContext = () => (ctx = createContext());
+        videoFloating.createTopFrameController();
+
+        const iframe = new FakeElement('iframe');
+        // Real browsers reuse the same WindowProxy object across iframe reloads.
+        const winProxy = { postMessage() {} };
+        iframe.contentWindow = winProxy;
+        sandbox.document.querySelectorAll = (selector) => (selector === 'iframe' ? [iframe] : []);
+        ctx.floatedIframe = iframe;
+
+        const NEW_KEY = 'f'.repeat(32);
+        sandbox.emit('message', { source: winProxy, data: { type: 'fvp-iframe-videos', count: 1, key: PLAYER_KEY } });
+        assert.deepEqual(adopted, [PLAYER_KEY]);
+
+        // Differing key before load (forged or early startup) is dropped silently without spamming console.warn.
+        sandbox.emit('message', { source: winProxy, data: { type: 'fvp-iframe-videos', count: 1, key: NEW_KEY } });
+        assert.deepEqual(adopted, [PLAYER_KEY]);
+        assert.equal(ctx.iframeFrameKeys.get(iframe), PLAYER_KEY);
+        assert.equal(warnings.length, 0);
+
+        // Untrusted (synthetic) load event must NOT clear the WindowProxy pin.
+        sandbox.emit('load', { target: iframe, isTrusted: false });
+        assert.deepEqual(requested, []);
+        assert.equal(ctx.iframeFrameKeys.get(iframe), PLAYER_KEY);
+
+        // Real reload fires trusted load on the iframe element: pin clears and fresh key from the same WindowProxy is accepted.
+        sandbox.emit('load', { target: iframe, isTrusted: true });
+        assert.deepEqual(requested, [iframe]);
+        assert.equal(ctx.iframeFrameKeys.get(iframe), undefined);
+        sandbox.emit('message', { source: winProxy, data: { type: 'fvp-iframe-videos', count: 1, key: NEW_KEY } });
+        assert.deepEqual(adopted, [PLAYER_KEY, NEW_KEY]);
+        assert.equal(ctx.iframeFrameKeys.get(iframe), NEW_KEY);
+        assert.equal(warnings.length, 0);
+    });
+
+    await runTest('background relay: chặn array, payload quá lớn, key không phải string; phân vùng theo tab', () => {
+        const sandbox = createSandbox();
+        installFakeChrome(sandbox);
+        load(sandbox, 'background/message-handlers.js');
+        const { handleFvpRelay } = sandbox.GestureExtension.background.messageHandlers;
+        const tab = { tab: { id: 9 }, frameId: 0 };
+
+        assert.equal(handleFvpRelay([], tab).ok, false);
+        assert.equal(handleFvpRelay({ to: PLAYER_KEY, from: TOP_KEY, data: [] }, tab).ok, false);
+        assert.equal(handleFvpRelay({ to: PLAYER_KEY, from: TOP_KEY, data: { big: 'a'.repeat(17000) } }, tab).ok, false);
+        assert.equal(handleFvpRelay({ to: { toString: () => PLAYER_KEY }, from: TOP_KEY, data: {} }, tab).ok, false);
+        assert.equal(handleFvpRelay({ to: PLAYER_KEY, from: TOP_KEY, data: { kind: 'state' } }, tab).ok, true);
+    });
+
+    await runTest('video floating: nổi <video> trực tiếp khi đang nổi iframe phải khôi phục iframe thay vì xoá khỏi DOM', () => {
+        const sandbox = createSandbox();
+        sandbox.requestAnimationFrame = () => 1;
+        sandbox.cancelAnimationFrame = () => {};
+        load(sandbox, 'content/video-floating/constants.js');
+        load(sandbox, 'content/video-floating/core/state.js');
+        load(sandbox, 'content/video-floating/core/utils.js');
+        load(sandbox, 'content/video-floating/video-presentation-helper.js');
+        load(sandbox, 'content/video-floating/video-lifecycle.js');
+        const { videoFloating } = sandbox.GestureExtension;
+        const ctx = videoFloating.core.createContext();
+        const wrapper = new FakeElement('div');
+        Object.defineProperty(wrapper, 'childNodes', { get: () => wrapper.children });
+        const box = new FakeElement('div');
+        box.style.display = 'none';
+        ctx.box = box;
+        const page = new FakeElement('div');
+        const video = new FakeElement('video');
+        video.play = async () => {};
+        video.pause = () => {};
+        page.appendChild(video);
+        const iframe = new FakeElement('iframe');
+        ctx.floatedIframe = iframe;
+
+        const lifecycle = videoFloating.createVideoLifecycle(
+            ctx,
+            {
+                $: (id) => (id === 'fvp-wrapper' ? wrapper : null),
+                isFeatureEnabled: () => true,
+                loadLayout: () => null,
+                ensureLayoutReady: async () => null,
+                formatTime: (s) => String(s),
+                applyBoxLayout() {},
+                updateLeftPanelLayout() {},
+                updateVolUI() {},
+                updateSpeedUI() {},
+                updatePlaybackOverlayUI() {},
+                ensureInitialized() {}
+            },
+            { getSwitchVideos: () => [video], updateVideoOrderUI() {} }
+        );
+
+        const restoreCalls = [];
+        const restore = (skipVideo, skipIframe) => {
+            restoreCalls.push({ skipVideo: !!skipVideo, skipIframe: !!skipIframe });
+            if (!skipIframe) ctx.floatedIframe = null;
+        };
+        lifecycle.float(video, restore, () => {});
+        assert.deepEqual(restoreCalls, [{ skipVideo: false, skipIframe: false }]);
+        assert.equal(ctx.floatedIframe, null);
+        assert.equal(ctx.curVid, video);
+    });
 };

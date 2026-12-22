@@ -84,12 +84,17 @@
             ctx.menuRef.element.style.maxHeight = '';
 
             const clamp = videoFloating.core.utils.clamp;
-            ctx.menuRef.setPosition(clamp(rect.left, 10, innerWidth - 206), innerHeight - rect.bottom < 300 ? 'auto' : rect.bottom + 10);
-            if (innerHeight - rect.bottom < 300) ctx.menuRef.element.style.bottom = `${innerHeight - rect.top + 10}px`;
-            else ctx.menuRef.element.style.bottom = 'auto';
+            const spaceBelow = Math.max(0, innerHeight - rect.bottom - 10);
+            const spaceAbove = Math.max(0, rect.top - 10);
+            const openUpward = spaceBelow < 220 && spaceAbove > spaceBelow;
+            const maxHeight = Math.max(80, Math.min(280, openUpward ? spaceAbove : spaceBelow));
+            ctx.menuRef.setPosition(clamp(rect.left, 10, Math.max(10, innerWidth - 206)), openUpward ? 'auto' : rect.bottom + 10);
+            ctx.menuRef.element.style.bottom = openUpward ? `${innerHeight - rect.top + 10}px` : 'auto';
+            ctx.menuRef.element.style.maxHeight = `${Math.round(maxHeight)}px`;
 
             renderMenu();
             ctx.menuRef.show('flex');
+            ctx.menuRef.element.querySelector?.('button.fvp-menu-item')?.focus?.();
         };
 
         // Icon tap: the best direct video, else the first player iframe in the menu.

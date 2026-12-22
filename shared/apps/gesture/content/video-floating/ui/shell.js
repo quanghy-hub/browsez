@@ -14,7 +14,9 @@
             if (panel) panel.style.opacity = '1';
             clearTimeout(ctx.state.idleTimer);
             ctx.state.idleTimer = setTimeout(() => {
-                if (ctx.iconRef && !ctx.menuRef?.element.isConnected) ctx.iconRef.setOpacity(0.4);
+                if (ctx.iconRef && (!ctx.menuRef?.element || ctx.menuRef.element.hidden || ctx.menuRef.element.style.display === 'none')) {
+                    ctx.iconRef.setOpacity(0.4);
+                }
                 const p = $('fvp-left-panel');
                 if (p) p.style.opacity = '';
             }, 3000);
@@ -37,6 +39,8 @@
 
             ctx.menuRef = floating.createPanelRoot({ className: 'fvp-menu', hidden: true });
             ctx.menuRef.element.id = 'fvp-menu';
+            ctx.menuRef.element.setAttribute('role', 'menu');
+            ctx.menuRef.element.setAttribute('aria-label', 'Detected videos');
             // The shared panel root sets a legacy inline z-index; the player scale owns this layer.
             ctx.menuRef.element.style.zIndex = String(videoFloating.Z_INDEX.menu);
 
@@ -50,13 +54,13 @@
                 <div id="fvp-left-panel">
                     <div id="fvp-video-order" class="fvp-side-badge" hidden>1/1</div>
                     <button id="fvp-vol-btn" class="fvp-btn" type="button" aria-label="Mute or unmute" title="Mute">🔊</button>
-                    <button id="fvp-speed" class="fvp-btn" type="button" aria-label="Playback speed" title="Speed" style="font-size:11px;font-weight:700">1.0x</button>
-                    <div id="fvp-speed-popup" class="fvp-res-popup" style="display:none; flex-direction:column; align-items:center; padding:10px 5px; gap:8px; border-radius:8px; background:rgba(0,0,0,0.85); bottom: 50%; transform: translateY(50%);">
+                    <button id="fvp-speed" class="fvp-btn" type="button" aria-label="Playback speed" aria-haspopup="true" aria-expanded="false" aria-controls="fvp-speed-popup" title="Speed" style="font-size:11px;font-weight:700">1.0x</button>
+                    <div id="fvp-speed-popup" style="display:none; flex-direction:column; align-items:center; padding:10px 5px; gap:8px; border-radius:8px; background:rgba(0,0,0,0.85); bottom: 50%; transform: translateY(50%); max-height: calc(100% - 16px); overflow-y: auto;">
                         <span id="fvp-speed-value" style="font-size:11px; font-weight:bold; color:#fff; text-shadow:0 1px 2px rgba(0,0,0,0.8);">1.0x</span>
-                        <input type="range" id="fvp-speed-slider" aria-label="Playback speed" min="0.1" max="4.0" step="0.1" value="1.0" style="writing-mode:vertical-lr; direction:rtl; width:8px; height:120px; margin:0; cursor:pointer;">
+                        <input type="range" id="fvp-speed-slider" aria-label="Playback speed" min="0.1" max="4.0" step="0.1" value="1.0" style="writing-mode:vertical-lr; direction:rtl; width:18px; height:120px; margin:0; cursor:pointer;">
                     </div>
-                    <button id="fvp-res" class="fvp-btn" type="button" aria-label="Video quality" title="Quality" style="font-size:11px;font-weight:700">HD</button>
-                    <div id="fvp-res-popup"></div>
+                    <button id="fvp-res" class="fvp-btn" type="button" aria-label="Video quality" aria-haspopup="true" aria-expanded="false" aria-controls="fvp-res-popup" title="Quality" style="font-size:11px;font-weight:700">HD</button>
+                    <div id="fvp-res-popup" style="max-height: calc(100% - 16px); overflow-y: auto;"></div>
                     <button id="fvp-rotate" class="fvp-btn" type="button" aria-label="Rotate 90 degrees" title="Rotate">↻</button>
                     <button id="fvp-zoom" class="fvp-btn" type="button" aria-label="Zoom" title="Zoom">+</button>
                     <button id="fvp-fit" class="fvp-btn" type="button" aria-label="Fit: contain, cover or fill" title="Fit">⤢</button>
@@ -77,6 +81,8 @@
             `
             );
             ctx.box.id = 'fvp-container';
+            ctx.box.setAttribute('role', 'region');
+            ctx.box.setAttribute('aria-label', 'Floating video player');
             ctx.box.style.zIndex = String(videoFloating.Z_INDEX.player);
             ctx.box.style.display = 'none';
             document.body.appendChild(ctx.box);

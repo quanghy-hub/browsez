@@ -109,6 +109,8 @@
                 if (!video && startedInsideFloatingBox) {
                     const bridge = targetFinder.getFloatedIframeSeekBridge?.();
                     if (bridge && Number.isFinite(bridge.getDuration()) && bridge.getDuration() > 0) {
+                        const guardRect = wrapperRect?.width && wrapperRect?.height ? wrapperRect : floatingBoxRect;
+                        if (guardRect && point.clientY > guardRect.bottom - 60) return;
                         stopTouchEventForFloating(event, { cancel: false });
                         Object.assign(swipe, {
                             bridge,
@@ -200,9 +202,12 @@
             if (absDx > absDy && swipe.startedInsideFloatingBox) {
                 stopTouchEventForFloating(event);
             } else if (absDx > absDy && event.cancelable) event.preventDefault();
-            const scale = absDx < vfConfig.shortThreshold ? vfConfig.swipeShort : vfConfig.swipeLong;
             const effectiveMinDistance = Math.max(12, Math.round(vfConfig.minSwipeDistance * 0.45));
-            const delta = Math.round((dx > 0 ? dx - effectiveMinDistance : dx + effectiveMinDistance) * scale);
+            const travel = Math.max(0, absDx - effectiveMinDistance);
+            const shortLimit = Math.max(0, vfConfig.shortThreshold - effectiveMinDistance);
+            const magnitude =
+                travel <= shortLimit ? travel * vfConfig.swipeShort : shortLimit * vfConfig.swipeShort + (travel - shortLimit) * vfConfig.swipeLong;
+            const delta = Math.round((dx > 0 ? 1 : -1) * magnitude);
             swipe.lastDelta = delta;
             const seekDuration = swipe.bridge ? swipe.bridge.getDuration() : swipe.video?.duration || 0;
             if (swipe.bridge)
@@ -250,7 +255,13 @@
                 const duration = swipe.bridge.getDuration();
                 if (duration > 0)
                     swipe.bridge.seekToRatio(videoFloating.core.utils.clamp(swipe.startTime + swipe.lastDelta, 0, duration) / duration);
+            } else if (!swipe.cancelled && swipe.video?.isConnected && swipe.lastDelta) {
+                swipe.video.currentTime = videoFloating.core.utils.clamp(swipe.startTime + swipe.lastDelta, 0, swipe.video.duration);
             }
+            resetSwipe();
+        };
+
+        const onTouchCancel = () => {
             resetSwipe();
         };
 
@@ -261,11 +272,14 @@
             document.addEventListener('touchstart', onTouchStart, START_OPTIONS);
             document.addEventListener('touchmove', onTouchMove, MOVE_END_OPTIONS);
             document.addEventListener('touchend', onTouchEnd, MOVE_END_OPTIONS);
+            document.addEventListener('touchcancel', onTouchCancel, START_OPTIONS);
 
             return () => {
+                resetSwipe();
                 document.removeEventListener('touchstart', onTouchStart, START_OPTIONS);
                 document.removeEventListener('touchmove', onTouchMove, MOVE_END_OPTIONS);
                 document.removeEventListener('touchend', onTouchEnd, MOVE_END_OPTIONS);
+                document.removeEventListener('touchcancel', onTouchCancel, START_OPTIONS);
             };
         };
 

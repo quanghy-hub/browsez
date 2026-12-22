@@ -180,7 +180,8 @@
 
             if (!isDetectableVideo(video)) continue;
 
-            const isTikTok = typeof location !== 'undefined' && location.hostname?.includes('tiktok.com');
+            const host = typeof location !== 'undefined' ? String(location.hostname || '').toLowerCase() : '';
+            const isTikTok = /(^|\.)tiktok\.com$/.test(host);
 
             try {
                 const style = window.getComputedStyle(video);
@@ -205,9 +206,8 @@
                 if (!isMostlyInViewport(video)) continue;
             }
 
-            const isYouTube =
-                typeof location !== 'undefined' &&
-                (location.hostname?.includes('youtube.com') || location.hostname?.includes('youtube-nocookie.com'));
+            const isYtMusic = host === 'music.youtube.com';
+            const isYouTube = !isYtMusic && /(^|\.)youtube(-nocookie)?\.com$/.test(host);
             if (isYouTube) {
                 const isMainPlayer = video.classList?.contains?.('html5-main-video') || video.closest?.('#movie_player');
                 if (!isMainPlayer) continue;
@@ -216,7 +216,6 @@
             }
 
             const isAudio = video.tagName === 'AUDIO';
-            const isYtMusic = typeof location !== 'undefined' && location.hostname?.includes('music.youtube.com');
             const rect = getRect(video);
             const sourceCandidate = getVideoSourceCandidate(video);
             const hasMediaSource = Boolean(sourceCandidate);

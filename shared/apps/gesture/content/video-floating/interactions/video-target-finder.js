@@ -12,8 +12,8 @@
 
         const getFloatingActiveVideo = (wrapper = utils().$('fvp-wrapper')) => {
             if (!wrapper) return null;
-            const floatingVideos = [...wrapper.querySelectorAll('video')];
-            return floatingVideos.find((node) => node.parentElement === wrapper) || floatingVideos[floatingVideos.length - 1] || null;
+            const floatingMedia = [...wrapper.querySelectorAll('video, audio')];
+            return floatingMedia.find((node) => node.parentElement === wrapper) || floatingMedia[floatingMedia.length - 1] || null;
         };
 
         const isPointInFloatingUI = (x, y) => utils().isPointInFloatingUI(x, y);
@@ -62,14 +62,18 @@
             const node = target instanceof Element ? target : null;
             if (!node) return false;
             return Boolean(
-                node.closest('#fvp-left-panel, #fvp-ctrl, #fvp-res-popup, .fvp-resize-handle, button, input, select, textarea, a, label')
+                node.closest(
+                    '#fvp-left-panel, #fvp-left-drag, #fvp-ctrl, #fvp-res-popup, #fvp-speed-popup, .fvp-resize-handle, button, input, select, textarea, a, label'
+                )
             );
         };
 
         const isVideoSeekEditableTarget = (target) => {
             const node = target instanceof Element ? target : null;
             if (!node) return false;
-            return Boolean(node.closest('input, select, textarea, [contenteditable]'));
+            return Boolean(
+                node.closest('input, select, textarea, [contenteditable], [role="slider"], [role="tablist"], [role="menuitem"], [role="combobox"]')
+            );
         };
 
         const isVideoSeekWheelBlockedTarget = (target) => {

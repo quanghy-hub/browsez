@@ -24,6 +24,13 @@
             // (dblclick handler). Touch: one tap floats, a second tap within the window opens the menu.
             const handleTap = (event) => {
                 clearTapTimer();
+                // Keyboard activation (Enter/Space) fires detail === 0 with empty pointerType:
+                // open directly without waiting for the touch double-tap window.
+                if (event.detail === 0 && !event.pointerType) {
+                    lastTapAt = 0;
+                    menu.floatFirstAvailableMedia();
+                    return;
+                }
                 if (event.pointerType === 'mouse') {
                     lastTapAt = 0;
                     tapTimer = window.setTimeout(() => {
@@ -61,8 +68,8 @@
                     const next = floating.clampFixedPosition({
                         left: origin.left + deltaX,
                         top: origin.top + deltaY,
-                        width: 42,
-                        height: 42,
+                        width: icon.offsetWidth || 46,
+                        height: icon.offsetHeight || 46,
                         margin: 10
                     });
                     ctx.iconRef.setPosition(next.left, next.top);

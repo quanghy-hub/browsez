@@ -4,14 +4,35 @@
     videoFloating.interactions = videoFloating.interactions || {};
 
     videoFloating.interactions.createDragResizeHandler = (ctx, layoutManager, shell) => {
-        const { getCoord } = videoFloating.core.utils;
+        const { getCoord, getFullscreenEl } = videoFloating.core.utils;
         const touch = ext?.shared?.touchCore;
 
         let activeBoxPointerId = null;
         let activeBoxPointerEl = null;
 
+        const detachInteractionListeners = () => {
+            window.removeEventListener('pointermove', handleBoxPointerMove, true);
+            window.removeEventListener('pointerup', handleBoxPointerEnd, true);
+            window.removeEventListener('pointercancel', handleBoxPointerEnd, true);
+            window.removeEventListener('blur', handleBoxInteractionAbort, true);
+            activeBoxPointerEl?.removeEventListener?.('lostpointercapture', handleBoxInteractionAbort, true);
+        };
+
+        const releaseActivePointer = () => {
+            if (activeBoxPointerEl && activeBoxPointerId !== null && typeof activeBoxPointerId === 'number') {
+                try {
+                    activeBoxPointerEl.releasePointerCapture?.(activeBoxPointerId);
+                } catch {
+                    /* ignore */
+                }
+            }
+            activeBoxPointerEl = null;
+            activeBoxPointerId = null;
+        };
+
         const beginBoxInteraction = (event, mode, resizeDir = '') => {
             if (event.button !== undefined && event.button !== 0) return;
+            if (getFullscreenEl?.()) return;
             if (touch?.isTouchLikeEvent?.(event)) touch.preventCancelable(event);
             const c = getCoord(event);
             activeBoxPointerId = event.pointerId ?? 'mouse';
@@ -37,6 +58,8 @@
             window.addEventListener('pointermove', handleBoxPointerMove, true);
             window.addEventListener('pointerup', handleBoxPointerEnd, true);
             window.addEventListener('pointercancel', handleBoxPointerEnd, true);
+            window.addEventListener('blur', handleBoxInteractionAbort, true);
+            activeBoxPointerEl?.addEventListener?.('lostpointercapture', handleBoxInteractionAbort, true);
             shell.resetIdle();
         };
 
@@ -78,25 +101,36 @@
             shell.resetIdle();
         };
 
-        const handleBoxPointerEnd = (event) => {
-            if ((event.pointerId ?? 'mouse') !== activeBoxPointerId) return;
+        const finishInteraction = (persist) => {
             // Tear down before saving: saving throws once the extension has been reloaded under the page.
-            activeBoxPointerId = null;
-            ctx.box.classList.remove('fvp-box-interacting');
-            window.removeEventListener('pointermove', handleBoxPointerMove, true);
-            window.removeEventListener('pointerup', handleBoxPointerEnd, true);
-            window.removeEventListener('pointercancel', handleBoxPointerEnd, true);
+            detachInteractionListeners();
+            releaseActivePointer();
+            ctx.box?.classList?.remove('fvp-box-interacting');
             if (ctx.state.isDrag || ctx.state.isResize) {
                 ctx.state.isDrag = false;
                 ctx.state.isResize = false;
-                layoutManager.persistCurrentBoxLayout();
+                if (persist) layoutManager.persistCurrentBoxLayout();
             }
+        };
+
+        const handleBoxInteractionAbort = () => {
+            finishInteraction(false);
+        };
+
+        const handleBoxPointerEnd = (event) => {
+            if ((event.pointerId ?? 'mouse') !== activeBoxPointerId) return;
+            finishInteraction(true);
+        };
+
+        const destroy = () => {
+            finishInteraction(false);
         };
 
         return {
             beginBoxInteraction,
             handleBoxPointerMove,
-            handleBoxPointerEnd
+            handleBoxPointerEnd,
+            destroy
         };
     };
 })();

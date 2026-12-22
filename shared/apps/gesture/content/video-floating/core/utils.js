@@ -65,7 +65,7 @@
             const { value } = level;
             if (typeof value === 'number') {
                 if (!Number.isFinite(value)) continue;
-            } else if (typeof value !== 'string' || value.length > 2048) {
+            } else if (typeof value !== 'string' || value.length === 0 || value.length > 2048) {
                 continue;
             }
             const label =
@@ -177,9 +177,6 @@
     // no layout. When it finds nothing, the deep scan would only repeat the previous answer.
     const MEDIA_HOST_SELECTOR = 'video, audio, iframe, embed';
     const hasMediaHost = () => !!document?.querySelector?.(MEDIA_HOST_SELECTOR);
-    // Media can also appear inside a shadow tree without a light-DOM mutation the observer would see,
-    // so a frame whose last walk found shadow roots always gets the deep scan.
-    const hasLiveShadowRoots = () => shadowRootCache.roots.some((root) => root?.host?.isConnected);
 
     // Event-driven media detection: run `fn` (debounced) when media/iframes are added or
     // removed or start playing, plus a fallback poll for CSS/visibility-only changes.
@@ -200,11 +197,12 @@
         let lastScanFoundMedia = null;
         let skippedScans = 0;
 
+        // Media inside an open shadow root is still caught by the periodic deepRescanEveryIdleScans pass,
+        // so an unrelated connected shadow host (cookie banner, widget) must not disable idle backoff.
         const shouldSkipDeepScan = () =>
             lastScanFoundMedia === false &&
             skippedScans < DETECTION_POLL_SCHEDULE.deepRescanEveryIdleScans &&
-            !hasMediaHost() &&
-            !hasLiveShadowRoots();
+            !hasMediaHost();
 
         const run = () => {
             if (destroyed || document.hidden) return;
@@ -215,11 +213,12 @@
                 return;
             }
             skippedScans = 0;
-            let found = false;
+            let found;
             try {
                 found = Boolean(fn());
             } catch {
-                // Detection is best-effort.
+                // Transient detection error: keep active poll rate instead of backing off as empty.
+                return;
             }
             lastScanFoundMedia = found;
             idleScans = found ? 0 : idleScans + 1;
@@ -259,7 +258,7 @@
         let observer = null;
         if (observe && typeof MutationObserver === 'function' && document.documentElement) {
             observer = new MutationObserver((records) => {
-                if (debounceTimer) return;
+                if (destroyed || document.hidden || debounceTimer) return;
                 for (const record of records) {
                     for (const node of record.addedNodes) {
                         if (isMediaNode(node)) return schedule();

@@ -50,7 +50,11 @@
                 // e.g. the node lives in another document; use a plain insert.
             }
         }
-        parent.insertBefore(node, before);
+        try {
+            parent.insertBefore(node, before);
+        } catch {
+            return false;
+        }
         return false;
     };
 

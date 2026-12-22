@@ -448,53 +448,83 @@
     // frame each key belongs to is learned from its own sends, and an unknown key is broadcast to the
     // tab (every frame drops what is not addressed to it), so a restarted worker keeps working.
     const FVP_FRAME_KEY_PATTERN = /^[0-9a-f]{32}$/;
-    const FVP_MAX_ENTRIES = 500;
+    const FVP_MAX_KEYS_PER_TAB = 64;
     const FVP_MAX_KEYS_PER_FRAME = 16;
-    const fvpFrameIds = new Map();
+    const FVP_MAX_TABS = 200;
+    const FVP_MAX_PAYLOAD_BYTES = 16 * 1024;
+    // tabId -> Map<key, frameId> so one tab cannot evict another tab's ownership entries.
+    const fvpFrameIdsByTab = new Map();
 
-    const evictOldestForFrame = (tabPrefix, frameId) => {
+    if (globalThis.chrome?.tabs?.onRemoved?.addListener) {
+        globalThis.chrome.tabs.onRemoved.addListener((tabId) => {
+            fvpFrameIdsByTab.delete(tabId);
+        });
+    }
+
+    const evictOldestForFrame = (tabMap, frameId) => {
         let count = 0;
         let oldestKey = '';
-        for (const [key, ownerFrameId] of fvpFrameIds) {
-            if (ownerFrameId === frameId && key.startsWith(tabPrefix)) {
+        for (const [key, ownerFrameId] of tabMap) {
+            if (ownerFrameId === frameId) {
                 if (!oldestKey) oldestKey = key;
                 count += 1;
             }
         }
         if (count >= FVP_MAX_KEYS_PER_FRAME && oldestKey) {
-            fvpFrameIds.delete(oldestKey);
+            tabMap.delete(oldestKey);
             return true;
         }
         return false;
     };
 
+    const isPlainObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
+
     const handleFvpRelay = (payload, sender) => {
         const tabId = sender.tab?.id;
-        const { to, from, data } = payload || {};
+        if (!isPlainObject(payload)) {
+            return { ok: false, error: 'Invalid relay message' };
+        }
+        const { to, from, data } = payload;
         if (
             typeof tabId !== 'number' ||
+            typeof to !== 'string' ||
+            typeof from !== 'string' ||
             !FVP_FRAME_KEY_PATTERN.test(to) ||
             !FVP_FRAME_KEY_PATTERN.test(from) ||
-            !data ||
-            typeof data !== 'object'
+            !isPlainObject(data)
         ) {
             return { ok: false, error: 'Invalid relay message' };
         }
+        let encodedSize;
+        try {
+            encodedSize = JSON.stringify(data).length;
+        } catch {
+            return { ok: false, error: 'Invalid relay message' };
+        }
+        if (encodedSize > FVP_MAX_PAYLOAD_BYTES) {
+            return { ok: false, error: 'Relay payload too large' };
+        }
+        let tabMap = fvpFrameIdsByTab.get(tabId);
+        if (!tabMap) {
+            if (fvpFrameIdsByTab.size >= FVP_MAX_TABS) {
+                fvpFrameIdsByTab.delete(fvpFrameIdsByTab.keys().next().value);
+            }
+            tabMap = new Map();
+            fvpFrameIdsByTab.set(tabId, tabMap);
+        }
         if (typeof sender.frameId === 'number') {
-            const tabPrefix = `${tabId}:`;
-            const fromKey = `${tabPrefix}${from}`;
-            const existingFrameId = fvpFrameIds.get(fromKey);
+            const existingFrameId = tabMap.get(from);
             if (existingFrameId !== undefined && existingFrameId !== sender.frameId) {
                 return { ok: false, error: 'Frame key already owned by another frame' };
             }
             if (existingFrameId !== undefined) {
-                fvpFrameIds.delete(fromKey);
-            } else if (!evictOldestForFrame(tabPrefix, sender.frameId) && fvpFrameIds.size >= FVP_MAX_ENTRIES) {
-                fvpFrameIds.delete(fvpFrameIds.keys().next().value);
+                tabMap.delete(from);
+            } else if (!evictOldestForFrame(tabMap, sender.frameId) && tabMap.size >= FVP_MAX_KEYS_PER_TAB) {
+                tabMap.delete(tabMap.keys().next().value);
             }
-            fvpFrameIds.set(fromKey, sender.frameId);
+            tabMap.set(from, sender.frameId);
         }
-        const frameId = fvpFrameIds.get(`${tabId}:${to}`);
+        const frameId = tabMap.get(to);
         const message = { type: 'gesture-ext/fvp-relay-deliver', to, from, data };
         const delivery =
             typeof frameId === 'number' ? chrome.tabs.sendMessage(tabId, message, { frameId }) : chrome.tabs.sendMessage(tabId, message);

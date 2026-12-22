@@ -47,7 +47,13 @@
             for (const entry of [...(table[eventName] || [])]) {
                 const fn = entry && entry.fn;
                 if (typeof fn !== 'function') continue;
-                if (!guards.has(fn) && !PLAYER_GUARD_SOURCE.test(String(fn))) continue;
+                let fnSource = '';
+                try {
+                    fnSource = String(fn);
+                } catch {
+                    fnSource = '';
+                }
+                if (!guards.has(fn) && !PLAYER_GUARD_SOURCE.test(fnSource)) continue;
                 try {
                     art.off(eventName, fn);
                     removed += 1;

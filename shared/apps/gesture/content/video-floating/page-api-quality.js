@@ -266,7 +266,13 @@
         const video = getFloatingVideo();
         if (!video) return;
         handleDestroyHls();
-        if (window.Hls && window.Hls.isSupported()) {
+        let hlsSupported = false;
+        try {
+            hlsSupported = typeof window.Hls?.isSupported === 'function' && window.Hls.isSupported();
+        } catch {
+            hlsSupported = false;
+        }
+        if (hlsSupported) {
             try {
                 const hls = new window.Hls();
                 hls.loadSource(source);

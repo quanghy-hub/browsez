@@ -8,6 +8,7 @@
 
         let floatingSession = null;
         let lastAutoSyncAt = 0;
+        let pendingSyncTimer = 0;
 
         const setFloatingSession = (fs) => {
             floatingSession = fs;
@@ -81,9 +82,16 @@
             const video = getPlaybackEventVideo(event);
             if (!video || !video.isConnected || video.closest('#fvp-wrapper')) return;
             if (!ctx.curVid) return;
+            const scheduledFor = ctx.curVid;
             const userStarted = isUserStartedPlayback(video);
+            if (pendingSyncTimer) {
+                window.clearTimeout(pendingSyncTimer);
+                pendingSyncTimer = 0;
+            }
             // The feed may stop the floated clip just after starting the next one, so decide a moment later.
-            window.setTimeout(() => {
+            pendingSyncTimer = window.setTimeout(() => {
+                pendingSyncTimer = 0;
+                if (ctx.curVid !== scheduledFor) return;
                 if (userStarted || isFeedHandoff()) syncFloatingWithPlayingDirectVideo(video);
             }, 80);
         };
@@ -101,6 +109,12 @@
                 window.addEventListener(eventName, listener, true);
                 ctx.cleanup.push(() => window.removeEventListener(eventName, listener, true));
             }
+            ctx.cleanup.push(() => {
+                if (pendingSyncTimer) {
+                    window.clearTimeout(pendingSyncTimer);
+                    pendingSyncTimer = 0;
+                }
+            });
         };
 
         return { bindEvents, setFloatingSession };

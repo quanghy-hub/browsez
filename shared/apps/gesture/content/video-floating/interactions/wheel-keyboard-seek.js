@@ -21,9 +21,15 @@
             wheel.deltaX = 0;
             wheel.resetTimer = 0;
         };
+        const normalizeDeltaX = (event) => {
+            const delta = Number(event?.deltaX) || 0;
+            if (event?.deltaMode === 1) return delta * 16;
+            if (event?.deltaMode === 2) return delta * Math.max(1, window.innerWidth || 0);
+            return delta;
+        };
         const scheduleWheelReset = () => {
             clearTimeout(wheel.resetTimer);
-            wheel.resetTimer = window.setTimeout(resetWheelGesture, videoFloating.WHEEL_GESTURE?.idleMs || 300);
+            wheel.resetTimer = window.setTimeout(resetWheelGesture, videoFloating.WHEEL_GESTURE?.idleMs || 180);
         };
         const seekVideoBy = (video, deltaSeconds) => {
             if (!video?.duration) return false;
@@ -41,7 +47,7 @@
             }
             wheel.deltaX -= deltaX;
             const nextTime = videoFloating.core.utils.clamp(
-                wheel.baseTime + wheel.deltaX * (videoFloating.WHEEL_GESTURE?.seekSecondsPerPixel || 0.1),
+                wheel.baseTime + wheel.deltaX * (videoFloating.WHEEL_GESTURE?.seekSecondsPerPixel || 0.07),
                 0,
                 video.duration
             );
@@ -64,7 +70,7 @@
             wheel.deltaX -= deltaX;
             const duration = bridge.getDuration();
             const nextTime = videoFloating.core.utils.clamp(
-                wheel.baseTime + wheel.deltaX * (videoFloating.WHEEL_GESTURE?.seekSecondsPerPixel || 0.1),
+                wheel.baseTime + wheel.deltaX * (videoFloating.WHEEL_GESTURE?.seekSecondsPerPixel || 0.07),
                 0,
                 duration
             );
@@ -85,6 +91,7 @@
         const blurFocusedControl = () => {
             const active = document.activeElement;
             if (!(active instanceof HTMLElement) || targetFinder.isVideoSeekEditableTarget(active)) return;
+            if (active.closest?.('#fvp-container')) return;
             if (active.matches('button, a, label, [role="button"], [tabindex]')) {
                 active.blur();
             }
@@ -92,7 +99,11 @@
         const onWheel = (event) => {
             if (!videoFloating.core.config.isFeatureEnabled()) return;
             if (targetFinder.isVideoSeekWheelBlockedTarget(event.target)) return;
-            const absX = Math.abs(event.deltaX || 0);
+            // Inside a floated iframe or #fvp-wrapper, the dedicated floating wheel handlers own the event.
+            if (document.documentElement?.classList?.contains('fvp-iframe-floating')) return;
+            if (event.target?.closest?.('#fvp-wrapper')) return;
+            const dx = normalizeDeltaX(event);
+            const absX = Math.abs(dx);
             const absY = Math.abs(event.deltaY || 0);
             if (!absX || absX < absY * 0.8) return;
 
@@ -104,14 +115,14 @@
                 if (!bridge || !targetFinder.isPointInFloatingUI(event.clientX || 0, event.clientY || 0)) return;
                 stopSeekEvent(event);
                 scheduleWheelReset();
-                seekFloatedIframeFromWheel(bridge, event.deltaX || 0);
+                seekFloatedIframeFromWheel(bridge, dx);
                 return;
             }
             if (videoFloating.core.config.isBackgroundSeekExcluded() && !video.closest?.('#fvp-wrapper')) return;
 
             stopSeekEvent(event);
             scheduleWheelReset();
-            seekVideoFromWheel(video, event.deltaX || 0);
+            seekVideoFromWheel(video, dx);
         };
         const onKeyDown = (event) => {
             if (!videoFloating.core.config.isFeatureEnabled() || videoFloating.core.config.getFeatureConfig().hotkeys === false) return;

@@ -116,12 +116,16 @@
                 // While dragging seek, keep the local preview stable and ignore iframe polling updates.
                 deps.renderSeekPreview(ctx.state.seekPreviewRatio);
             } else {
-                if (seek && duration > 0) seek.value = (current / duration) * 10000;
-                const td = $('fvp-time-display');
-                if (td) td.textContent = `${formatTime(current)}/${formatTime(duration)}`;
-            }
-            const buffer = $('fvp-buffer');
-            if (buffer) buffer.style.width = duration > 0 ? `${(ctx.iframePlaybackState.bufferedEnd / duration) * 100}%` : '0%';
+            if (seek && duration > 0) seek.value = Math.max(0, Math.min(10000, (current / duration) * 10000));
+            else if (seek && duration <= 0) seek.value = 0;
+            const td = $('fvp-time-display');
+            if (td) td.textContent = `${formatTime(current)}/${formatTime(duration)}`;
+        }
+        const buffer = $('fvp-buffer');
+        if (buffer) {
+            const pct = duration > 0 ? Math.max(0, Math.min(100, (ctx.iframePlaybackState.bufferedEnd / duration) * 100)) : 0;
+            buffer.style.width = `${pct}%`;
+        }
             updateVolUI();
             updateSpeedUI();
             updatePlaybackOverlayUI();
@@ -137,79 +141,105 @@
         };
 
         const bindButtons = () => {
-            $('fvp-close').onclick = deps.restore;
-            $('fvp-center-play').onclick = (event) => {
-                event.preventDefault();
-                event.stopPropagation();
-                togglePlayback();
-            };
-            $('fvp-vol-btn').onclick = () => {
-                if (ctx.floatedIframe) postToFloatedIframe({ command: 'toggle-mute' });
-                else if (ctx.curVid) {
-                    ctx.curVid.muted = !ctx.curVid.muted;
-                    updateVolUI();
-                }
-            };
-            $('fvp-fit').onclick = () => {
-                if (ctx.floatedIframe) {
-                    // Outer iframe is the single source of truth for presentation;
-                    // never forward these to the inner agent or the two will fight.
-                    ctx.iframePlaybackState.fitIdx = (ctx.iframePlaybackState.fitIdx + 1) % FIT_MODES.length;
-                    applyFloatedIframeLayout();
-                    syncFloatedIframeUI();
-                } else {
-                    ctx.fitIdx = (ctx.fitIdx + 1) % FIT_MODES.length;
-                    if (ctx.curVid) ctx.curVid.style.objectFit = FIT_MODES[ctx.fitIdx];
-                    $('fvp-fit').textContent = FIT_ICONS[ctx.fitIdx];
-                }
-            };
-            $('fvp-zoom').onclick = () => {
-                if (ctx.floatedIframe) {
-                    ctx.iframePlaybackState.zoomIdx = (ctx.iframePlaybackState.zoomIdx + 1) % ZOOM_LEVELS.length;
-                    applyFloatedIframeLayout();
-                    syncFloatedIframeUI();
-                } else if (ctx.curVid) {
-                    ctx.zoomIdx = (ctx.zoomIdx + 1) % ZOOM_LEVELS.length;
-                    deps.applyTransform();
-                    $('fvp-zoom').textContent = ZOOM_ICONS[ctx.zoomIdx];
-                }
-            };
-            $('fvp-rotate').onclick = () => {
-                if (ctx.floatedIframe) {
-                    ctx.iframePlaybackState.rotationAngle = (ctx.iframePlaybackState.rotationAngle + 90) % 360;
-                    applyFloatedIframeLayout();
-                    syncFloatedIframeUI();
-                } else if (ctx.curVid) {
-                    ctx.rotationAngle = (ctx.rotationAngle + 90) % 360;
-                    deps.applyTransform();
-                    $('fvp-rotate').style.transform = `rotate(${ctx.rotationAngle}deg)`;
-                }
-            };
-            $('fvp-full').onclick = () => {
-                const request = getFullscreenEl()
-                    ? (document.exitFullscreen?.() ?? document.webkitExitFullscreen?.())
-                    : (ctx.box.requestFullscreen?.() ?? ctx.box.webkitRequestFullscreen?.());
-                request?.catch?.(() => {
-                    // Denied (no user activation, or blocked by the page's permissions policy).
-                });
-            };
+            const closeBtn = $('fvp-close');
+            if (closeBtn) closeBtn.onclick = deps.restore;
+            const centerPlay = $('fvp-center-play');
+            if (centerPlay) {
+                centerPlay.onclick = (event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    togglePlayback();
+                };
+            }
+            const volBtn = $('fvp-vol-btn');
+            if (volBtn) {
+                volBtn.onclick = () => {
+                    if (ctx.floatedIframe) {
+                        ctx.iframePlaybackState.muted = !ctx.iframePlaybackState.muted;
+                        updateVolUI();
+                        postToFloatedIframe({ command: 'toggle-mute' });
+                        setTimeout(requestIframeState, 80);
+                    } else if (ctx.curVid) {
+                        ctx.curVid.muted = !ctx.curVid.muted;
+                        updateVolUI();
+                    }
+                };
+            }
+            const fitBtn = $('fvp-fit');
+            if (fitBtn) {
+                fitBtn.onclick = () => {
+                    if (ctx.floatedIframe) {
+                        // Outer iframe is the single source of truth for presentation;
+                        // never forward these to the inner agent or the two will fight.
+                        ctx.iframePlaybackState.fitIdx = (ctx.iframePlaybackState.fitIdx + 1) % FIT_MODES.length;
+                        syncFloatedIframeUI();
+                    } else {
+                        ctx.fitIdx = (ctx.fitIdx + 1) % FIT_MODES.length;
+                        deps.applyTransform();
+                        fitBtn.textContent = FIT_ICONS[ctx.fitIdx];
+                    }
+                };
+            }
+            const zoomBtn = $('fvp-zoom');
+            if (zoomBtn) {
+                zoomBtn.onclick = () => {
+                    if (ctx.floatedIframe) {
+                        ctx.iframePlaybackState.zoomIdx = (ctx.iframePlaybackState.zoomIdx + 1) % ZOOM_LEVELS.length;
+                        syncFloatedIframeUI();
+                    } else if (ctx.curVid) {
+                        ctx.zoomIdx = (ctx.zoomIdx + 1) % ZOOM_LEVELS.length;
+                        deps.applyTransform();
+                        zoomBtn.textContent = ZOOM_ICONS[ctx.zoomIdx];
+                    }
+                };
+            }
+            const rotateBtn = $('fvp-rotate');
+            if (rotateBtn) {
+                rotateBtn.onclick = () => {
+                    if (ctx.floatedIframe) {
+                        ctx.iframePlaybackState.rotationAngle = (ctx.iframePlaybackState.rotationAngle + 90) % 360;
+                        syncFloatedIframeUI();
+                    } else if (ctx.curVid) {
+                        ctx.rotationAngle = (ctx.rotationAngle + 90) % 360;
+                        deps.applyTransform();
+                        rotateBtn.style.transform = `rotate(${ctx.rotationAngle}deg)`;
+                    }
+                };
+            }
+            const fullBtn = $('fvp-full');
+            if (fullBtn) {
+                fullBtn.onclick = () => {
+                    const request = getFullscreenEl()
+                        ? (document.exitFullscreen?.() ?? document.webkitExitFullscreen?.())
+                        : (ctx.box.requestFullscreen?.() ?? ctx.box.webkitRequestFullscreen?.());
+                    request?.catch?.(() => {
+                        // Denied (no user activation, or blocked by the page's permissions policy).
+                    });
+                };
+            }
 
-            $('fvp-speed').onclick = () => {
-                const popup = $('fvp-speed-popup');
-                if (popup.style.display === 'flex') {
-                    popup.style.display = 'none';
-                    return;
-                }
-                const currentSpeed = ctx.floatedIframe ? ctx.iframePlaybackState.playbackRate || 1 : ctx.curVid?.playbackRate || 1;
+            const speedBtn = $('fvp-speed');
+            if (speedBtn) {
+                speedBtn.onclick = () => {
+                    const popup = $('fvp-speed-popup');
+                    if (!popup) return;
+                    if (popup.style.display === 'flex') {
+                        popup.style.display = 'none';
+                        speedBtn.setAttribute?.('aria-expanded', 'false');
+                        return;
+                    }
+                    const currentSpeed = ctx.floatedIframe ? ctx.iframePlaybackState.playbackRate || 1 : ctx.curVid?.playbackRate || 1;
 
-                const slider = $('fvp-speed-slider');
-                const valDisplay = $('fvp-speed-value');
-                if (slider) slider.value = currentSpeed;
-                if (valDisplay) valDisplay.textContent = `${Number(currentSpeed).toFixed(1)}x`;
+                    const slider = $('fvp-speed-slider');
+                    const valDisplay = $('fvp-speed-value');
+                    if (slider) slider.value = currentSpeed;
+                    if (valDisplay) valDisplay.textContent = `${Number(currentSpeed).toFixed(1)}x`;
 
-                popup.style.display = 'flex';
-                $('fvp-res-popup').style.display = 'none';
-            };
+                    popup.style.display = 'flex';
+                    speedBtn.setAttribute?.('aria-expanded', 'true');
+                    closeQualityPopup();
+                };
+            }
 
             const speedSlider = $('fvp-speed-slider');
             if (speedSlider) {
@@ -217,7 +247,8 @@
                     const speed = Number(e.target.value) || 1;
                     const valDisplay = $('fvp-speed-value');
                     if (valDisplay) valDisplay.textContent = `${speed.toFixed(1)}x`;
-                    $('fvp-speed').textContent = `${speed.toFixed(1)}x`;
+                    const sp = $('fvp-speed');
+                    if (sp) sp.textContent = `${speed.toFixed(1)}x`;
 
                     if (ctx.floatedIframe) postToFloatedIframe({ command: 'set-speed', rate: speed });
                     else if (ctx.curVid) {
@@ -226,35 +257,60 @@
                 };
             }
 
-            $('fvp-res').onclick = () => {
-                const popup = $('fvp-res-popup');
-                if (popup.style.display === 'flex') popup.style.display = 'none';
-                else if (ctx.floatedIframe) postToFloatedIframe({ command: 'get-quality' });
-                else postPageBridgeMessage({ type: 'fvp-page-get-quality' });
-            };
+            const resBtn = $('fvp-res');
+            if (resBtn) {
+                resBtn.onclick = () => {
+                    const popup = $('fvp-res-popup');
+                    if (!popup) return;
+                    if (popup.style.display === 'flex') {
+                        closeQualityPopup();
+                        return;
+                    }
+                    closeSpeedPopup();
+                    if (ctx.floatedIframe) postToFloatedIframe({ command: 'get-quality' });
+                    else postPageBridgeMessage({ type: 'fvp-page-get-quality' });
+                };
+            }
+        };
+
+        const closeSpeedPopup = () => {
+            const popup = $('fvp-speed-popup');
+            if (popup) popup.style.display = 'none';
+            $('fvp-speed')?.setAttribute?.('aria-expanded', 'false');
         };
 
         const closeQualityPopup = () => {
             const popup = $('fvp-res-popup');
             if (popup) popup.style.display = 'none';
+            $('fvp-res')?.setAttribute?.('aria-expanded', 'false');
         };
 
         const renderQualityLevels = (levels, fromIframe) => {
             const popup = $('fvp-res-popup');
             if (!popup) return;
+            closeSpeedPopup();
             const safeLevels = sanitizeQualityLevels(levels);
             popup.replaceChildren();
-            safeLevels.forEach((level) => {
-                const item = el('div', `fvp-res-item${level.active ? ' active' : ''}`, level.label);
-                item.onclick = (ev) => {
-                    ev.stopPropagation();
-                    if (fromIframe && ctx.floatedIframe) postToFloatedIframe({ command: 'set-quality', item: level });
-                    else postPageBridgeMessage({ type: 'fvp-page-set-quality', item: level });
-                    closeQualityPopup();
-                };
-                popup.appendChild(item);
-            });
+            if (!safeLevels.length) {
+                const empty = el('div', 'fvp-res-item', 'No quality options');
+                empty.style.opacity = '0.6';
+                popup.appendChild(empty);
+            } else {
+                safeLevels.forEach((level) => {
+                    const item = el('button', `fvp-res-item${level.active ? ' active' : ''}`, level.label);
+                    item.type = 'button';
+                    item.setAttribute?.('aria-pressed', level.active ? 'true' : 'false');
+                    item.onclick = (ev) => {
+                        ev.stopPropagation();
+                        if (fromIframe && ctx.floatedIframe) postToFloatedIframe({ command: 'set-quality', item: level });
+                        else postPageBridgeMessage({ type: 'fvp-page-set-quality', item: level });
+                        closeQualityPopup();
+                    };
+                    popup.appendChild(item);
+                });
+            }
             popup.style.display = 'flex';
+            $('fvp-res')?.setAttribute?.('aria-expanded', 'true');
         };
 
         // Levels from the floated player's agent, delivered over the extension channel by the controller.
@@ -286,7 +342,7 @@
                 const speedButton = $('fvp-speed');
                 if (speedPopup && speedPopup.style.display === 'flex') {
                     if (!target || (!speedPopup.contains(target) && !speedButton?.contains(target))) {
-                        speedPopup.style.display = 'none';
+                        closeSpeedPopup();
                     }
                 }
             };
@@ -305,12 +361,39 @@
                 if (event.key !== 'Escape' || !ctx.box || ctx.box.style.display === 'none' || getFullscreenEl()) return;
                 const active = document.activeElement;
                 if (!ctx.box.contains(active) && !ctx.box.matches?.(':hover')) return;
-                if (active?.closest?.('input, select, textarea, [contenteditable]') && active !== $('fvp-seek')) return;
+                if (
+                    active?.closest?.('input, select, textarea, [contenteditable]') &&
+                    active !== $('fvp-seek') &&
+                    active !== $('fvp-speed-slider')
+                ) {
+                    return;
+                }
                 event.preventDefault();
                 event.stopPropagation();
+                // Dismiss an open popup before closing the entire floating player.
+                const resPopup = $('fvp-res-popup');
+                const speedPopup = $('fvp-speed-popup');
+                if (resPopup?.style.display === 'flex' || speedPopup?.style.display === 'flex') {
+                    closeQualityPopup();
+                    closeSpeedPopup();
+                    return;
+                }
                 deps.restore();
             };
+            const onWindowResize = () => {
+                if (!ctx.box || ctx.box.style.display === 'none' || getFullscreenEl()) return;
+                deps.applyBoxLayout?.({
+                    left: ctx.box.style.left,
+                    top: ctx.box.style.top,
+                    width: ctx.box.style.width,
+                    height: ctx.box.style.height,
+                    borderRadius: ctx.box.style.borderRadius
+                });
+                if (ctx.floatedIframe) applyFloatedIframeLayout();
+            };
             document.addEventListener('keydown', onKeyDown, true);
+            window.addEventListener('resize', onWindowResize);
+            window.addEventListener('orientationchange', onWindowResize);
             let observer = null;
             const wrapper = $('fvp-wrapper');
             if (typeof ResizeObserver === 'function' && wrapper) {
@@ -321,6 +404,8 @@
             }
             return () => {
                 document.removeEventListener('keydown', onKeyDown, true);
+                window.removeEventListener('resize', onWindowResize);
+                window.removeEventListener('orientationchange', onWindowResize);
                 observer?.disconnect();
             };
         };
