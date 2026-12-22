@@ -8,38 +8,7 @@ const vm = require('vm');
 
 const ROOT = path.resolve(__dirname, '..');
 const PAGE_URL = 'https://victim.test/page';
-
-class FakeElement {
-    constructor(tagName, props = {}) {
-        this.tagName = String(tagName).toUpperCase();
-        this.nodeType = 1;
-        this.attrs = new Map();
-        this.classList = { add() {}, remove() {} };
-        Object.assign(this, props);
-    }
-
-    getAttribute(name) {
-        return this.attrs.has(name) ? this.attrs.get(name) : null;
-    }
-
-    setAttribute(name, value) {
-        this.attrs.set(name, String(value));
-    }
-
-    getClientRects() {
-        return [{}];
-    }
-
-    appendChild(child) {
-        return child;
-    }
-
-    closest() {
-        return null;
-    }
-
-    remove() {}
-}
+const { FakeElement } = require('./gesture-dom-helpers.js');
 
 // A real <a href> as the DOM hands it to the content script: href already resolved against the page.
 const anchor = (rawHref) => {

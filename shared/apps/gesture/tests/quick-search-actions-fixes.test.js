@@ -1,13 +1,9 @@
 // Regression tests for quick-search actions review findings: SPA-detached translate target,
 // URL scheme allowlist before fetch/open, sibling-only stale-box removal, aria-live translation,
 // SW-first copyImage for cross-origin, OCR hide/toast, style fallback, canvas cap, tracked boxes.
-// Harness idioms copied from quick-search-behavior.test.js (fake DOM in a VM sandbox).
-const fs = require('fs');
-const path = require('path');
 const vm = require('vm');
+const { FakeElement, FakeImage, findById, loadFiles } = require('./quick-search-helpers.js');
 
-const ROOT = path.resolve(__dirname, '..');
-const BLOCK_TAGS = new Set(['P', 'DIV', 'BODY', 'HTML', 'ARTICLE', 'LI', 'UL', 'OL', 'SECTION', 'H1', 'H2', 'H3', 'HEAD']);
 const TRANSLATE_FILES = [
     'shared/messaging.js',
     'shared/translate-core.js',
@@ -17,96 +13,6 @@ const TRANSLATE_FILES = [
     'content/quick-search/actions.js'
 ];
 
-class FakeClassList {
-    constructor(element) {
-        this.element = element;
-    }
-    contains(name) {
-        return this.element.className.split(/\s+/).includes(name);
-    }
-}
-
-class FakeElement {
-    constructor(tagName) {
-        this.tagName = String(tagName).toUpperCase();
-        this.nodeType = 1;
-        this.className = '';
-        this.classList = new FakeClassList(this);
-        this.children = [];
-        this.parentElement = null;
-        this.innerText = '';
-        this.display = BLOCK_TAGS.has(this.tagName) ? 'block' : 'inline';
-        this.style = {};
-        this.attrs = {};
-        this.isConnected = true;
-        this.listeners = {};
-    }
-    get childNodes() {
-        return this.children;
-    }
-    get nextElementSibling() {
-        const siblings = this.parentElement ? this.parentElement.children : [];
-        return siblings[siblings.indexOf(this) + 1] || null;
-    }
-    appendChild(child) {
-        child.parentElement = this;
-        this.children.push(child);
-        return child;
-    }
-    insertAdjacentElement(position, element) {
-        const siblings = this.parentElement.children;
-        siblings.splice(siblings.indexOf(this) + 1, 0, element);
-        element.parentElement = this.parentElement;
-        return element;
-    }
-    remove() {
-        if (this.parentElement) {
-            this.parentElement.children = this.parentElement.children.filter((node) => node !== this);
-            this.parentElement = null;
-        }
-    }
-    setAttribute(name, value) {
-        this.attrs[name] = String(value);
-    }
-    getAttribute(name) {
-        return this.attrs[name] ?? null;
-    }
-    addEventListener(type, fn) {
-        (this.listeners[type] = this.listeners[type] || []).push(fn);
-    }
-    click() {
-        (this.listeners.click || []).forEach((fn) => fn({ type: 'click', preventDefault() {}, stopPropagation() {} }));
-    }
-    focus() {}
-    getContext() {
-        return { drawImage() {} };
-    }
-    toBlob(callback) {
-        callback({ type: 'image/png' });
-    }
-    querySelector(selector) {
-        const className = selector.replace(/^\./, '');
-        const search = (node) => {
-            for (const child of node.children) {
-                if (child.classList.contains(className)) return child;
-                const found = search(child);
-                if (found) return found;
-            }
-            return null;
-        };
-        return search(this);
-    }
-    getBoundingClientRect() {
-        return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
-    }
-}
-
-class FakeImage extends FakeElement {
-    constructor() {
-        super('img');
-    }
-}
-
 const createEnv = ({ hostname = 'victim.test', replies = {}, clipboard, fetchImpl } = {}) => {
     const created = [];
     const toasts = [];
@@ -115,15 +21,6 @@ const createEnv = ({ hostname = 'victim.test', replies = {}, clipboard, fetchImp
     const docBody = new FakeElement('body');
     const docEl = new FakeElement('html');
     const docHead = new FakeElement('head');
-    const findById = (node, id) => {
-        if (!node) return null;
-        if (node.id === id) return node;
-        for (const child of node.children || []) {
-            const found = findById(child, id);
-            if (found) return found;
-        }
-        return null;
-    };
     const sandbox = {
         URL,
         Node: { TEXT_NODE: 3, ELEMENT_NODE: 1 },
@@ -186,12 +83,6 @@ const createEnv = ({ hostname = 'victim.test', replies = {}, clipboard, fetchImp
     return { sandbox, created, toasts, opened, events };
 };
 
-const loadFiles = (sandbox, files) => {
-    files.forEach((relativePath) => {
-        vm.runInContext(fs.readFileSync(path.join(ROOT, relativePath), 'utf8'), sandbox, { filename: relativePath });
-    });
-};
-
 const translateReply = (translatedText, onCall) => ({
     'gesture-ext/translate-text': () => {
         onCall?.();
@@ -230,9 +121,6 @@ const translateSelection = async (env, selectedText, tabActions) => {
 };
 
 module.exports = async ({ runTest, assert }) => {
-    // Pre-fix runOcr leaves a rejected promise unhandled; swallow so the suite can report.
-    process.on('unhandledRejection', () => {});
-
     await runTest('quickSearch fixes: SPA removes block mid-translate -> no box inserted into detached DOM (actions.js:173)', async () => {
         let dom;
         const env = createEnv({

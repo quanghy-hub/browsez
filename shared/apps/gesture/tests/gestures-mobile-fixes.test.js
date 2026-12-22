@@ -8,38 +8,7 @@ const vm = require('vm');
 
 const ROOT = path.resolve(__dirname, '..');
 const PAGE_URL = 'https://victim.test/page';
-
-class FakeElement {
-    constructor(tagName, props = {}) {
-        this.tagName = String(tagName).toUpperCase();
-        this.nodeType = 1;
-        this.attrs = new Map();
-        this.innerText = '';
-        this.textContent = '';
-        this.scrollTop = 0;
-        this.scrollHeight = 0;
-        this.clientHeight = 0;
-        this.overflowY = 'visible';
-        this.visible = true;
-        this.classList = { add() {}, remove() {} };
-        Object.assign(this, props);
-    }
-    getAttribute(name) {
-        return this.attrs.has(name) ? this.attrs.get(name) : null;
-    }
-    setAttribute(name, value) {
-        this.attrs.set(name, String(value));
-    }
-    getClientRects() {
-        return this.visible ? [{}] : [];
-    }
-    appendChild(child) {
-        return child;
-    }
-    closest() {
-        return null;
-    }
-}
+const { FakeElement } = require('./gesture-dom-helpers.js');
 
 const createEnv = () => {
     const listeners = {};

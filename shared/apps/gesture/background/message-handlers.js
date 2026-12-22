@@ -336,7 +336,33 @@
                 continue;
             }
             if (response.type === 'opaqueredirect') {
-                return { ok: false, error: 'Image redirect blocked' };
+                // Google's s2 favicon endpoint always 301s to *.gstatic.com, but a manual
+                // redirect in a service worker comes back opaque with the Location hidden,
+                // so the loop above can never follow it. Retry only this fixed endpoint
+                // with redirect:'follow' and pin the final host; every other endpoint
+                // keeps the manual + blocked posture.
+                const isGoogleFavicon =
+                    hop === 0 &&
+                    target.protocol === 'https:' &&
+                    target.hostname === 'www.google.com' &&
+                    target.pathname === '/s2/favicons';
+                if (!isGoogleFavicon) {
+                    return { ok: false, error: 'Image redirect blocked' };
+                }
+                try {
+                    response = await fetch(currentUrl, { credentials: 'omit', cache: 'force-cache', redirect: 'follow' });
+                } catch {
+                    return { ok: false, error: 'Image redirect blocked' };
+                }
+                const finalTarget = parseUrl(response.url);
+                if (
+                    !finalTarget ||
+                    finalTarget.protocol !== 'https:' ||
+                    (finalTarget.hostname !== 'www.google.com' && !finalTarget.hostname.endsWith('.gstatic.com'))
+                ) {
+                    return { ok: false, error: 'Image redirect blocked' };
+                }
+                currentTarget = finalTarget;
             }
             break;
         }

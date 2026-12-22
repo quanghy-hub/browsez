@@ -374,6 +374,65 @@ module.exports = async ({ runTest, assert }) => {
         assert.equal(env.fetched[0].opts?.redirect, 'manual', 'handleFetchImageDataUrl must pass redirect: manual');
     });
 
+    await runTest('ssrf fetchImage: Google s2 favicon opaqueredirect retries with follow to gstatic png', async () => {
+        const env = createMessageHandlerEnv({
+            fetchImpl: async (url, opts) => {
+                if (opts?.redirect === 'follow') {
+                    return {
+                        ok: true,
+                        status: 200,
+                        type: 'basic',
+                        url: 'https://t0.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&url=http://google.com&size=64',
+                        headers: { get: (name) => (String(name).toLowerCase() === 'content-type' ? 'image/png' : null) },
+                        blob: async () => ({ type: 'image/png', size: 4, arrayBuffer: async () => new Uint8Array([137, 80, 78, 71]).buffer })
+                    };
+                }
+                return { ok: false, status: 0, type: 'opaqueredirect', url: '', headers: { get: () => null } };
+            }
+        });
+        const res = await env.handlers.handleFetchImageDataUrl(
+            { url: 'https://www.google.com/s2/favicons?domain=google.com&sz=64' },
+            { url: 'https://page.test/' }
+        );
+        assert.equal(res.ok, true, 's2 favicon must resolve through the narrow follow retry');
+        assert.match(res.dataUrl, /^data:image\/png;base64,/);
+        assert.equal(env.fetched.length, 2, 'manual fetch then one follow retry');
+        assert.equal(env.fetched[0].opts?.redirect, 'manual');
+        assert.equal(env.fetched[1].opts?.redirect, 'follow');
+    });
+
+    await runTest('ssrf fetchImage: opaqueredirect on non-s2 URL stays blocked without retry', async () => {
+        const env = createMessageHandlerEnv({
+            fetchImpl: async () => ({ ok: false, status: 0, type: 'opaqueredirect', url: '', headers: { get: () => null } })
+        });
+        const res = await env.handlers.handleFetchImageDataUrl({ url: 'https://example.com/redir.png' }, { url: 'https://page.test/' });
+        assert.equal(res.ok, false, 'non-s2 opaqueredirect must stay blocked');
+        assert.equal(env.fetched.length, 1, 'non-s2 opaqueredirect must not retry with follow');
+    });
+
+    await runTest('ssrf fetchImage: Google s2 follow to non-gstatic final host stays blocked', async () => {
+        const env = createMessageHandlerEnv({
+            fetchImpl: async (url, opts) => {
+                if (opts?.redirect === 'follow') {
+                    return {
+                        ok: true,
+                        status: 200,
+                        type: 'basic',
+                        url: 'https://evil.example/favicon.png',
+                        headers: { get: (name) => (String(name).toLowerCase() === 'content-type' ? 'image/png' : null) },
+                        blob: async () => ({ type: 'image/png', size: 4, arrayBuffer: async () => new ArrayBuffer(4) })
+                    };
+                }
+                return { ok: false, status: 0, type: 'opaqueredirect', url: '', headers: { get: () => null } };
+            }
+        });
+        const res = await env.handlers.handleFetchImageDataUrl(
+            { url: 'https://www.google.com/s2/favicons?domain=google.com&sz=64' },
+            { url: 'https://page.test/' }
+        );
+        assert.equal(res.ok, false, 's2 follow must pin the final host to google.com/*.gstatic.com');
+    });
+
     await runTest('ssrf fetchImage: rejects image/svg+xml response and data URL', async () => {
         const env = createMessageHandlerEnv({
             fetchImpl: async (url) => ({

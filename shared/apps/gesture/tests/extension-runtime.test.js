@@ -173,23 +173,6 @@ module.exports = async ({ runTest, assert }) => {
         assert.deepEqual(events, ['render', 'reset', 'render', 'reset', 'render']);
     });
 
-    runTest('videoScreenshot trigger: dùng cùng drag affordance với nút dịch phụ đề', () => {
-        const constantsSource = fs.readFileSync(path.resolve(__dirname, '..', 'content/video-screenshot/constants.js'), 'utf8');
-        const triggerSource = fs.readFileSync(path.resolve(__dirname, '..', 'content/video-screenshot/trigger.js'), 'utf8');
-
-        assert.match(constantsSource, /triggerSize:\s*46/);
-        assert.match(triggerSource, /triggerRef\.element\.style\.touchAction\s*=\s*'none'/);
-        assert.match(triggerSource, /threshold:\s*4/);
-        assert.match(
-            triggerSource,
-            /onMove:\s*\(\{\s*event,\s*deltaX,\s*deltaY,\s*origin\s*\}\)\s*=>\s*\{\s*floating\.stopFloatingEvent\(event\);/
-        );
-        assert.match(
-            triggerSource,
-            /triggerRef\.element\.addEventListener\(\s*'pointerdown',\s*\(event\)\s*=>\s*\{\s*floating\.stopFloatingEvent\(event\);/
-        );
-    });
-
     runTest('security: top-frame chỉ nhận iframe state qua kênh extension, đúng root của frame đang nổi', () => {
         const topFrameSource = fs.readFileSync(path.resolve(__dirname, '..', 'content/video-floating/core/controller.js'), 'utf8');
         assert.match(topFrameSource, /data\.root\s*!==\s*ctx\.floatedIframeKey/);

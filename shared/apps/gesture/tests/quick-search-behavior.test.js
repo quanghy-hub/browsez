@@ -1,13 +1,9 @@
 // Behaviour tests for Quick Search: lỗi OCR hiện đúng lý do, bubble ảnh chờ con trỏ đứng yên,
-// nút Dịch chèn box sau khối đoạn văn, provider dùng badge thay favicon từ xa, và dọn vùng chọn
-// chỉ blur ô nhập. Mỗi test nạp file thật vào một VM sandbox với DOM giả tối thiểu, không cần trình duyệt.
-const fs = require('fs');
-const path = require('path');
+// nút Dịch chèn box sau khối đoạn văn, provider tải Google favicon qua background (fallback badge),
+// và dọn vùng chọn chỉ blur ô nhập.
 const vm = require('vm');
+const { FakeElement, FakeInput, FakeTextArea, FakeImage, createFakeTimers, loadFiles } = require('./quick-search-helpers.js');
 
-const ROOT = path.resolve(__dirname, '..');
-
-const BLOCK_TAGS = new Set(['P', 'DIV', 'BODY', 'HTML', 'ARTICLE', 'LI', 'UL', 'OL', 'SECTION', 'H1', 'H2', 'H3']);
 const OCR_KEY_ERROR = 'Thiếu API key OCR. Vào popup → API Services → OCR để nhập key của bạn.';
 
 const QUICK_SEARCH_UI_FILES = [
@@ -26,169 +22,6 @@ const TRANSLATE_FILES = [
 ];
 const INLINE_DETECTOR_FILES = ['content/inline-translate/constants.js', 'content/inline-translate/text-block-detector.js'];
 const OCR_FILES = ['shared/messaging.js', 'shared/toast-core.js', 'shared/dom-utils.js', 'shared/ocr-core.js'];
-
-class FakeClassList {
-    constructor(element) {
-        this.element = element;
-    }
-
-    contains(name) {
-        return this.element.className.split(/\s+/).includes(name);
-    }
-}
-
-class FakeElement {
-    constructor(tagName) {
-        this.tagName = String(tagName).toUpperCase();
-        this.nodeType = 1;
-        this.className = '';
-        this.classList = new FakeClassList(this);
-        this.children = [];
-        this.parentElement = null;
-        this.innerText = '';
-        this.display = BLOCK_TAGS.has(this.tagName) ? 'block' : 'inline';
-        this.style = {};
-        this.offsetWidth = 0;
-        this.offsetHeight = 0;
-        this.isConnected = true;
-        this.blurCount = 0;
-        this.listeners = {};
-    }
-
-    get childNodes() {
-        return this.children;
-    }
-
-    get nextElementSibling() {
-        const siblings = this.parentElement ? this.parentElement.children : [];
-        return siblings[siblings.indexOf(this) + 1] || null;
-    }
-
-    appendChild(child) {
-        child.parentElement = this;
-        this.children.push(child);
-        return child;
-    }
-
-    append(...nodes) {
-        nodes.forEach((node) => this.appendChild(node));
-    }
-
-    replaceChildren() {
-        this.children = [];
-    }
-
-    insertAdjacentElement(position, element) {
-        // Chỉ 'afterend' được dùng trong code cần test.
-        const siblings = this.parentElement.children;
-        siblings.splice(siblings.indexOf(this) + 1, 0, element);
-        element.parentElement = this.parentElement;
-        return element;
-    }
-
-    replaceWith(node) {
-        const siblings = this.parentElement.children;
-        siblings[siblings.indexOf(this)] = node;
-        node.parentElement = this.parentElement;
-        this.parentElement = null;
-    }
-
-    remove() {
-        if (this.parentElement) {
-            this.parentElement.children = this.parentElement.children.filter((node) => node !== this);
-            this.parentElement = null;
-        }
-    }
-
-    attachShadow() {
-        this.shadowRoot = new FakeElement('shadow-root');
-        return this.shadowRoot;
-    }
-
-    querySelector(selector) {
-        const className = selector.replace(/^\./, '');
-        const search = (node) => {
-            for (const child of node.children) {
-                if (child.classList.contains(className)) return child;
-                const found = search(child);
-                if (found) return found;
-            }
-            return null;
-        };
-        return search(this);
-    }
-
-    addEventListener(type, fn) {
-        (this.listeners[type] = this.listeners[type] || []).push(fn);
-    }
-
-    blur() {
-        this.blurCount += 1;
-    }
-
-    checkVisibility() {
-        return true;
-    }
-
-    getBoundingClientRect() {
-        return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
-    }
-}
-
-class FakeInput extends FakeElement {
-    constructor() {
-        super('input');
-        this.selectionStart = 0;
-        this.selectionEnd = 0;
-    }
-
-    setSelectionRange(start, end) {
-        this.selectionStart = start;
-        this.selectionEnd = end;
-    }
-}
-
-class FakeTextArea extends FakeElement {
-    constructor() {
-        super('textarea');
-    }
-}
-
-class FakeImage extends FakeElement {
-    constructor() {
-        super('img');
-    }
-}
-
-// Đồng hồ giả: timer chỉ chạy khi test gọi advance(ms), nên kiểm được đúng thời điểm bubble xuất hiện.
-const createFakeTimers = () => {
-    let now = 0;
-    let nextId = 1;
-    let pending = [];
-    const nextDue = (until) => pending.filter((timer) => timer.at <= until).sort((a, b) => a.at - b.at || a.id - b.id)[0];
-    return {
-        setTimeout(fn, ms = 0) {
-            const id = nextId;
-            nextId += 1;
-            pending.push({ id, fn, at: now + Number(ms) });
-            return id;
-        },
-        clearTimeout(id) {
-            pending = pending.filter((timer) => timer.id !== id);
-        },
-        advance(ms) {
-            const target = now + ms;
-            let due = nextDue(target);
-            while (due) {
-                pending = pending.filter((timer) => timer !== due);
-                now = due.at;
-                due.fn();
-                due = nextDue(target);
-            }
-            now = target;
-        }
-    };
-};
 
 // Sandbox mới với DOM giả. replies: bảng trả lời runtime message theo type.
 const createEnv = ({ hostname = 'victim.test', replies = {}, clipboard } = {}) => {
@@ -240,12 +73,6 @@ const createEnv = ({ hostname = 'victim.test', replies = {}, clipboard } = {}) =
     sandbox.window = sandbox;
     vm.createContext(sandbox);
     return { sandbox, created, toasts, timers };
-};
-
-const loadFiles = (sandbox, files) => {
-    files.forEach((relativePath) => {
-        vm.runInContext(fs.readFileSync(path.join(ROOT, relativePath), 'utf8'), sandbox, { filename: relativePath });
-    });
 };
 
 const createSessionManagerFor = (sandbox, { showImageActions = () => {} } = {}) => {

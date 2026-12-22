@@ -48,7 +48,8 @@
       "storage",
       "unlimitedStorage",
       "downloads",
-      "clipboardWrite"
+      "clipboardWrite",
+      "alarms"
     ]
   },
   "deleteKeys": [],

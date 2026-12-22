@@ -2,150 +2,13 @@
 // aria-label trên nút, focus vào/ra bubble, destroy + gate sync theo config, cleanup retry
 // không cướp focus, bubble re-attach khi host bị trang xoá, dedupe khi selection không đổi,
 // glyph astral-plane, long-press timer cũ, LRU favicon, reduced-motion/focus-visible,
-// và selectionDelay = 0 hợp lệ. Harness DOM giả copy idiom từ quick-search-behavior.test.js.
+// và selectionDelay = 0 hợp lệ.
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const { ROOT, FakeElement, FakeInput, FakeImage, createFakeTimers, loadFiles: loadRelative } = require('./quick-search-helpers.js');
 
-const ROOT = path.resolve(__dirname, '..');
 const UI_FILES = ['shared/messaging.js', 'content/quick-search/constants.js', 'content/quick-search/ui.js', 'content/quick-search/session-manager.js'];
-
-class FakeClassList {
-    constructor(element) {
-        this.element = element;
-    }
-    contains(name) {
-        return this.element.className.split(/\s+/).includes(name);
-    }
-}
-
-const setConnectedDeep = (node, value) => {
-    node.isConnected = value;
-    (node.children || []).forEach((child) => setConnectedDeep(child, value));
-    if (node.shadowRoot) setConnectedDeep(node.shadowRoot, value);
-};
-
-class FakeElement {
-    constructor(tagName) {
-        this.tagName = String(tagName).toUpperCase();
-        this.nodeType = 1;
-        this.className = '';
-        this.classList = new FakeClassList(this);
-        this.children = [];
-        this.parentElement = null;
-        this.style = {};
-        this.offsetWidth = 100;
-        this.offsetHeight = 40;
-        this.isConnected = true;
-        this.blurCount = 0;
-        this.focusCount = 0;
-        this.attributes = {};
-        this.listeners = {};
-        this.ownerDocument = null;
-        this.textContent = '';
-    }
-    get childNodes() {
-        return this.children;
-    }
-    appendChild(child) {
-        child.parentElement = this;
-        this.children.push(child);
-        setConnectedDeep(child, true);
-        return child;
-    }
-    append(...nodes) {
-        nodes.forEach((node) => this.appendChild(node));
-    }
-    replaceChildren() {
-        this.children = [];
-    }
-    replaceWith(node) {
-        const siblings = this.parentElement.children;
-        siblings[siblings.indexOf(this)] = node;
-        node.parentElement = this.parentElement;
-        this.parentElement = null;
-    }
-    remove() {
-        if (this.parentElement) {
-            this.parentElement.children = this.parentElement.children.filter((node) => node !== this);
-            this.parentElement = null;
-        }
-        setConnectedDeep(this, false);
-    }
-    attachShadow() {
-        this.shadowRoot = new FakeElement('shadow-root');
-        this.shadowRoot.host = this;
-        return this.shadowRoot;
-    }
-    contains(node) {
-        if (node === this) return true;
-        return this.children.some((child) => child.contains(node));
-    }
-    setAttribute(name, value) {
-        this.attributes[name] = String(value);
-    }
-    getAttribute(name) {
-        return name in this.attributes ? this.attributes[name] : null;
-    }
-    addEventListener(type, fn) {
-        (this.listeners[type] = this.listeners[type] || []).push(fn);
-    }
-    focus() {
-        this.focusCount += 1;
-        if (this.ownerDocument) this.ownerDocument.activeElement = this;
-    }
-    blur() {
-        this.blurCount += 1;
-        if (this.ownerDocument && this.ownerDocument.activeElement === this) this.ownerDocument.activeElement = null;
-    }
-    getBoundingClientRect() {
-        return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
-    }
-}
-
-class FakeInput extends FakeElement {
-    constructor() {
-        super('input');
-        this.selectionStart = 0;
-        this.selectionEnd = 0;
-    }
-    setSelectionRange(start, end) {
-        this.selectionStart = start;
-        this.selectionEnd = end;
-    }
-}
-class FakeImage extends FakeElement {
-    constructor() {
-        super('img');
-    }
-}
-
-const createFakeTimers = () => {
-    let now = 0;
-    let nextId = 1;
-    let pending = [];
-    return {
-        setTimeout(fn, ms = 0) {
-            const id = nextId;
-            nextId += 1;
-            pending.push({ id, fn, at: now + Number(ms) });
-            return id;
-        },
-        clearTimeout(id) {
-            pending = pending.filter((timer) => timer.id !== id);
-        },
-        advance(ms) {
-            const target = now + ms;
-            let due;
-            while ((due = pending.filter((t) => t.at <= target).sort((a, b) => a.at - b.at || a.id - b.id)[0])) {
-                pending = pending.filter((timer) => timer !== due);
-                now = due.at;
-                due.fn();
-            }
-            now = target;
-        }
-    };
-};
 
 const createEnv = ({ replies = {} } = {}) => {
     const created = [];
@@ -195,11 +58,7 @@ const createEnv = ({ replies = {} } = {}) => {
     return { sandbox, created, timers, document };
 };
 
-const loadFiles = (sandbox, files = UI_FILES) => {
-    files.forEach((relativePath) => {
-        vm.runInContext(fs.readFileSync(path.join(ROOT, relativePath), 'utf8'), sandbox, { filename: relativePath });
-    });
-};
+const loadFiles = (sandbox, files = UI_FILES) => loadRelative(sandbox, files);
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
