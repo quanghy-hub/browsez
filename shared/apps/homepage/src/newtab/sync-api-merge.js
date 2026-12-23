@@ -119,24 +119,31 @@ export function mergeLocalAddsIntoRemote(remote, localState) {
   // in one would be invisible and impossible to remove: re-home it to the first live group
   // with a fresh `updatedAt` so the move survives the next merge, or drop it if none is left.
   const liveGroups = new Set(mergedGroups);
-  const homeGroup = mergedGroups[0];
   const now = Date.now();
-  const groupCounts = new Map();
+  const groupMaxOrder = new Map();
+  mergedLinks.forEach((link) => {
+    const parent = typeof link?.parent === 'string' ? link.parent : '';
+    if (!liveGroups.has(parent)) return;
+    const nextOrder = Number.isFinite(Number(link.order)) ? Number(link.order) + 1 : 1;
+    groupMaxOrder.set(parent, Math.max(groupMaxOrder.get(parent) || 0, nextOrder));
+  });
+  const homeGroup = mergedGroups[0];
+  const orderUpdatedAt = Math.max(localOrderAt, remoteOrderAt);
   const liveLinks = [];
   mergedLinks.forEach((link) => {
     const parent = typeof link?.parent === 'string' ? link.parent : '';
     if (liveGroups.has(parent)) {
-      groupCounts.set(parent, (groupCounts.get(parent) || 0) + 1);
       liveLinks.push(link);
       return;
     }
     if (!homeGroup) return;
-    const order = groupCounts.get(homeGroup) || 0;
-    groupCounts.set(homeGroup, order + 1);
+    const order = groupMaxOrder.get(homeGroup) || 0;
+    groupMaxOrder.set(homeGroup, order + 1);
     liveLinks.push({
       ...link,
       parent: homeGroup,
       order,
+      orderUpdatedAt: Math.max(link?.orderUpdatedAt || 0, now),
       updatedAt: Math.max(link?.updatedAt || 0, now)
     });
   });
@@ -147,7 +154,7 @@ export function mergeLocalAddsIntoRemote(remote, localState) {
     groups: {
       ...(localState?.groups || {}),
       list: mergedGroups,
-      orderUpdatedAt: Math.max(localOrderAt, remoteOrderAt)
+      orderUpdatedAt
     },
     deletedMap,
     deletedGroupsMap,
@@ -169,7 +176,14 @@ export function mergeLocalAddsIntoRemote(remote, localState) {
 export function buildRestoredState(snapshot, { local = {}, cloud = {}, now = Date.now() } = {}) {
   const source = snapshot && typeof snapshot === 'object' ? snapshot : {};
   const links = (Array.isArray(source.links) ? source.links : [])
-    .filter((link) => link && typeof link === 'object' && link._id)
+    .filter(
+      (link) =>
+        link &&
+        typeof link === 'object' &&
+        link._id &&
+        typeof link.url === 'string' &&
+        /^https?:\/\//i.test(link.url)
+    )
     .map((link) => ({ ...link, updatedAt: now, orderUpdatedAt: now }));
   const keptIds = new Set(links.map((link) => link._id));
 

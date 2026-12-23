@@ -129,6 +129,8 @@ export function createModalController({
     modalMode = mode;
     stopFaviconPreview();
     disarmDelete();
+    inputUrl.setCustomValidity?.('');
+    inputGroupName.setCustomValidity?.('');
     dialogFocus.activate();
     modalOverlay.classList.remove('hidden');
     modalPin.classList.add('hidden');
@@ -148,7 +150,10 @@ export function createModalController({
       editingGroupName = link;
       modalPin.textContent = groups.pinned.includes(link) ? 'Unpin' : 'Pin';
       modalPin.classList.remove('hidden');
-      modalDelete.classList.remove('hidden');
+      // Hide Delete when at the 2-group minimum so the user never arms a no-op delete.
+      if (groups.list.length > 2) {
+        modalDelete.classList.remove('hidden');
+      }
       inputGroupName.focus();
     } else {
       modalBodyLink.classList.remove('hidden');
@@ -162,21 +167,30 @@ export function createModalController({
         inputGroup.appendChild(opt);
       });
 
+      const pickSafeGroup = (candidate) =>
+        groups.list.includes(candidate) ? candidate : groups.list[0] || '';
+
       if (mode === 'edit-link' && link) {
         modalTitle.textContent = 'Edit Link';
         inputUrl.value = link.url;
         inputName.value = link.title;
-        inputGroup.value = link.parent;
+        inputGroup.value = pickSafeGroup(link.parent);
         faviconPicker.setSelected(link.faviconSource);
         faviconSourceOptions.classList.remove('hidden');
-        faviconPicker.refresh(link.url);
+        // On Firefox, avoid leaking chrome-source hostnames to Google S2 just by opening Edit Link.
+        if (
+          supportsChromeFavicon() ||
+          normalizeFaviconSource(link.faviconSource) === FAVICON_SOURCES.google
+        ) {
+          faviconPicker.refresh(link.url);
+        }
         editingLinkId = link._id;
         modalDelete.classList.remove('hidden');
       } else {
         modalTitle.textContent = 'Add Link';
         inputUrl.value = '';
         inputName.value = '';
-        inputGroup.value = defaultGroup || getSelectedGroup();
+        inputGroup.value = pickSafeGroup(defaultGroup || getSelectedGroup());
         faviconPicker.setSelected(getDefaultFaviconSource());
         faviconSourceOptions.classList.add('hidden');
         editingLinkId = null;
@@ -193,6 +207,9 @@ export function createModalController({
     const wasOpen = isOpen();
     modalOverlay.classList.add('hidden');
     stopFaviconPreview();
+    disarmDelete();
+    inputUrl.setCustomValidity?.('');
+    inputGroupName.setCustomValidity?.('');
     editingLinkId = null;
     editingGroupName = null;
     modalMode = null;
@@ -205,7 +222,8 @@ export function createModalController({
     openModal('add-link', null, group);
     inputUrl.value = url;
     inputName.value = title || (url ? autoTitle(url) : '');
-    inputGroup.value = group;
+    const list = getGroups().list || [];
+    inputGroup.value = list.includes(group) ? group : list[0] || '';
     inputUrl.focus();
   }
 
@@ -213,8 +231,17 @@ export function createModalController({
     const groups = getGroups();
     const links = getLinks();
     const name = inputGroupName.value.trim();
-    if (!name) return;
-    if (groups.list.includes(name) && name !== editingGroupName) return;
+    if (!name) {
+      inputGroupName.setCustomValidity?.('Enter a group name.');
+      inputGroupName.reportValidity?.();
+      return;
+    }
+    if (groups.list.includes(name) && name !== editingGroupName) {
+      inputGroupName.setCustomValidity?.('A group with this name already exists.');
+      inputGroupName.reportValidity?.();
+      return;
+    }
+    inputGroupName.setCustomValidity?.('');
     if (modalMode === 'edit-group' && name === editingGroupName) {
       closeModal();
       return;
@@ -357,7 +384,15 @@ export function createModalController({
   });
   inputUrl.addEventListener('input', () => {
     inputUrl.setCustomValidity('');
-    if (modalMode === 'edit-link') scheduleFaviconPreview(inputUrl.value.trim());
+    if (
+      modalMode === 'edit-link' &&
+      (supportsChromeFavicon() || faviconPicker.getSelected() === FAVICON_SOURCES.google)
+    ) {
+      scheduleFaviconPreview(inputUrl.value.trim());
+    }
+  });
+  inputGroupName.addEventListener('input', () => {
+    inputGroupName.setCustomValidity?.('');
   });
 
   return {

@@ -21,8 +21,20 @@ export function createDialogFocus(overlay) {
     );
   }
 
+  function isTopmostDialog() {
+    if (typeof document.querySelectorAll !== 'function') return true;
+    const open = document.querySelectorAll('.modal-overlay:not(.hidden)');
+    if (!open.length) return true;
+    // Modal editor always takes precedence over settings overlay when both are open.
+    if (overlay.id === 'settings-overlay') {
+      const modal = document.getElementById('modal-overlay');
+      if (modal && !modal.classList.contains('hidden')) return false;
+    }
+    return true;
+  }
+
   function onKeydown(event) {
-    if (event.key !== 'Tab') return;
+    if (event.key !== 'Tab' || !isTopmostDialog()) return;
     const items = focusables();
     if (!items.length) return;
     const first = items[0];

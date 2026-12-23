@@ -44,57 +44,69 @@ export function setVerifyStatus(dom, msg, type = '') {
   });
 }
 
-export function loadSavedSyncStatuses(dom) {
+function readStorage(keys) {
   return new Promise((resolve) => {
-    chrome.storage.local.get(
-      [
-        STORAGE_KEYS.syncStatus,
-        STORAGE_KEYS.syncStatusType,
-        STORAGE_KEYS.syncVerifyStatus,
-        STORAGE_KEYS.syncVerifyStatusType
-      ],
-      (result) => {
-        if (result[STORAGE_KEYS.syncStatus]) {
-          dom.syncStatus.textContent = result[STORAGE_KEYS.syncStatus];
-          dom.syncStatus.className =
-            'sync-status' +
-            (result[STORAGE_KEYS.syncStatusType] ? ' ' + result[STORAGE_KEYS.syncStatusType] : '');
-        }
-        if (dom.syncVerifyStatus && result[STORAGE_KEYS.syncVerifyStatus]) {
-          dom.syncVerifyStatus.textContent = result[STORAGE_KEYS.syncVerifyStatus];
-          dom.syncVerifyStatus.className =
-            'sync-status' +
-            (result[STORAGE_KEYS.syncVerifyStatusType]
-              ? ' ' + result[STORAGE_KEYS.syncVerifyStatusType]
-              : '');
-        }
-        resolve();
+    chrome.storage.local.get(keys, (result) => {
+      if (chrome.runtime?.lastError || !result || typeof result !== 'object') {
+        resolve({});
+        return;
       }
-    );
+      resolve(result);
+    });
   });
+}
+
+export async function loadSavedSyncStatuses(dom) {
+  const result = await readStorage([
+    STORAGE_KEYS.syncStatus,
+    STORAGE_KEYS.syncStatusType,
+    STORAGE_KEYS.syncVerifyStatus,
+    STORAGE_KEYS.syncVerifyStatusType
+  ]);
+  if (result[STORAGE_KEYS.syncStatus]) {
+    dom.syncStatus.textContent = result[STORAGE_KEYS.syncStatus];
+    dom.syncStatus.className =
+      'sync-status' +
+      (result[STORAGE_KEYS.syncStatusType] ? ' ' + result[STORAGE_KEYS.syncStatusType] : '');
+  }
+  if (dom.syncVerifyStatus && result[STORAGE_KEYS.syncVerifyStatus]) {
+    dom.syncVerifyStatus.textContent = result[STORAGE_KEYS.syncVerifyStatus];
+    dom.syncVerifyStatus.className =
+      'sync-status' +
+      (result[STORAGE_KEYS.syncVerifyStatusType]
+        ? ' ' + result[STORAGE_KEYS.syncVerifyStatusType]
+        : '');
+  }
 }
 
 /**
  * Accepts https URLs with a real host name (plus http://localhost for wrangler
  * dev) so a half-typed or bogus value never receives the API code.
  */
-export function isValidWorkerUrl(value) {
+function parseValidWorkerUrl(value) {
   const normalized = normalizeWorkerUrl(value);
-  if (!normalized) return false;
+  if (!normalized) return null;
   try {
     const url = new URL(normalized);
+    if (url.username || url.password || url.search || url.hash) return null;
     const isLocal = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
-    if (url.protocol === 'http:') return isLocal;
-    if (url.protocol !== 'https:' || url.username || url.password) return false;
-    return isLocal || /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/i.test(url.hostname);
+    if (url.protocol === 'http:') return isLocal ? url : null;
+    if (url.protocol !== 'https:') return null;
+    const validHost =
+      isLocal || /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/i.test(url.hostname);
+    return validHost ? url : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
+export function isValidWorkerUrl(value) {
+  return Boolean(parseValidWorkerUrl(value));
+}
+
 export function getSyncSettings(dom) {
-  const rawWorkerUrl = dom.syncWorkerUrlInput.value.trim().replace(/\/+$/, '');
-  const workerUrl = isValidWorkerUrl(rawWorkerUrl) ? rawWorkerUrl : '';
+  const parsed = parseValidWorkerUrl(dom.syncWorkerUrlInput.value);
+  const workerUrl = parsed ? `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}` : '';
   const apiCode = dom.syncApiCodeInput.value.trim();
   const delaySeconds = normalizeDelaySeconds(dom.syncDelayInput?.value);
   return { workerUrl, apiCode, delaySeconds };
@@ -117,7 +129,15 @@ export function bindSyncCredentialInputs(dom, handlers = {}) {
   // Commit on `change` (blur / Enter), never per keystroke: every config change
   // triggers a cloud check that sends the API code to the typed URL.
   dom.syncWorkerUrlInput.addEventListener('change', () => {
-    chrome.storage.local.set({ [STORAGE_KEYS.syncWorkerUrl]: dom.syncWorkerUrlInput.value.trim() });
+    const raw = dom.syncWorkerUrlInput.value.trim();
+    const parsed = raw ? parseValidWorkerUrl(raw) : null;
+    const normalized = parsed ? `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}` : '';
+    if (raw && !normalized) {
+      setVerifyStatus(dom, '✗ Invalid Worker URL', 'err');
+      return;
+    }
+    dom.syncWorkerUrlInput.value = normalized;
+    chrome.storage.local.set({ [STORAGE_KEYS.syncWorkerUrl]: normalized });
     markSyncConfigChanged();
   });
 
@@ -157,42 +177,32 @@ async function loadLocalDefaultWorkerUrl() {
 
 export async function loadSavedSyncCredentials(dom) {
   const localDefaultWorkerUrl = await loadLocalDefaultWorkerUrl();
-  return new Promise((resolve) => {
-    chrome.storage.local.get(
-      [
-        STORAGE_KEYS.syncWorkerUrl,
-        STORAGE_KEYS.syncApiCode,
-        STORAGE_KEYS.syncProfile,
-        STORAGE_KEYS.syncDelaySeconds
-      ],
-      (result) => {
-        const savedUrl = result[STORAGE_KEYS.syncWorkerUrl];
-        const effectiveUrl = savedUrl || localDefaultWorkerUrl;
-        dom.syncWorkerUrlInput.value = effectiveUrl;
-        if (!savedUrl && effectiveUrl) {
-          chrome.storage.local.set({ [STORAGE_KEYS.syncWorkerUrl]: effectiveUrl });
-        }
-        dom.syncApiCodeInput.value = result[STORAGE_KEYS.syncApiCode] || '';
-        dom.syncProfileSelect.value = PROFILE_IDS.includes(result[STORAGE_KEYS.syncProfile])
-          ? result[STORAGE_KEYS.syncProfile]
-          : DEFAULT_PROFILE_ID;
-        if (dom.syncDelayInput) {
-          const savedDelay = Number(result[STORAGE_KEYS.syncDelaySeconds]);
-          dom.syncDelayInput.value = String(normalizeDelaySeconds(savedDelay));
-        }
-        resolve();
-      }
-    );
-  });
+  const result = await readStorage([
+    STORAGE_KEYS.syncWorkerUrl,
+    STORAGE_KEYS.syncApiCode,
+    STORAGE_KEYS.syncProfile,
+    STORAGE_KEYS.syncDelaySeconds
+  ]);
+  const savedUrl = result[STORAGE_KEYS.syncWorkerUrl];
+  const effectiveUrl = savedUrl || localDefaultWorkerUrl;
+  dom.syncWorkerUrlInput.value = effectiveUrl;
+  if (!savedUrl && effectiveUrl) {
+    chrome.storage.local.set({ [STORAGE_KEYS.syncWorkerUrl]: effectiveUrl });
+  }
+  dom.syncApiCodeInput.value = result[STORAGE_KEYS.syncApiCode] || '';
+  dom.syncProfileSelect.value = PROFILE_IDS.includes(result[STORAGE_KEYS.syncProfile])
+    ? result[STORAGE_KEYS.syncProfile]
+    : DEFAULT_PROFILE_ID;
+  if (dom.syncDelayInput) {
+    const savedDelay = Number(result[STORAGE_KEYS.syncDelaySeconds]);
+    dom.syncDelayInput.value = String(normalizeDelaySeconds(savedDelay));
+  }
 }
 
-export function loadSavedSyncRevision() {
-  return new Promise((resolve) => {
-    chrome.storage.local.get([STORAGE_KEYS.syncRevision], (result) => {
-      const revision = result[STORAGE_KEYS.syncRevision];
-      resolve(Number.isSafeInteger(revision) ? revision : null);
-    });
-  });
+export async function loadSavedSyncRevision() {
+  const result = await readStorage([STORAGE_KEYS.syncRevision]);
+  const revision = result[STORAGE_KEYS.syncRevision];
+  return Number.isSafeInteger(revision) ? revision : null;
 }
 
 export function saveSyncRevision(revision) {
@@ -200,12 +210,9 @@ export function saveSyncRevision(revision) {
   chrome.storage.local.set({ [STORAGE_KEYS.syncRevision]: revision });
 }
 
-export function loadSyncReady() {
-  return new Promise((resolve) => {
-    chrome.storage.local.get([STORAGE_KEYS.syncReady], (result) => {
-      resolve(result[STORAGE_KEYS.syncReady] === true);
-    });
-  });
+export async function loadSyncReady() {
+  const result = await readStorage([STORAGE_KEYS.syncReady]);
+  return result[STORAGE_KEYS.syncReady] === true;
 }
 
 export function saveSyncReady(isReady) {
@@ -215,25 +222,19 @@ export function saveSyncReady(isReady) {
 // Tracks local edits that may not have reached the cloud yet (push debounced,
 // tab hidden, browser killed...). Persisted so an un-pushed edit survives a
 // page reload and is flushed before any pull can overwrite it.
-export function loadSyncPending() {
-  return new Promise((resolve) => {
-    chrome.storage.local.get([STORAGE_KEYS.syncPending], (result) => {
-      resolve(result[STORAGE_KEYS.syncPending] === true);
-    });
-  });
+export async function loadSyncPending() {
+  const result = await readStorage([STORAGE_KEYS.syncPending]);
+  return result[STORAGE_KEYS.syncPending] === true;
 }
 
 export function saveSyncPending(isPending) {
   chrome.storage.local.set({ [STORAGE_KEYS.syncPending]: isPending === true });
 }
 
-export function loadSyncLastPullAt() {
-  return new Promise((resolve) => {
-    chrome.storage.local.get([STORAGE_KEYS.syncLastPullAt], (result) => {
-      const value = Number(result?.[STORAGE_KEYS.syncLastPullAt]);
-      resolve(Number.isFinite(value) ? value : 0);
-    });
-  });
+export async function loadSyncLastPullAt() {
+  const result = await readStorage([STORAGE_KEYS.syncLastPullAt]);
+  const value = Number(result[STORAGE_KEYS.syncLastPullAt]);
+  return Number.isFinite(value) ? value : 0;
 }
 
 export function saveSyncLastPullAt(at = Date.now()) {

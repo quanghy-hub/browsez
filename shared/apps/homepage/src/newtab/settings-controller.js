@@ -30,10 +30,17 @@ export function createSettingsController({
     settingsOverlay
   } = dom;
 
+  function clampIconSize(value) {
+    const parsed = Number.parseInt(value, 10);
+    if (!Number.isFinite(parsed)) return 56;
+    return Math.min(80, Math.max(32, parsed));
+  }
+
   function refreshControls() {
     const settings = getSettings();
-    settingIconSize.value = settings.iconSize;
-    settingIconSizeVal.textContent = settings.iconSize + 'px';
+    const size = clampIconSize(settings.iconSize);
+    settingIconSize.value = size;
+    settingIconSizeVal.textContent = size + 'px';
   }
 
   const dialogFocus = createDialogFocus(settingsOverlay);
@@ -84,24 +91,31 @@ export function createSettingsController({
   // once the value is committed (release / keyboard step), instead of rewriting the whole blob
   // on each event (which also wakes every other tab through storage.onChanged).
   settingIconSize.addEventListener('input', () => {
-    const value = Number.parseInt(settingIconSize.value, 10);
-    if (!Number.isFinite(value)) return;
+    const value = clampIconSize(settingIconSize.value);
     settingIconSizeVal.textContent = value + 'px';
     getSettings().iconSize = value;
     applySettings();
   });
 
   settingIconSize.addEventListener('change', () => {
-    const value = Number.parseInt(settingIconSize.value, 10);
-    if (!Number.isFinite(value)) return;
+    const value = clampIconSize(settingIconSize.value);
+    settingIconSize.value = value;
+    settingIconSizeVal.textContent = value + 'px';
     getSettings().iconSize = value;
     applySettings();
     saveData();
   });
 
+  let cleanupResetTimer = null;
   cleanupFaviconsBtn.addEventListener('click', () => {
     clearFaviconCache();
     render();
+    const originalTitle = cleanupFaviconsBtn.title;
+    cleanupFaviconsBtn.title = 'Favicon cache cleared';
+    clearTimeout(cleanupResetTimer);
+    cleanupResetTimer = setTimeout(() => {
+      cleanupFaviconsBtn.title = originalTitle;
+    }, 1500);
   });
 
   grantFaviconPermsBtn?.addEventListener('click', () => {

@@ -4,22 +4,23 @@
  * the new tab page. Desktop browsers keep their normal Back behaviour.
  */
 export function createBackHistory({ enabled, onCloseModal, onCloseSettings, onExitEditMode }) {
-  const backEntries = { modal: false, settings: false, editMode: false };
+  const stack = [];
   let skippedPopstates = 0;
 
   function push(kind) {
-    if (!enabled || backEntries[kind]) return;
+    if (!enabled || stack.includes(kind)) return;
     try {
       history.pushState({ browsezView: kind }, '');
-      backEntries[kind] = true;
+      stack.push(kind);
     } catch (_) {
       // Not fatal: the overlay still works, Back just will not close it.
     }
   }
 
   function pop(kind) {
-    if (!backEntries[kind]) return;
-    backEntries[kind] = false;
+    const idx = stack.lastIndexOf(kind);
+    if (idx < 0) return;
+    stack.splice(idx, 1);
     skippedPopstates += 1;
     history.back();
   }
@@ -30,16 +31,10 @@ export function createBackHistory({ enabled, onCloseModal, onCloseSettings, onEx
         skippedPopstates -= 1;
         return;
       }
-      if (backEntries.modal) {
-        backEntries.modal = false;
-        onCloseModal();
-      } else if (backEntries.settings) {
-        backEntries.settings = false;
-        onCloseSettings();
-      } else if (backEntries.editMode) {
-        backEntries.editMode = false;
-        onExitEditMode();
-      }
+      const kind = stack.pop();
+      if (kind === 'modal') onCloseModal();
+      else if (kind === 'settings') onCloseSettings();
+      else if (kind === 'editMode') onExitEditMode();
     });
   }
 

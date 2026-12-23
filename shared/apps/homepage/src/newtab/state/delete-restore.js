@@ -72,8 +72,10 @@ export const deleteRestoreMethods = {
     const existingIds = new Set(this.links.map((link) => link._id));
     (snapshot.links || []).forEach((link) => {
       if (!link?._id || existingIds.has(link._id)) return;
+      const deletedAt = this.deletedMap[link._id] || 0;
+      const restoredAt = Math.max(now, deletedAt + 1);
       delete this.deletedMap[link._id];
-      this.links.push({ ...link, parent: name, updatedAt: now });
+      this.links.push({ ...link, parent: name, updatedAt: restoredAt });
     });
     if (snapshot.wasSelected) this.setSelectedGroup(name);
     this.groups.selected = this.selectedGroup;
@@ -100,16 +102,21 @@ export const deleteRestoreMethods = {
   /** Undo for deleteLink: re-adds the link newer than its tombstone. */
   restoreLink(snapshot) {
     if (!snapshot?._id || this.links.some((link) => link._id === snapshot._id)) return false;
+    const deletedAt = this.deletedMap[snapshot._id] || 0;
+    const restoredAt = Math.max(Date.now(), deletedAt + 1);
     delete this.deletedMap[snapshot._id];
 
     const parent = this.groups.list.includes(snapshot.parent)
       ? snapshot.parent
       : this.selectedGroup || this.groups.list[0];
-    const link = { ...snapshot, parent, updatedAt: Date.now() };
+    const link = { ...snapshot, parent, updatedAt: restoredAt };
     const siblings = this.getLinksForGroup(parent);
-    const position = Math.min(
-      Number.isInteger(snapshot.order) ? snapshot.order : siblings.length,
-      siblings.length
+    const position = Math.max(
+      0,
+      Math.min(
+        Number.isInteger(snapshot.order) ? snapshot.order : siblings.length,
+        siblings.length
+      )
     );
     siblings.splice(position, 0, link);
     assignGroupOrder(siblings);

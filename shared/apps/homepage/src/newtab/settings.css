@@ -1,7 +1,8 @@
 /* ===== Settings Panel ===== */
 .settings-modal {
   width: 430px;
-  max-height: 85vh;
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
   overflow-y: auto;
 }
 
@@ -160,7 +161,7 @@
 
 @media (max-width: 520px) {
   .settings-modal {
-    width: calc(100vw - 28px);
+    width: calc(100vw - 32px);
     padding: var(--space-4);
   }
 
@@ -210,7 +211,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 40px;
+  min-height: 44px;
   padding: 6px 12px;
   border-radius: 6px;
   font-size: 13px;
@@ -239,8 +240,8 @@
 
 /* ===== Android: the settings panel fits small screens ===== */
 html.is-android .settings-modal {
-  width: min(430px, calc(100vw - 28px));
-  max-width: calc(100vw - 28px);
+  width: min(430px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
   -webkit-overflow-scrolling: touch;
 }
 

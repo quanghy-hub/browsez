@@ -50,11 +50,27 @@ export const lifecycleMethods = {
       );
     // A failed write (storage full) is retried once after dropping icons of
     // deleted links; if it still fails the UI is told instead of losing edits silently.
+    const applyMerged = (result) => {
+      if (!result?.merged) return;
+      this.deletedMap = mergeDeletedMaps(this.deletedMap, result.merged.deletedMap);
+      this.deletedGroupsMap = mergeDeletedMaps(
+        this.deletedGroupsMap,
+        result.merged.deletedGroupsMap
+      );
+      this.groupsCreatedMap = mergeDeletedMaps(
+        this.groupsCreatedMap,
+        result.merged.groupsCreatedMap
+      );
+    };
     write().then((result) => {
-      if (result?.ok !== false) return;
+      if (result?.ok !== false) {
+        applyMerged(result);
+        return;
+      }
       this.collectFaviconGarbage({ force: true }, () => {
         write().then((retry) => {
           if (retry?.ok === false) this.onSaveError(retry.error);
+          else applyMerged(retry);
         });
       });
     });
@@ -130,7 +146,11 @@ export const lifecycleMethods = {
       );
     }
     const revision = valueOf(STORAGE_KEYS.syncRevision);
-    if (changes[STORAGE_KEYS.syncRevision] && Number.isSafeInteger(revision)) {
+    if (
+      changes[STORAGE_KEYS.syncRevision] &&
+      Number.isSafeInteger(revision) &&
+      revision >= (Number.isSafeInteger(this.syncRevision) ? this.syncRevision : 0)
+    ) {
       this.syncRevision = revision;
     }
 

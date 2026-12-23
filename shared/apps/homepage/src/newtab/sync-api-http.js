@@ -16,7 +16,10 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = SYNC_REQUEST_TIME
     return await fetch(url, controller ? { ...options, signal: controller.signal } : options);
   } catch (err) {
     if (err?.name === 'AbortError') {
-      throw new Error(`Sync request timed out after ${timeoutMs}ms`, { cause: err });
+      const timeoutErr = new Error(`Sync request timed out after ${timeoutMs}ms`, { cause: err });
+      timeoutErr.code = 'SYNC_TIMEOUT';
+      timeoutErr.transientError = true;
+      throw timeoutErr;
     }
     throw err;
   } finally {
@@ -130,7 +133,11 @@ export async function pushCloudflareState(
       options.timeoutMs
     );
     if (!latest.ok) throw new Error(`HTTP ${latest.status}: ${latest.statusText}`);
-    return latest.json();
+    const data = await latest.json();
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      throw new Error('Invalid sync state response');
+    }
+    return data;
   };
 
   if (!Number.isSafeInteger(baseRevision)) {

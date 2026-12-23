@@ -14,12 +14,6 @@
     "chrome_settings_overrides": {
       "homepage": "src/newtab/index.html"
     },
-    "host_permissions": [
-      "https://www.google.com/*",
-      "https://*.gstatic.com/*",
-      "https://icon.horse/*",
-      "https://*.workers.dev/*"
-    ],
     "incognito": "spanning",
     "permissions": [
       "storage",

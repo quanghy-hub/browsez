@@ -121,8 +121,13 @@ export function createPullOps(ctx) {
   }
 
   function autoRestoreFailure(err) {
-    if (err.message === 'Failed to fetch' || err.message.toLowerCase().includes('network')) {
-      return; // Transient network issues stay silent.
+    if (
+      err?.code === 'SYNC_TIMEOUT' ||
+      err?.transientError ||
+      err?.message === 'Failed to fetch' ||
+      String(err?.message || '').toLowerCase().includes('network')
+    ) {
+      return; // Transient network/timeout issues stay silent.
     }
     state.autoRestoreErrorVisible = true;
     setSyncStatus('✗ Auto restore error: ' + err.message, 'err');

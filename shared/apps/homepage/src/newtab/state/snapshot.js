@@ -47,7 +47,11 @@ export const snapshotMethods = {
       }
     }
 
-    this.profiles = Object.assign({}, this.profiles, imported.profiles || {});
+    const safeProfiles =
+      imported.profiles && typeof imported.profiles === 'object' && !Array.isArray(imported.profiles)
+        ? imported.profiles
+        : {};
+    this.profiles = Object.assign({}, this.profiles, safeProfiles);
     const activeProfile = normalizeProfile(
       this.profiles[this.profileId],
       imported.groups || this.groups,
@@ -87,7 +91,11 @@ export const snapshotMethods = {
     this.deletedMap = restored.deletedMap;
     this.deletedGroupsMap = restored.deletedGroupsMap;
     this.groupsCreatedMap = restored.groupsCreatedMap;
-    this.profiles = Object.assign({}, this.profiles, restored.profiles);
+    const safeRestoredProfiles =
+      restored.profiles && typeof restored.profiles === 'object' && !Array.isArray(restored.profiles)
+        ? restored.profiles
+        : {};
+    this.profiles = Object.assign({}, this.profiles, safeRestoredProfiles);
 
     const activeProfile = normalizeProfile(
       this.profiles[this.profileId],

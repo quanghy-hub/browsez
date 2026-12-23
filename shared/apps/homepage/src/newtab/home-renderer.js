@@ -1,4 +1,4 @@
-import { autoTitle } from '../shared/utils/link-utils.js';
+import { autoTitle, isHttpUrl } from '../shared/utils/link-utils.js';
 import { createFaviconController } from './favicon-controller.js';
 
 export function createHomeRenderer({
@@ -22,7 +22,8 @@ export function createHomeRenderer({
 
   function applySettings() {
     const settings = getSettings();
-    const sz = settings.iconSize || 56;
+    const rawSz = Number(settings.iconSize);
+    const sz = Number.isFinite(rawSz) ? Math.min(80, Math.max(32, rawSz)) : 56;
     const cell = sz + 20;
     document.documentElement.style.setProperty('--icon-size', sz + 'px');
     document.documentElement.style.setProperty('--icon-cell', cell + 'px');
@@ -31,7 +32,7 @@ export function createHomeRenderer({
   function createLinkEl(link) {
     const el = document.createElement('a');
     el.className = 'link-item';
-    el.href = link.url;
+    el.href = isHttpUrl(link.url) ? link.url : '#';
     el.dataset.id = link._id;
     el.dataset.parent = link.parent;
     el.draggable = isEditMode();
@@ -41,6 +42,7 @@ export function createHomeRenderer({
     iconWrap.className = 'icon-wrap';
 
     const img = document.createElement('img');
+    img.referrerPolicy = 'no-referrer';
     faviconController.attach({ element: el, iconWrap, img, link });
 
     const label = document.createElement('span');

@@ -10,10 +10,10 @@ import { isHttpUrl } from '../shared/utils/link-utils.js';
  */
 export async function resolveRecentPage({ queryTabs = (info) => chrome.tabs.query(info) } = {}) {
   try {
-    const [activeTab] = await queryTabs({ active: true, currentWindow: true });
-    const tabs = await queryTabs({ currentWindow: true });
+    const tabs = (await queryTabs({ currentWindow: true })) || [];
+    const activeTab = tabs.find((tab) => tab.active);
 
-    const best = (tabs || [])
+    const best = tabs
       .filter((tab) => tab.id !== activeTab?.id && isHttpUrl(tab.url))
       .sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0))[0];
 

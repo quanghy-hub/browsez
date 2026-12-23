@@ -51,11 +51,29 @@ export function createFaviconController({ getFaviconCache, persistFaviconCache, 
     element.classList.add('fallback-ready');
   }
 
+  function escapeAttr(value) {
+    return typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+      ? CSS.escape(value)
+      : String(value).replace(/["\\]/g, '\\$&');
+  }
+
+  function isGoogleS2Url(rawUrl) {
+    if (typeof rawUrl !== 'string' || !rawUrl) return false;
+    try {
+      const parsed = new URL(rawUrl);
+      return (
+        parsed.hostname === 'www.google.com' && parsed.pathname.startsWith('/s2/favicons')
+      );
+    } catch {
+      return false;
+    }
+  }
+
   function updateVisibleImages(key, dataUrl, fallbackTarget) {
     const relatedImages =
       typeof document === 'undefined'
         ? []
-        : document.querySelectorAll(`img[data-favicon-key="${key}"]`);
+        : document.querySelectorAll(`img[data-favicon-key="${escapeAttr(key)}"]`);
 
     relatedImages.forEach((node) => {
       if (!node.isConnected) return;
@@ -83,12 +101,14 @@ export function createFaviconController({ getFaviconCache, persistFaviconCache, 
   function fetchAndCache(target, force = false) {
     const { link } = target;
     const key = getFaviconCacheKey(link.url);
+    const faviconSource = normalizeFaviconSource(link.faviconSource);
+    const pendingKey = `${key}::${faviconSource}`;
     // The candidate list follows the link's source: a link that does not use Google must
     // not be fetched from Google (only the site's own icon is tried).
-    const urls = getFaviconCandidates(link.url, link.faviconSource);
-    if (!key || !urls.length || (!force && pendingByKey.has(key))) return;
+    const urls = getFaviconCandidates(link.url, faviconSource);
+    if (!key || !urls.length || pendingByKey.has(pendingKey)) return;
 
-    const pending = fetchFaviconDataUrl(urls)
+    const pending = fetchFaviconDataUrl(urls, { force })
       .then(({ dataUrl, sourceUrl }) => {
         setCacheEntry(key, { dataUrl, sourceUrl: sourceUrl || '' });
         updateVisibleImages(key, dataUrl, target);
@@ -102,16 +122,17 @@ export function createFaviconController({ getFaviconCache, persistFaviconCache, 
         }
         // The bytes could not be read (offline, or CORS/host permissions
         // blocked in Firefox MV3). An <img> loads cross-origin without CORS,
-        // so show the direct icon URL once; if that load fails too,
-        // img.onerror remembers a brief fallback. A remote URL is displayed,
-        // never cached as if it were icon bytes.
-        const directUrl = link.faviconUrl || getDefaultFaviconUrl(link.url);
+        // so show the direct icon URL once for matching sources (never leak a
+        // chrome-source link's hostname to Google S2).
+        const directUrl =
+          link.faviconUrl ||
+          (faviconSource === FAVICON_SOURCES.google ? getDefaultFaviconUrl(link.url) : '');
         if (directUrl && !isOffline() && target.img.src !== directUrl) {
           updateVisibleImages(key, directUrl, target);
           return;
         }
-        if (err?.networkError || isOffline()) {
-          // Offline / unreachable: retry soon instead of trusting the letter.
+        if (err?.networkError || err?.transientError || isOffline()) {
+          // Offline / unreachable / 5xx / 429: retry soon instead of trusting the letter.
           if (!cached?.dataUrl) {
             rememberFallback(key, { transient: true });
             showFallback(target.element, target.iconWrap, target.img, link.title);
@@ -121,9 +142,9 @@ export function createFaviconController({ getFaviconCache, persistFaviconCache, 
         rememberFallback(key);
         showFallback(target.element, target.iconWrap, target.img, link.title);
       })
-      .finally(() => pendingByKey.delete(key));
+      .finally(() => pendingByKey.delete(pendingKey));
 
-    pendingByKey.set(key, pending);
+    pendingByKey.set(pendingKey, pending);
   }
 
   function attach({ element, iconWrap, img, link }) {
@@ -147,15 +168,13 @@ export function createFaviconController({ getFaviconCache, persistFaviconCache, 
 
     img.dataset.faviconKey = key;
     img.onload = () => {
-      // Check if image is Google's 16x16 placeholder globe:
-      // When a site has no favicon, Google returns a 16x16 icon even when a larger size was requested.
-      const isGoogleHost =
-        typeof img.src === 'string' &&
-        (img.src.includes('google.com') || img.src.includes('gstatic.com'));
-      if (isGoogleHost && img.naturalWidth <= 16 && img.naturalHeight <= 16) {
-        // Google has no bigger icon for this host. Try the remaining
-        // candidates once (icon.horse where available), and remember the
-        // attempt so later renders do not refetch the same dead end.
+      // Check if image is Google S2's 16x16 placeholder globe:
+      // Parse hostname/pathname strictly so links to google.com loaded elsewhere aren't flagged.
+      if (isGoogleS2Url(img.src) && img.naturalWidth <= 16 && img.naturalHeight <= 16) {
+        const current = getCacheEntry(link.url);
+        if (current?.lowResCheckedAt && Date.now() - current.lowResCheckedAt <= FAVICON_CACHE_TTL) {
+          return;
+        }
         setCacheEntry(key, { fallback: true, lowResCheckedAt: Date.now() });
         showFallback(element, iconWrap, img, link.title);
         fetchAndCache({ element, iconWrap, img, link }, true);
@@ -169,7 +188,9 @@ export function createFaviconController({ getFaviconCache, persistFaviconCache, 
       if (current?.lowResCheckedAt && Date.now() - current.lowResCheckedAt <= FAVICON_CACHE_TTL) {
         return;
       }
-      setCacheEntry(key, { ...(current || {}), lowResCheckedAt: Date.now() });
+      if (current?.dataUrl || current?.fallback) {
+        setCacheEntry(key, { ...current, lowResCheckedAt: Date.now() });
+      }
       fetchAndCache({ element, iconWrap, img, link }, true);
     };
 

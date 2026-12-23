@@ -57,6 +57,7 @@ export function restoreFocus(
   if (!target?.selector) return;
   schedule(() => {
     const scope = root ?? document;
+    if (scope.querySelector?.('.modal-overlay:not(.hidden)')) return;
     const el = scope.querySelector(target.selector);
     if (!el || scope.activeElement === el) return;
     el.focus();

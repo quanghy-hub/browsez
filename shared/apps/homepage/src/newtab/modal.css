@@ -12,6 +12,10 @@
   animation: fadeIn 0.15s ease;
 }
 
+#modal-overlay {
+  z-index: 310;
+}
+
 .modal {
   background: var(--surface-raised);
   border-radius: var(--radius-lg);
@@ -186,6 +190,7 @@
 
 .modal-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   justify-content: flex-end;
   margin-top: 20px;
@@ -194,7 +199,7 @@
 .modal-actions button {
   min-height: 44px;
   min-width: 44px;
-  padding: 8px 20px;
+  padding: 8px 16px;
   border-radius: 8px;
   border: none;
   font-size: 13px;
@@ -220,7 +225,7 @@
 #modal-delete {
   margin-right: auto;
   background: rgba(248, 81, 73, 0.14);
-  color: var(--danger);
+  color: #ff7b72;
 }
 
 #modal-pin {
@@ -237,7 +242,7 @@
 }
 
 #modal-save:hover {
-  background: var(--accent);
+  background: #388bfd;
 }
 
 .modal .settings-field-label {
@@ -258,9 +263,15 @@ html.is-android .modal-overlay {
 
 html.is-android .modal {
   padding: 16px 20px;
-  width: min(360px, calc(100vw - 28px));
-  max-width: calc(100vw - 28px);
+  width: min(360px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
   max-height: 88dvh;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
+}
+
+@media (max-width: 420px) {
+  .modal-actions button {
+    padding: 8px 12px;
+  }
 }

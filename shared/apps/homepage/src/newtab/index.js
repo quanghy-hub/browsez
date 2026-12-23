@@ -221,8 +221,14 @@ import { createUndoBar } from './undo-bar.js';
     );
   }
 
+  let focusRafId = 0;
   function focusAfterRender(selector) {
-    requestAnimationFrame(() => document.querySelector(selector)?.focus());
+    if (focusRafId) cancelAnimationFrame(focusRafId);
+    focusRafId = requestAnimationFrame(() => {
+      focusRafId = 0;
+      if (modalController.isOpen() || settingsController.isOpen()) return;
+      document.querySelector(selector)?.focus();
+    });
   }
 
   // Keyboard alternative to drag & drop and to the X badge (edit mode only):
@@ -254,7 +260,10 @@ import { createUndoBar } from './undo-bar.js';
     const groupEl = active?.closest?.('#group-tabs .tab[data-group-name], .pinned-group-header');
     if (!groupEl) return false;
     const groupName = groupEl.dataset.groupName;
-    if (e.key === 'Enter' && groupEl.classList.contains('pinned-group-header')) {
+    if (
+      (e.key === 'Enter' || e.key === ' ') &&
+      groupEl.classList.contains('pinned-group-header')
+    ) {
       openGroupEditor(groupName);
       return true;
     }
@@ -397,6 +406,8 @@ import { createUndoBar } from './undo-bar.js';
     if (
       !isInput &&
       (e.metaKey || e.ctrlKey) &&
+      !e.shiftKey &&
+      !e.altKey &&
       (e.key === 'z' || e.key === 'Z') &&
       undoBar.hasPending()
     ) {
@@ -418,10 +429,8 @@ import { createUndoBar } from './undo-bar.js';
       return;
     }
 
-    if (e.key === 'e' || e.key === 'E') {
-      const isModalOpen =
-        !dom.modalOverlay.classList.contains('hidden') ||
-        !dom.settingsOverlay.classList.contains('hidden');
+    if ((e.key === 'e' || e.key === 'E') && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      const isModalOpen = modalController.isOpen() || settingsController.isOpen();
 
       if (!isInput && !isModalOpen) {
         e.preventDefault();

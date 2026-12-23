@@ -11,13 +11,11 @@ function faviconStorageKey(key) {
 }
 
 // Firefox (no `_favicon/` endpoint, host permissions optional) may have cached a remote Google URL
-// it could not read, or Google's placeholder globe; drop those so they are fetched again.
+// it could not read; drop those so they are fetched again. Never match generic 16x16 PNG headers.
 function isStaleFirefoxFavicon(entry) {
   if (supportsChromeFavicon()) return false;
   return (
-    typeof entry?.dataUrl === 'string' &&
-    (entry.dataUrl.includes('google.com/s2/favicons') ||
-      entry.dataUrl.includes('iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9h'))
+    typeof entry?.dataUrl === 'string' && entry.dataUrl.includes('google.com/s2/favicons')
   );
 }
 
@@ -36,6 +34,11 @@ export const faviconCacheMethods = {
       chrome.storage.local.get(
         [STORAGE_KEYS.faviconCache, ...keys.map(faviconStorageKey)],
         (result) => {
+          if (chrome.runtime?.lastError || !result) {
+            this.faviconCache = {};
+            resolve();
+            return;
+          }
           const cache = {};
           const stale = [];
           keys.forEach((key) => {
@@ -108,7 +111,8 @@ export const faviconCacheMethods = {
     clearTimeout(this.faviconWriteTimer);
     this.faviconWriteTimer = null;
     chrome.storage.local.get(null, (all) => {
-      const keys = Object.keys(all || {}).filter((key) =>
+      if (chrome.runtime?.lastError || !all) return;
+      const keys = Object.keys(all).filter((key) =>
         key.startsWith(STORAGE_KEYS.faviconEntryPrefix)
       );
       chrome.storage.local.remove([...keys, STORAGE_KEYS.faviconCache]);
@@ -118,6 +122,10 @@ export const faviconCacheMethods = {
   /** Removes cached icons of deleted links; runs at most once a day unless forced. */
   collectFaviconGarbage({ force = false } = {}, done = () => {}) {
     chrome.storage.local.get([STORAGE_KEYS.faviconGcAt], (meta) => {
+      if (chrome.runtime?.lastError) {
+        done();
+        return;
+      }
       const lastRun = Number(meta?.[STORAGE_KEYS.faviconGcAt]) || 0;
       if (!force && Date.now() - lastRun < FAVICON_GC_INTERVAL_MS) {
         done();
@@ -125,8 +133,12 @@ export const faviconCacheMethods = {
       }
 
       chrome.storage.local.get(null, (all) => {
+        if (chrome.runtime?.lastError || !all) {
+          done();
+          return;
+        }
         const live = new Set(this.getFaviconKeysForLinks().map(faviconStorageKey));
-        const stale = Object.keys(all || {}).filter(
+        const stale = Object.keys(all).filter(
           (key) => key.startsWith(STORAGE_KEYS.faviconEntryPrefix) && !live.has(key)
         );
         const finish = () =>

@@ -31,10 +31,20 @@ export function normalizeSettings(settings) {
   };
 }
 
+const UNSAFE_MAP_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 export function normalizeDeletedMap(value, now = Date.now()) {
   const out = {};
-  Object.entries(value && typeof value === 'object' ? value : {}).forEach(([id, ts]) => {
-    if (id && Number.isSafeInteger(ts) && ts > now - DELETED_MAP_TTL_MS) out[id] = ts;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return out;
+  Object.entries(value).forEach(([id, ts]) => {
+    if (
+      id &&
+      !UNSAFE_MAP_KEYS.has(id) &&
+      Number.isSafeInteger(ts) &&
+      ts > now - DELETED_MAP_TTL_MS
+    ) {
+      out[id] = ts;
+    }
   });
   return out;
 }
@@ -65,11 +75,17 @@ export function normalizeLinks(links) {
     .filter((link) => link && typeof link === 'object' && isHttpUrl(link.url))
     .map((link) => {
       const faviconSource = normalizeFaviconSource(link.faviconSource);
-      return {
+      const normalized = {
         ...link,
+        title: typeof link.title === 'string' ? link.title : '',
+        parent: typeof link.parent === 'string' ? link.parent : '',
         faviconSource,
         faviconUrl: getFaviconUrl(link.url, faviconSource) || getDefaultFaviconUrl(link.url)
       };
+      if (link.order !== undefined && !Number.isFinite(Number(link.order))) {
+        delete normalized.order;
+      }
+      return normalized;
     });
 }
 
@@ -133,7 +149,11 @@ export function loadAppData(state) {
         STORAGE_KEYS.deletedGroupsMap,
         STORAGE_KEYS.groupsCreatedMap
       ],
-      (result) => {
+      (rawResult) => {
+        const result =
+          !globalThis.chrome?.runtime?.lastError && rawResult && typeof rawResult === 'object'
+            ? rawResult
+            : {};
         state.profileId = result[STORAGE_KEYS.syncProfile] || DEFAULT_PROFILE_ID;
         state.deletedMap = normalizeDeletedMap(result[STORAGE_KEYS.deletedMap]);
         state.deletedGroupsMap = normalizeDeletedMap(result[STORAGE_KEYS.deletedGroupsMap]);
@@ -177,85 +197,127 @@ export function loadAppData(state) {
 }
 
 let writeSeq = 0;
+let saveQueue = Promise.resolve();
+let saveInFlight = false;
 
 // Read back before every write: another tab may have saved a link this tab does not know about.
 const MERGE_BEFORE_WRITE_KEYS = [
   STORAGE_KEYS.links,
   STORAGE_KEYS.groups,
+  STORAGE_KEYS.profiles,
   STORAGE_KEYS.deletedMap,
   STORAGE_KEYS.deletedGroupsMap,
   STORAGE_KEYS.groupsCreatedMap
 ];
 
-/** Resolves `{ ok, error }`; a failed write (e.g. storage quota) must not go unnoticed. */
+/** Resolves `{ ok, error, merged }`; serialized so concurrent saves never clobber each other. */
 export function saveAppData(state, writerId = '') {
-  const profiles = Object.assign({}, state.profiles || {});
-  profiles[state.profileId || DEFAULT_PROFILE_ID] = getProfileFromState(state);
+  const activeProfileId = state.profileId || DEFAULT_PROFILE_ID;
+  const localProfiles =
+    state.profiles && typeof state.profiles === 'object' && !Array.isArray(state.profiles)
+      ? state.profiles
+      : {};
+  const activeProfile = getProfileFromState(state);
   // Captured once: the read and the write must go to the same storage area.
   const storage = globalThis.chrome?.storage?.local;
 
-  return new Promise((resolve) => {
-    if (!storage) {
-      resolve({ ok: false, error: 'storage unavailable' });
-      return;
-    }
-    storage.get(MERGE_BEFORE_WRITE_KEYS, (stored) => {
-      // Writing this tab's whole in-RAM blob would drop whatever another tab (or the
-      // phone) saved since this tab read storage: merge with the stored value and let
-      // the tombstone maps have the last word, so a delete is never resurrected.
-      const deletedMap = mergeDeletedMaps(state.deletedMap, stored?.[STORAGE_KEYS.deletedMap]);
-      const deletedGroupsMap = mergeDeletedMaps(
-        state.deletedGroupsMap,
-        stored?.[STORAGE_KEYS.deletedGroupsMap]
-      );
-      const groupsCreatedMap = mergeDeletedMaps(
-        state.groupsCreatedMap,
-        stored?.[STORAGE_KEYS.groupsCreatedMap]
-      );
-      const links = mergeLinkLists(state.links, stored?.[STORAGE_KEYS.links], deletedMap);
-      // A group created in another tab must not disappear with this tab's list; a
-      // tombstoned group must not come back.
-      const storedGroups = stored?.[STORAGE_KEYS.groups] || {};
-      const groupList = [];
-      [...(state.groups.list || []), ...(storedGroups.list || [])].forEach((name) => {
-        if (typeof name !== 'string' || groupList.includes(name)) return;
-        if (!isGroupAlive(name, deletedGroupsMap, groupsCreatedMap)) return;
-        groupList.push(name);
-      });
-      const orderUpdatedAt = Math.max(
-        state.groups.orderUpdatedAt || 0,
-        storedGroups.orderUpdatedAt || 0
-      );
+  const run = () => {
+    saveInFlight = true;
+    return new Promise((resolve) => {
+      if (!storage) {
+        resolve({ ok: false, error: 'storage unavailable' });
+        return;
+      }
+      storage.get(MERGE_BEFORE_WRITE_KEYS, (rawStored) => {
+        const readError = globalThis.chrome?.runtime?.lastError?.message || '';
+        const stored = !readError && rawStored && typeof rawStored === 'object' ? rawStored : {};
+        // Merge with the stored value and let tombstone maps have the last word.
+        const deletedMap = mergeDeletedMaps(state.deletedMap, stored[STORAGE_KEYS.deletedMap]);
+        const deletedGroupsMap = mergeDeletedMaps(
+          state.deletedGroupsMap,
+          stored[STORAGE_KEYS.deletedGroupsMap]
+        );
+        const groupsCreatedMap = mergeDeletedMaps(
+          state.groupsCreatedMap,
+          stored[STORAGE_KEYS.groupsCreatedMap]
+        );
+        const links = mergeLinkLists(state.links, stored[STORAGE_KEYS.links], deletedMap);
+        // Preserve whichever group order has the newer orderUpdatedAt clock.
+        const storedGroups = stored[STORAGE_KEYS.groups] || {};
+        const localOrderAt = state.groups.orderUpdatedAt || 0;
+        const storedOrderAt = storedGroups.orderUpdatedAt || 0;
+        const [primaryList, secondaryList] =
+          localOrderAt >= storedOrderAt
+            ? [state.groups.list || [], storedGroups.list || []]
+            : [storedGroups.list || [], state.groups.list || []];
+        const groupList = [];
+        [...primaryList, ...secondaryList].forEach((name) => {
+          if (typeof name !== 'string' || groupList.includes(name)) return;
+          if (!isGroupAlive(name, deletedGroupsMap, groupsCreatedMap)) return;
+          groupList.push(name);
+        });
+        const orderUpdatedAt = Math.max(localOrderAt, storedOrderAt);
+        const storedProfiles =
+          stored[STORAGE_KEYS.profiles] &&
+          typeof stored[STORAGE_KEYS.profiles] === 'object' &&
+          !Array.isArray(stored[STORAGE_KEYS.profiles])
+            ? stored[STORAGE_KEYS.profiles]
+            : {};
+        const profiles = Object.assign({}, storedProfiles, localProfiles);
+        profiles[activeProfileId] = activeProfile;
 
-      storage.set(
-        {
-          [STORAGE_KEYS.links]: links,
-          [STORAGE_KEYS.groups]: {
-            list: groupList,
-            orderUpdatedAt
+        storage.set(
+          {
+            [STORAGE_KEYS.links]: links,
+            [STORAGE_KEYS.groups]: {
+              list: groupList,
+              orderUpdatedAt
+            },
+            [STORAGE_KEYS.settings]: state.settings,
+            [STORAGE_KEYS.profiles]: profiles,
+            [STORAGE_KEYS.syncProfile]: activeProfileId,
+            [STORAGE_KEYS.deletedMap]: deletedMap,
+            [STORAGE_KEYS.deletedGroupsMap]: deletedGroupsMap,
+            [STORAGE_KEYS.groupsCreatedMap]: groupsCreatedMap,
+            [STORAGE_KEYS.lastWriter]: { id: writerId, seq: (writeSeq += 1) }
           },
-          [STORAGE_KEYS.settings]: state.settings,
-          [STORAGE_KEYS.profiles]: profiles,
-          [STORAGE_KEYS.syncProfile]: state.profileId || DEFAULT_PROFILE_ID,
-          [STORAGE_KEYS.deletedMap]: deletedMap,
-          [STORAGE_KEYS.deletedGroupsMap]: deletedGroupsMap,
-          [STORAGE_KEYS.groupsCreatedMap]: groupsCreatedMap,
-          [STORAGE_KEYS.lastWriter]: { id: writerId, seq: (writeSeq += 1) }
-        },
-        () => {
-          const error = globalThis.chrome?.runtime?.lastError?.message || '';
-          if (error) {
-            resolve({ ok: false, error });
-            return;
+          () => {
+            const error = globalThis.chrome?.runtime?.lastError?.message || '';
+            if (error) {
+              resolve({ ok: false, error });
+              return;
+            }
+            state.profiles = profiles;
+            state.links = links;
+            state.groups = { ...state.groups, list: groupList, orderUpdatedAt };
+            state.deletedMap = deletedMap;
+            state.deletedGroupsMap = deletedGroupsMap;
+            state.groupsCreatedMap = groupsCreatedMap;
+            resolve({
+              ok: true,
+              merged: {
+                links,
+                groups: { ...state.groups, list: groupList, orderUpdatedAt },
+                profiles,
+                deletedMap,
+                deletedGroupsMap,
+                groupsCreatedMap
+              }
+            });
           }
-          state.profiles = profiles;
-          // Keep this tab's view equal to what it just wrote, so the next save does
-          // not merge the same links again.
-          state.links = links;
-          state.groups = { ...state.groups, list: groupList, orderUpdatedAt };
-          resolve({ ok: true });
-        }
-      );
+        );
+      });
     });
-  });
+  };
+
+  const next = saveInFlight ? saveQueue.then(run, run) : run();
+  saveQueue = next.then(
+    () => {
+      saveInFlight = false;
+    },
+    () => {
+      saveInFlight = false;
+    }
+  );
+  return next;
 }

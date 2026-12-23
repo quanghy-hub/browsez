@@ -10,13 +10,21 @@ export const DELETED_MAP_TTL_MS = 1000 * 60 * 60 * 24 * 90; // 90 days, same as 
  * same way, keeping the newest timestamp per name and pruning old entries.
  * Entries at or before the prune boundary (`ts <= Date.now() - TTL`) are dropped.
  */
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function isSafeKey(key) {
+  return typeof key === 'string' && key.length > 0 && !UNSAFE_KEYS.has(key);
+}
+
 export function mergeDeletedMaps(...maps) {
   const pruneBefore = Date.now() - DELETED_MAP_TTL_MS;
   const out = {};
   maps.forEach((map) => {
-    Object.entries(map && typeof map === 'object' ? map : {}).forEach(([id, ts]) => {
-      if (id && Number.isSafeInteger(ts) && ts > pruneBefore) {
-        out[id] = Math.max(out[id] || 0, ts);
+    if (!map || typeof map !== 'object' || Array.isArray(map)) return;
+    Object.entries(map).forEach(([id, ts]) => {
+      if (isSafeKey(id) && Number.isSafeInteger(ts) && ts > pruneBefore) {
+        const prev = Object.hasOwn(out, id) ? out[id] : 0;
+        out[id] = Math.max(prev, ts);
       }
     });
   });
@@ -32,7 +40,15 @@ export function mergeDeletedMaps(...maps) {
  * block creating that name again later.
  */
 export function isGroupAlive(groupName, deletedGroupsMap = {}, groupsCreatedMap = {}) {
-  const deletedAt = deletedGroupsMap?.[groupName];
+  if (!isSafeKey(groupName)) return false;
+  const deletedAt =
+    deletedGroupsMap && Object.hasOwn(deletedGroupsMap, groupName)
+      ? deletedGroupsMap[groupName]
+      : 0;
   if (!deletedAt) return true;
-  return !(deletedAt >= (groupsCreatedMap?.[groupName] || 0));
+  const createdAt =
+    groupsCreatedMap && Object.hasOwn(groupsCreatedMap, groupName)
+      ? groupsCreatedMap[groupName] || 0
+      : 0;
+  return !(deletedAt >= createdAt);
 }

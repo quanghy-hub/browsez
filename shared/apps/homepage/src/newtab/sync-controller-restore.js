@@ -26,45 +26,56 @@ export function createRestoreOps(ctx) {
   // link after the backup and restoring brings it back, and links/groups added
   // since the backup go away — locally, in the cloud and on other devices.
   async function restoreFromBackup(slot, prefetchedSnapshot = null) {
-    const label = slot === 'a' ? 'A' : 'B';
-    setSyncStatus(`Restoring backup ${label}...`);
+    if (state.isRestoring) return;
+    state.isRestoring = true;
+    try {
+      if (state.activePushPromise) {
+        await state.activePushPromise.catch(() => {});
+      }
+      const label = slot === 'a' ? 'A' : 'B';
+      setSyncStatus(`Restoring backup ${label}...`);
 
-    const config = getSyncSettings(dom);
-    const snapshot =
-      prefetchedSnapshot || (await pullCloudflareBackup(config.workerUrl, config.apiCode, slot));
-    const cloud = await pullCloudflareState(config.workerUrl, config.apiCode);
+      const config = getSyncSettings(dom);
+      const snapshot =
+        prefetchedSnapshot || (await pullCloudflareBackup(config.workerUrl, config.apiCode, slot));
+      const cloud = await pullCloudflareState(config.workerUrl, config.apiCode);
 
-    clearTimeout(state.autoSyncTimer);
-    state.autoSyncTimer = null;
-    state.pendingEpoch += 1;
-    replaceState(snapshot, cloud);
-    saveData({ skipAutoSync: true });
-    render();
-    refreshSettingsControls();
-
-    const pushedEpoch = state.pendingEpoch;
-    const updated = await pushCloudflareState(
-      config.workerUrl,
-      config.apiCode,
-      getState(),
-      Number.isSafeInteger(cloud?.revision) ? cloud.revision : getRevision()
-    );
-    applyRemoteState(updated);
-    if (updated?.syncConflict) {
+      clearTimeout(state.autoSyncTimer);
+      state.autoSyncTimer = null;
+      state.pendingEpoch += 1;
       state.hasPendingLocalChanges = true;
       saveSyncPending(true);
-      ctx.scheduleAutoSync(CONFLICT_RETRY_MS);
-    } else if (state.pendingEpoch === pushedEpoch) {
-      state.hasPendingLocalChanges = false;
-      saveSyncPending(false);
+      replaceState(snapshot, cloud);
+      saveData({ skipAutoSync: true });
+      render();
+      refreshSettingsControls();
+
+      const pushedEpoch = state.pendingEpoch;
+      const updated = await pushCloudflareState(
+        config.workerUrl,
+        config.apiCode,
+        getState(),
+        Number.isSafeInteger(cloud?.revision) ? cloud.revision : getRevision()
+      );
+      applyRemoteState(updated);
+      if (updated?.syncConflict) {
+        state.hasPendingLocalChanges = true;
+        saveSyncPending(true);
+        ctx.scheduleAutoSync(CONFLICT_RETRY_MS);
+      } else if (state.pendingEpoch === pushedEpoch) {
+        state.hasPendingLocalChanges = false;
+        saveSyncPending(false);
+      }
+      saveData({ skipAutoSync: true });
+      render();
+      refreshSettingsControls();
+      setSyncStatus(
+        `✓ Restored backup ${label} · ${revisionText(updated?.revision)} · ${formatSyncStamp()}`,
+        'ok'
+      );
+    } finally {
+      state.isRestoring = false;
     }
-    saveData({ skipAutoSync: true });
-    render();
-    refreshSettingsControls();
-    setSyncStatus(
-      `✓ Restored backup ${label} · ${revisionText(updated?.revision)} · ${formatSyncStamp()}`,
-      'ok'
-    );
   }
 
   function disarmRestore() {

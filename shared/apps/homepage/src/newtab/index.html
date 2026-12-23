@@ -60,7 +60,7 @@
       <div class="links-grid" id="selected-grid"></div>
 
       <!-- Group Tabs (below icons) -->
-      <nav id="group-tabs"></nav>
+      <nav id="group-tabs" aria-label="Groups"></nav>
     </div>
 
     <!-- Floating Action Buttons -->
@@ -103,7 +103,13 @@
         <div id="modal-body-link">
           <label
             >URL
-            <input type="url" id="input-url" placeholder="https://example.com" autocomplete="off" />
+            <input
+              type="url"
+              id="input-url"
+              inputmode="url"
+              placeholder="https://example.com"
+              autocomplete="off"
+            />
           </label>
           <label
             >Title (automatic if empty)
@@ -139,10 +145,10 @@
           </label>
         </div>
         <div class="modal-actions">
-          <button id="modal-pin" class="secondary-btn hidden">Pin</button>
-          <button id="modal-delete" class="danger-btn hidden">Delete</button>
-          <button id="modal-cancel">Cancel</button>
-          <button id="modal-save">Save</button>
+          <button id="modal-pin" type="button" class="secondary-btn hidden">Pin</button>
+          <button id="modal-delete" type="button" class="danger-btn hidden">Delete</button>
+          <button id="modal-cancel" type="button">Cancel</button>
+          <button id="modal-save" type="button">Save</button>
         </div>
       </div>
     </div>

@@ -1,5 +1,6 @@
 export function bindEditModeActivation({ enterEditMode, exitEditMode, isEditMode, isTouchDevice }) {
   let longPressTimer = null;
+  let clearConsumedTimer = null;
   let longPressStartX = 0;
   let longPressStartY = 0;
   let longPressTarget = null;
@@ -15,18 +16,28 @@ export function bindEditModeActivation({ enterEditMode, exitEditMode, isEditMode
     );
   }
 
+  function isInteractiveControl(target) {
+    return !!target?.closest?.('.link-item, a[href], #group-tabs .tab, button, .undo-bar');
+  }
+
+  function scheduleClearConsumed(delay = 450) {
+    clearTimeout(clearConsumedTimer);
+    clearConsumedTimer = setTimeout(() => {
+      clearConsumedTimer = null;
+      longPressConsumed = false;
+    }, delay);
+  }
+
   function triggerLongPressTarget() {
     const linkEl = longPressTarget?.closest('.link-item');
     const groupEl = longPressTarget?.closest('.group-context-target');
     const mainEl = longPressTarget?.closest('#main-container');
     if (!linkEl && !groupEl && !mainEl) return;
 
+    clearTimeout(clearConsumedTimer);
+    clearConsumedTimer = null;
     longPressConsumed = true;
-    if (isEditMode()) {
-      return; // Disable exiting via long press
-    } else {
-      enterEditMode();
-    }
+    if (!isEditMode()) enterEditMode();
   }
 
   function startLongPress(target, clientX, clientY, delay) {
@@ -60,9 +71,9 @@ export function bindEditModeActivation({ enterEditMode, exitEditMode, isEditMode
       if (!longPressConsumed) return;
       e.preventDefault();
       e.stopPropagation();
-      setTimeout(() => {
-        longPressConsumed = false;
-      }, 0);
+      clearTimeout(clearConsumedTimer);
+      clearConsumedTimer = null;
+      longPressConsumed = false;
     },
     true
   );
@@ -74,6 +85,7 @@ export function bindEditModeActivation({ enterEditMode, exitEditMode, isEditMode
       if (e.button !== 0 && e.button !== undefined) return; // Only left click
       if (
         !canStartLongPress(e.target) ||
+        isInteractiveControl(e.target) ||
         /** @type {any} */ (e.target).closest('.modal-overlay')
       )
         return;
@@ -96,7 +108,10 @@ export function bindEditModeActivation({ enterEditMode, exitEditMode, isEditMode
   document.addEventListener(
     'touchstart',
     (e) => {
-      if (e.touches.length !== 1) return;
+      if (e.touches.length !== 1) {
+        cancelLongPress();
+        return;
+      }
       const touch = e.touches[0];
 
       if (isEditMode()) {
@@ -108,6 +123,7 @@ export function bindEditModeActivation({ enterEditMode, exitEditMode, isEditMode
         if (dt < 300 && dx < 15 && dy < 15) {
           if (
             canStartLongPress(e.target) &&
+            !isInteractiveControl(e.target) &&
             !/** @type {any} */ (e.target).closest('.modal-overlay')
           ) {
             exitEditMode();
@@ -119,7 +135,6 @@ export function bindEditModeActivation({ enterEditMode, exitEditMode, isEditMode
         lastTouchTime = now;
         lastTouchX = touch.clientX;
         lastTouchY = touch.clientY;
-        startLongPress(e.target, touch.clientX, touch.clientY, isTouchDevice ? 380 : 480);
         return;
       }
 
@@ -140,9 +155,7 @@ export function bindEditModeActivation({ enterEditMode, exitEditMode, isEditMode
 
   const clearLongPress = () => {
     cancelLongPress();
-    setTimeout(() => {
-      longPressConsumed = false;
-    }, 450);
+    if (longPressConsumed) scheduleClearConsumed(450);
   };
   document.addEventListener('touchend', clearLongPress, { passive: true });
   document.addEventListener('touchcancel', clearLongPress, { passive: true });
@@ -151,8 +164,7 @@ export function bindEditModeActivation({ enterEditMode, exitEditMode, isEditMode
     if (e.button !== 0) return;
     // Holding the mouse on a link or tab is how a drag (e.g. to the bookmarks bar) starts, so
     // only a press on the page background enters edit mode; touch long-press is unchanged.
-    if (/** @type {any} */ (e.target)?.closest?.('.link-item, a[href], #group-tabs .tab, button'))
-      return;
+    if (isInteractiveControl(e.target)) return;
     startLongPress(e.target, e.clientX, e.clientY, 480);
   });
 
@@ -163,5 +175,6 @@ export function bindEditModeActivation({ enterEditMode, exitEditMode, isEditMode
   document.addEventListener('mouseup', (e) => {
     if (e.button !== 0) return;
     cancelLongPress();
+    if (longPressConsumed) scheduleClearConsumed(450);
   });
 }

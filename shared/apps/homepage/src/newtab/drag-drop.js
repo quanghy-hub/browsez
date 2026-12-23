@@ -127,26 +127,30 @@ export function bindDragDrop({
 
     const grid = closest(target, '.links-grid[data-group]');
     if (!grid) return;
+    moveLinkToGroup(touchDrag.id, grid.dataset.group);
+  }
 
-    const dragged = getLinks().find((link) => link._id === touchDrag.id);
-    if (!dragged) return;
-
+  function moveLinkToGroup(draggedId, targetGroup) {
+    if (!draggedId || !targetGroup) return false;
+    const dragged = getLinks().find((link) => link._id === draggedId);
+    if (!dragged) return false;
     const sourceGroup = dragged.parent;
-    const targetGroup = grid.dataset.group;
-    const targetLinks = getLinksForGroup(targetGroup).filter((link) => link._id !== touchDrag.id);
+    const targetLinks = getLinksForGroup(targetGroup).filter((link) => link._id !== draggedId);
     // Moving across groups must bump updatedAt so the last-write-wins merge keeps the move.
-    if (targetGroup && targetGroup !== sourceGroup) dragged.updatedAt = Date.now();
+    if (targetGroup !== sourceGroup) dragged.updatedAt = Date.now();
     dragged.parent = targetGroup;
     dragged.order = targetLinks.length;
     normalizeGroupOrders(sourceGroup, targetGroup);
     saveData();
     render();
+    return true;
   }
 
   document.addEventListener(
     'touchstart',
     (e) => {
       if (!isEditMode() || e.touches.length !== 1) return;
+      if (closest(e.target, '.link-edit-badge')) return;
 
       const candidate = getTouchDragCandidate(e.target);
       if (!candidate) return;
@@ -167,7 +171,13 @@ export function bindDragDrop({
   document.addEventListener(
     'touchmove',
     (e) => {
-      if (!touchDrag || e.touches.length !== 1) return;
+      if (!touchDrag) return;
+      if (e.touches.length !== 1) {
+        touchDrag.el.classList.remove(touchDrag.startClass);
+        clearDragOver();
+        touchDrag = null;
+        return;
+      }
 
       const touch = e.touches[0];
       touchDrag.lastX = touch.clientX;
@@ -228,6 +238,7 @@ export function bindDragDrop({
       e.preventDefault();
       return;
     }
+    if (!e.dataTransfer) return;
 
     // Pinned group headers
     const header = closest(e.target, '.pinned-group-header');
@@ -328,22 +339,23 @@ export function bindDragDrop({
   });
 
   document.addEventListener('dragleave', (e) => {
+    const related = e.relatedTarget;
     const header = closest(e.target, '.pinned-group-header');
     if (header) {
-      header.classList.remove('drag-over');
+      if (!related || !header.contains?.(related)) header.classList.remove('drag-over');
       return;
     }
     const tab = closest(e.target, '#group-tabs .tab');
     if (tab) {
-      tab.classList.remove('drag-over');
+      if (!related || !tab.contains?.(related)) tab.classList.remove('drag-over');
       return;
     }
     const item = closest(e.target, '.link-item');
-    item?.classList.remove('drag-over');
+    if (item && (!related || !item.contains?.(related))) item.classList.remove('drag-over');
   });
 
   document.addEventListener('drop', (e) => {
-    if (!isEditMode()) return;
+    if (!isEditMode() || !e.dataTransfer) return;
 
     // Handle dropped pinned group header
     const header = closest(e.target, '.pinned-group-header');
@@ -390,19 +402,8 @@ export function bindDragDrop({
       return;
     }
 
-    if (grid && e.target === grid && grid.dataset.group) {
-      const dragged = getLinks().find((l) => l._id === draggedId);
-      if (!dragged) return;
-      const sourceGroup = dragged.parent;
-      const targetGroup = grid.dataset.group;
-      const targetLinks = getLinksForGroup(targetGroup).filter((l) => l._id !== draggedId);
-      // Moving across groups must bump updatedAt so the last-write-wins merge keeps the move.
-      if (targetGroup && targetGroup !== sourceGroup) dragged.updatedAt = Date.now();
-      dragged.parent = targetGroup;
-      dragged.order = targetLinks.length;
-      normalizeGroupOrders(sourceGroup, targetGroup);
-      saveData();
-      render();
+    if (grid && grid.dataset.group) {
+      moveLinkToGroup(draggedId, grid.dataset.group);
     }
   });
 }

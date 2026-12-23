@@ -14,6 +14,7 @@
  * keeps owning light/dark.
  */
 :root {
+  color-scheme: dark;
   --app-surface: #0d1117;
   --app-surface-raised: #161b22;
   --app-surface-hover: rgba(255, 255, 255, 0.08);
@@ -21,7 +22,7 @@
   --app-border-strong: #484f58;
   --app-text: #e6edf3;
   --app-text-muted: #8b949e;
-  --app-text-faint: #6e7681;
+  --app-text-faint: #8b949e;
   --app-accent: #58a6ff;
   --app-accent-strong: #1f6feb;
   --app-success: #3fb950;
@@ -357,7 +358,7 @@ body.edit-mode .pinned-group-header {
   align-items: center;
   justify-content: center;
   border-radius: 50%;
-  background: rgba(248, 81, 73, 0.88);
+  background: #c93c37;
   color: #fff;
   font-size: 11px;
   font-weight: 700;

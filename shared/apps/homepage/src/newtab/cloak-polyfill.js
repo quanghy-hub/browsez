@@ -30,15 +30,19 @@
   if (!/Android/i.test(ua) && !('CloakJavaScriptBridge' in window)) return;
 
   const stub = () => {};
-  const PATCHED = '__cloakPatched';
+  const patchedSet = new WeakSet();
+  const emptyBridge = new Proxy(
+    {},
+    {
+      get() {
+        return stub;
+      }
+    }
+  );
 
   function ensureBridge(obj) {
     if (!obj || typeof obj !== 'object') return obj;
-    try {
-      if (obj[PATCHED]) return obj;
-    } catch {
-      // ignore
-    }
+    if (patchedSet.has(obj)) return obj;
     try {
       if (typeof obj.setMediaContentSettingsAllowed !== 'function') {
         obj.setMediaContentSettingsAllowed = stub;
@@ -49,7 +53,6 @@
     try {
       const proxied = new Proxy(obj, {
         get(target, prop, receiver) {
-          if (prop === PATCHED) return true;
           const val = Reflect.get(target, prop, receiver);
           if (typeof val === 'function') return val.bind(target);
           if (prop in target) return val;
@@ -57,37 +60,16 @@
           return val;
         }
       });
-      try {
-        proxied[PATCHED] = true;
-      } catch {
-        // ignore
-      }
+      patchedSet.add(proxied);
+      patchedSet.add(obj);
       return proxied;
     } catch {
-      try {
-        obj[PATCHED] = true;
-      } catch {
-        // ignore
-      }
+      patchedSet.add(obj);
       return obj;
     }
   }
 
-  let stored = null;
-  const existing = window.CloakJavaScriptBridge;
-  if (existing) {
-    stored = ensureBridge(existing);
-  } else {
-    stored = new Proxy(
-      {},
-      {
-        get(_target, prop) {
-          if (prop === PATCHED) return true;
-          return stub;
-        }
-      }
-    );
-  }
+  let stored = window.CloakJavaScriptBridge ? ensureBridge(window.CloakJavaScriptBridge) : emptyBridge;
 
   try {
     Object.defineProperty(window, 'CloakJavaScriptBridge', {
@@ -97,7 +79,7 @@
         return stored;
       },
       set(val) {
-        stored = ensureBridge(val) || val;
+        stored = val ? ensureBridge(val) || val : emptyBridge;
       }
     });
   } catch {
@@ -116,7 +98,12 @@
   );
 
   window.addEventListener('unhandledrejection', (e) => {
-    const msg = String((e.reason && e.reason.message) || e.reason || '');
+    let msg;
+    try {
+      msg = String((e.reason && e.reason.message) || e.reason || '');
+    } catch {
+      msg = '';
+    }
     if (msg.includes('CloakJavaScriptBridge') || msg.includes('setMediaContentSettingsAllowed')) {
       if (typeof e.preventDefault === 'function') e.preventDefault();
     }
