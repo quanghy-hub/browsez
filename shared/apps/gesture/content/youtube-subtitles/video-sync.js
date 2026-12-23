@@ -12,6 +12,7 @@
             let maxWaitTimer = 0;
             let pollTimer = 0;
             const PLAYER_POLL_MS = 300;
+            const PLAYER_CONNECTED_POLL_MS = 1500;
             const OBSERVE_OPTIONS = {
                 childList: true,
                 subtree: true,
@@ -51,8 +52,18 @@
                     mutationObserver.observe(target, OBSERVE_OPTIONS);
                 }
             };
+            const schedulePoll = () => {
+                stopPolling();
+                if (!mutationObserver) return;
+                const delay = target?.isConnected ? PLAYER_CONNECTED_POLL_MS : PLAYER_POLL_MS;
+                pollTimer = window.setTimeout(() => {
+                    pollTimer = 0;
+                    bindToCurrentPlayer();
+                    schedulePoll();
+                }, delay);
+            };
             const stopPolling = () => {
-                window.clearInterval(pollTimer);
+                window.clearTimeout(pollTimer);
                 pollTimer = 0;
             };
             return {
@@ -63,10 +74,9 @@
                     mutationObserver = new MutationObserver(scheduleOnChange);
                     // Chỉ observe khi player thật sự tồn tại (không fallback cả
                     // document.body); chưa có thì poll nhẹ chờ player xuất hiện,
-                    // và poll cũng bắt nhịp khi player bị thay thế (target cũ
-                    // disconnected hoặc một node mới là first match).
+                    // và giãn nhịp poll khi player đã gắn để giảm chi phí CPU.
                     bindToCurrentPlayer();
-                    pollTimer = window.setInterval(bindToCurrentPlayer, PLAYER_POLL_MS);
+                    schedulePoll();
                 },
                 stop() {
                     stopPolling();

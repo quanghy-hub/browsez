@@ -118,8 +118,9 @@
         removeShortcutListener = interactions.bindKeyboardShortcut();
         window.addEventListener('resize', queueSyncTrigger);
         window.addEventListener('scroll', queueSyncTrigger, true);
-        // Video có kích thước/khung hình muộn (lazy, autoplay) không tạo mutation: đồng bộ khi nó có metadata hoặc phát.
+        // Video có kích thước/khung hình muộn (lazy, autoplay) không tạo mutation: đồng bộ khi nó có metadata, dữ liệu frame hoặc phát.
         document.addEventListener('loadedmetadata', queueSyncTrigger, true);
+        document.addEventListener('loadeddata', queueSyncTrigger, true);
         document.addEventListener('play', queueSyncTrigger, true);
 
         const onDomContentLoaded = () => {
@@ -153,10 +154,12 @@
                 stopObserver();
                 removeShortcutListener();
                 captureRegion.cancelRegionMode();
-                screenRecorder.stopScreenRecording();
+                if (typeof screenRecorder.forceStopScreenRecording === 'function') screenRecorder.forceStopScreenRecording();
+                else screenRecorder.stopScreenRecording();
                 window.removeEventListener('resize', queueSyncTrigger);
                 window.removeEventListener('scroll', queueSyncTrigger, true);
                 document.removeEventListener('loadedmetadata', queueSyncTrigger, true);
+                document.removeEventListener('loadeddata', queueSyncTrigger, true);
                 document.removeEventListener('play', queueSyncTrigger, true);
                 window.clearTimeout(syncTimer);
                 trigger.destroy();

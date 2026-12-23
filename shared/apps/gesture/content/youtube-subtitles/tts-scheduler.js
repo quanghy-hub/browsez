@@ -132,7 +132,11 @@
             stopSpeaking();
             lastIndex = -1;
         };
-        const onPause = () => speaker.pause();
+        const onPause = () => {
+            globalThis.clearInterval(timer);
+            timer = 0;
+            speaker.pause();
+        };
         const onPlay = () => {
             if (video && !timer && state.enabled) {
                 lastIndex = -1;

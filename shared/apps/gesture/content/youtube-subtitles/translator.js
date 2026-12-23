@@ -135,14 +135,16 @@
                                 fallbackReason: result?.fallbackReason || '',
                                 ts: Date.now()
                             });
-                            offlineActive = result?.provider === 'bergamot-offline';
+                            if (!signal?.aborted) {
+                                offlineActive = result?.provider === 'bergamot-offline';
+                            }
                             return { text: translated, error: '' };
                         }
-                        offlineActive = false;
+                        if (!signal?.aborted) offlineActive = false;
                         return { text: '', error: result?.error || 'Lỗi dịch tạm thời, thử lại sau.' };
                     } catch (error) {
                         if (isStale()) return { text: '', error: '' };
-                        offlineActive = false;
+                        if (!signal?.aborted) offlineActive = false;
                         return { text: '', error: String(error?.message || 'Lỗi dịch tạm thời, thử lại sau.') };
                     } finally {
                         requestPending.delete(cacheKey);

@@ -208,6 +208,9 @@
                 else syncTts();
                 return true;
             }
+            if (state.enabled && (!state.video || state.video.isConnected === false)) {
+                stopTranslationMode();
+            }
             if (!state.enabled && !startEngine()) {
                 return false;
             }

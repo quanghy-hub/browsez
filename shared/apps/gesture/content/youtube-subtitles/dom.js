@@ -391,7 +391,7 @@
                 }
             }
         },
-        applySettingsStyles(settings) {
+        applySettingsStyles(settings, options) {
             // Gọi mỗi lần có câu mới: chỉ ghi biến CSS lên <html> khi giá trị thật sự đổi.
             const varsKey = [settings.fontSize, settings.translatedFontSize, settings.originalColor, settings.translatedColor].join('|');
             if (varsKey !== appliedVarsKey) {
@@ -402,5 +402,7 @@
                 style.setProperty('--ext-yt-original-color', settings.originalColor);
                 style.setProperty('--ext-yt-translated-color', settings.translatedColor);
             }
-            youtubeSubtitles.dom.repositionContainer(settings);
+            if (!options?.skipReposition) {
+                youtubeSubtitles.dom.repositionContainer(settings);
+            }
         },

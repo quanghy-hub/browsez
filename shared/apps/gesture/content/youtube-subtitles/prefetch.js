@@ -136,15 +136,19 @@
                 })
                 .sort((a, b) => Number(a.startTime) - Number(b.startTime));
             const texts = upcoming.map((cue) => normalizeCueText(cue.text));
-            const displayChunks = youtubeSubtitles.captionSource.enumerateDisplayChunks(texts);
+            const chunkEntries =
+                typeof youtubeSubtitles.captionSource.enumerateDisplayChunkEntries === 'function'
+                    ? youtubeSubtitles.captionSource.enumerateDisplayChunkEntries(texts)
+                    : youtubeSubtitles.captionSource.enumerateDisplayChunks(texts).map((text, index) => ({ text, sourceIndex: index }));
             const candidates = [];
             const seenKeys = new Set();
-            displayChunks.forEach((key, index) => {
+            chunkEntries.forEach((entry) => {
+                const key = entry?.text;
                 if (!key || seenKeys.has(key)) {
                     return;
                 }
                 seenKeys.add(key);
-                candidates.push({ key, startTime: Number(upcoming[index]?.startTime) || fromTime });
+                candidates.push({ key, startTime: Number(upcoming[entry.sourceIndex]?.startTime) || fromTime });
             });
             candidates.sort((a, b) => a.startTime - b.startTime);
             return candidates;
@@ -170,26 +174,20 @@
                 }
                 activeCount += 1;
                 const myGeneration = generation;
-                // Timeout chỉ kết thúc phía "chờ kết quả": abort signal được truyền qua settings
-                // (và arg thứ 3) cho translator nếu seam nhận; translator thật hiện chưa nhận
-                // (translator.js:75 chỉ có (text, settings)) nên slot chỉ nhả khi promise gốc
-                // settle — request treo không tích lũy vượt PREFETCH_MAX_CONCURRENT.
-                const controller = typeof AbortController === 'function' ? new AbortController() : null;
+                // Timeout chỉ kết thúc phía "chờ kết quả" ở prefetch: KHÔNG truyền AbortSignal vào
+                // promise dịch dùng chung trong translator.pending để tránh làm huỷ live render đang
+                // coalesce vào cùng câu.
                 let timer = 0;
                 const timeoutMs = finiteSetting(youtubeSubtitles.PREFETCH_TRANSLATE_TIMEOUT_MS, 15000);
                 const timeout = new Promise((resolve) => {
                     timer =
                         typeof globalThis.setTimeout === 'function'
                             ? globalThis.setTimeout(() => {
-                                  controller?.abort();
                                   resolve({ text: '', error: 'prefetch translate timeout' });
                               }, timeoutMs)
                             : 0;
                 });
-                const signalOption = controller ? { signal: controller.signal } : undefined;
-                const underlying = Promise.resolve().then(() =>
-                    translator.translateCaption(item.key, { ...settings(), ...signalOption }, signalOption)
-                );
+                const underlying = Promise.resolve().then(() => translator.translateCaption(item.key, { ...settings() }));
                 const clearTimer = () => {
                     if (timer && typeof globalThis.clearTimeout === 'function') globalThis.clearTimeout(timer);
                 };

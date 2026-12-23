@@ -76,15 +76,22 @@
             '.gesture-screen-record-control'
         ].join(', ');
 
-        // visibility (không phải display) để không reflow trang trước khi chụp; lưu giá trị inline
-        // cũ để khôi phục đúng như trước.
+        // visibility (không phải display) để không reflow trang trước khi chụp; ref-count qua WeakMap
+        // để hai lần downloadRegion chồng nhau không ghi đè visibility gốc thành 'hidden' mãi mãi.
+        const hiddenFloatingCounts = new WeakMap();
         const hideOtherFloatingUi = () => {
             const hidden = [];
             try {
                 document.querySelectorAll?.(FLOATING_UI_SELECTOR)?.forEach((element) => {
                     if (!element?.style) return;
-                    hidden.push([element, element.style.visibility]);
-                    element.style.visibility = 'hidden';
+                    const entry = hiddenFloatingCounts.get(element);
+                    if (entry) {
+                        entry.count += 1;
+                    } else {
+                        hiddenFloatingCounts.set(element, { count: 1, original: element.style.visibility || '' });
+                        element.style.visibility = 'hidden';
+                    }
+                    hidden.push(element);
                 });
             } catch {
                 // Fake/minimal DOM without selector support: the own-trigger suspension still applies.
@@ -93,8 +100,14 @@
         };
 
         const restoreFloatingUi = (hidden = []) => {
-            hidden.forEach(([element, visibility]) => {
-                if (element?.style) element.style.visibility = visibility || '';
+            hidden.forEach((element) => {
+                const entry = hiddenFloatingCounts.get(element);
+                if (!entry) return;
+                entry.count -= 1;
+                if (entry.count <= 0) {
+                    hiddenFloatingCounts.delete(element);
+                    if (element?.style) element.style.visibility = entry.original;
+                }
             });
         };
 
@@ -198,20 +211,44 @@
 
                 if (isStale()) return;
                 canvasContext.drawImage(image, sx, sy, sw, sh, 0, 0, sw, sh);
-                const url = canvas.toDataURL('image/png');
-                const filename = buildFilename();
-
-                if (isStale()) return;
-                try {
-                    const downloadResponse = await ext.shared.tabActions.downloadDataUrl(url, filename);
-                    if (downloadResponse?.ok) {
+                const url = await new Promise((resolve, reject) => {
+                    if (typeof canvas.toBlob === 'function') {
+                        canvas.toBlob((blob) => {
+                            if (blob) resolve(URL.createObjectURL(blob));
+                            else {
+                                try {
+                                    resolve(canvas.toDataURL('image/png'));
+                                } catch (error) {
+                                    reject(error);
+                                }
+                            }
+                        }, 'image/png');
                         return;
                     }
-                } catch {
-                    // Fall through to anchor download below.
+                    resolve(canvas.toDataURL('image/png'));
+                });
+                const isObjectUrl = typeof url === 'string' && url.startsWith('blob:');
+                const filename = buildFilename();
+
+                if (isStale()) {
+                    if (isObjectUrl) URL.revokeObjectURL(url);
+                    return;
+                }
+                if (!isObjectUrl) {
+                    try {
+                        const downloadResponse = await ext.shared.tabActions.downloadDataUrl(url, filename);
+                        if (downloadResponse?.ok) {
+                            return;
+                        }
+                    } catch {
+                        // Fall through to anchor download below.
+                    }
                 }
 
                 fallbackDownload(url, filename);
+                if (isObjectUrl) {
+                    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+                }
             } finally {
                 restoreFloatingUi(hiddenFloatingUi);
                 ctx.restoreFloatingOverlays?.();
@@ -275,7 +312,11 @@
             regionStart = { x: event.clientX, y: event.clientY };
             regionHint?.remove();
             regionHint = null;
-            regionOverlay?.setPointerCapture?.(event.pointerId);
+            try {
+                regionOverlay?.setPointerCapture?.(event.pointerId);
+            } catch {
+                // Pointer may already be released or synthetic event lacks an active pointer.
+            }
             updateRegionBox({ left: event.clientX, top: event.clientY, width: 0, height: 0 });
         };
 

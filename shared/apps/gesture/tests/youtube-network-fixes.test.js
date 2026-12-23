@@ -170,7 +170,7 @@ module.exports = async ({ runTest, assert }) => {
         assert.equal(signals[0].aborted, true, 'invalidation aborts the in-flight candidate fetch');
     });
 
-    await runTest('network-fixes: prefetch timeout abort + giữ slot tới khi underlying settle (không vượt MAX_CONCURRENT)', async () => {
+    await runTest('network-fixes: prefetch timeout không truyền AbortSignal vào translator dùng chung + giữ slot tới khi settle', async () => {
         const env = createSandbox();
         const { ns } = env;
         ns.PREFETCH_TRANSLATE_TIMEOUT_MS = 20;
@@ -183,7 +183,6 @@ module.exports = async ({ runTest, assert }) => {
         const signals = [];
         const translator = {
             hasCached: () => false,
-            // Ignores the abort signal, like the real translator (no signal seam): slot must be held.
             translateCaption(key, settings, extra) {
                 calls.push(key);
                 signals.push(settings?.signal || extra?.signal || null);
@@ -194,9 +193,8 @@ module.exports = async ({ runTest, assert }) => {
         ns.createPrefetcher({ state, settings: () => ({}), translator }).pump({ force: true });
         await flush();
         assert.deepEqual([...calls], ['hung cue alpha']);
-        assert.ok(signals[0], 'an AbortSignal is passed to the translator');
+        assert.equal(signals[0], null, 'prefetch must not pass timeout AbortSignal into shared translator pending promise');
         await sleep(60); // past the 20ms timeout
-        assert.equal(signals[0].aborted, true, 'timeout aborts the signal');
         await flush();
         assert.deepEqual([...calls], ['hung cue alpha'], 'slot held until underlying settles: no second request past the cap');
     });

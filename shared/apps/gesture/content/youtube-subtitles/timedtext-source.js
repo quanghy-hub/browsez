@@ -369,18 +369,24 @@
         }
     };
 
-    // Track player đang hiện đã bằng ngôn ngữ đích thì thử các track gốc; không có track nào có cue thì giữ track đang hiện.
+    // Track player đang hiện đã bằng ngôn ngữ đích thì thử bỏ tlang (nếu track gốc khác ngôn ngữ đích) rồi mới tới các track gốc; không có track nào có cue thì giữ track đang hiện.
     const loadCues = async (track, url, signal) => {
         const shown = baseLang(track.tlang || track.lang);
         if (avoidLanguage && shown === avoidLanguage) {
+            const candidates = [];
+            if (track.tlang && baseLang(track.lang) && baseLang(track.lang) !== avoidLanguage) {
+                candidates.push({ lang: track.lang, kind: track.kind });
+            }
             for (const candidate of ORIGINAL_TRACK_CANDIDATES) {
+                if (candidate.lang !== avoidLanguage) candidates.push(candidate);
+            }
+            for (const candidate of candidates) {
                 if (signal?.aborted) throw new Error('timedtext load aborted');
-                if (candidate.lang === avoidLanguage) continue;
                 const candidateUrl = toTrackUrl(track.url, candidate);
                 if (!candidateUrl) continue;
                 try {
                     const cues = await requestCues(candidateUrl, { timeoutMs: CANDIDATE_FETCH_TIMEOUT_MS, signal });
-                    if (cues.length) return { cues, trackKey: [candidate.lang, candidate.kind, ''].join('|') };
+                    if (cues.length) return { cues, trackKey: [candidate.lang, candidate.kind || '', ''].join('|') };
                 } catch (error) {
                     if (signal?.aborted) throw error;
                     console.warn('[gesture-timedtext] original-track candidate failed:', error);

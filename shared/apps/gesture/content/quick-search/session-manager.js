@@ -109,6 +109,9 @@
             window.clearTimeout(timers.hide);
             bubbleManager.hideImageBubble();
             state.imageSession = null;
+            if (state.hoverImage && !state.hoverImage.isConnected) {
+                state.hoverImage = null;
+            }
         };
 
         const hideAllBubbles = () => {
@@ -164,7 +167,9 @@
             ) {
                 return;
             }
-            state.textSession = { text: snapshot.text, key: snapshot.key, x: snapshot.x, y: snapshot.y };
+            const selection = window.getSelection?.();
+            const anchorNode = selection?.anchorNode || null;
+            state.textSession = { text: snapshot.text, key: snapshot.key, x: snapshot.x, y: snapshot.y, anchorNode };
             actionMenu.showTextActions(state.textSession);
         };
 
@@ -212,6 +217,7 @@
             }
             const session = state.imageSession;
             if (!session?.image?.isConnected) {
+                state.hoverImage = null;
                 hideImageBubble();
                 return;
             }
@@ -255,7 +261,8 @@
         };
 
         const scheduleSelectionEvaluationSoon = (delay = 80) => {
-            scheduleSelectionEvaluation(IS_ANDROID ? 0 : delay);
+            // Keep a short debounce on Android so dragging selection handles does not thrash the bubble.
+            scheduleSelectionEvaluation(IS_ANDROID ? Math.max(150, delay) : delay);
         };
 
         const evaluateImageCandidate = (image, event = null) => {

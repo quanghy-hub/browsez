@@ -10,11 +10,22 @@
         const NAVIGATION_RETRY_MAX_DELAY_MS = 5000;
         let controlButtonsMounted = false;
 
+        const readUrlVideoId = () => {
+            try {
+                return (
+                    new URL(globalThis.location?.href || 'https://www.youtube.com/', 'https://www.youtube.com/').searchParams.get('v') || ''
+                ).trim();
+            } catch {
+                return '';
+            }
+        };
+
         const bindPageEvents = () => {
             if (state.pageEventsBound) {
                 return;
             }
             state.pageEventsBound = true;
+            let trackedVideoId = readUrlVideoId();
             // Khung bám player phải đi theo khi trang cuộn/đổi cỡ; khung đã ghim thì chỉ kéo về trong màn hình.
             let repositionFrame = 0;
             const followPlayer = () => {
@@ -124,10 +135,18 @@
             };
 
             const onNavigateFinish = () => {
+                const currentVideoId = readUrlVideoId();
+                const previousVideoId =
+                    trackedVideoId || state.video?.dataset?.videoId || state.video?.getAttribute?.('data-video-id') || '';
+                trackedVideoId = currentVideoId;
                 const shouldResume = state.enabled || settings()?.enabled || settings()?.ttsEnabled;
                 stopTranslationMode();
                 youtubeSubtitles.translator.clearCache();
-                youtubeSubtitles.timedtextSource?.clearCache?.();
+                if (previousVideoId) {
+                    youtubeSubtitles.timedtextSource?.clearCache?.(previousVideoId);
+                } else if (!currentVideoId) {
+                    youtubeSubtitles.timedtextSource?.clearCache?.();
+                }
                 scheduleNavigationResume(shouldResume);
             };
 

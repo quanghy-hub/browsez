@@ -141,11 +141,17 @@
             }
         });
         // user-select:none on the page blocks selection (and copy/cut of it), not the context menu.
+        // Track CSS-only hits separately so Ctrl+C/X/A in SPA editors aren't swallowed via stopImmediatePropagation.
         if (isSelectionBlockedByCss(document.body) || isSelectionBlockedByCss(document.documentElement)) {
-            CSS_BLOCKED_TYPES.forEach((type) => blocked.add(type));
+            CSS_BLOCKED_TYPES.forEach((type) => {
+                if (!blocked.has(type)) blocked.cssOnly = (blocked.cssOnly || new Set()).add(type);
+                blocked.add(type);
+            });
         }
         detectionCache = blocked;
-        return new Set(blocked);
+        const copy = new Set(blocked);
+        if (blocked.cssOnly) copy.cssOnly = new Set(blocked.cssOnly);
+        return copy;
     };
 
     unblockCopy.createController = ({ getConfig }) => {
@@ -224,6 +230,8 @@
             event.stopImmediatePropagation();
         };
 
+        const APP_EDITOR_SELECTOR = '[role="textbox"], [role="combobox"], [role="searchbox"], [role="application"], .monaco-editor, .CodeMirror, .cm-editor';
+
         // Ctrl+C/X/A are only swallowed when the page blocks the matching copy/cut/selection event,
         // because keyboard-driven copy blockers cancel the shortcut before any copy event fires.
         const unblockCopyShortcut = (event) => {
@@ -232,10 +240,16 @@
             const type = SHORTCUT_TYPES.get(String(event.key || '').toLowerCase());
             if (!type) return;
             if (!isUserEvent(event) || isEditableEvent(event)) return;
+            const targetEl = event.target instanceof Element ? event.target : null;
+            if (targetEl?.closest?.(APP_EDITOR_SELECTOR)) return;
             if (type === 'selectstart') shortcutSelectionBefore = selectionSnapshot();
-            if (!blockedTypes.has(type) && detectCopyProtection().has(type)) activate([type]);
+            const detected = detectCopyProtection();
+            if (!blockedTypes.has(type) && detected.has(type)) activate([type]);
             if (!shouldAllow(event, type)) return;
             clearBlockingHandlers(event.target, [type], false);
+            // If only CSS user-select:none triggered (no explicit JS/inline handler or learned block),
+            // let SPA shortcut handlers (Figma, Linear, custom grids) receive the keystroke normally.
+            if (detected.cssOnly?.has(type) && !learnedTypes.has(type)) return;
             event.stopImmediatePropagation();
         };
 
@@ -337,7 +351,7 @@
         const detectClipboard = (event) => {
             if (!event.defaultPrevented || blockedTypes.has(event.type) || !canDetect(event) || isEditableEvent(event)) return;
             // Pages that cancel and supply their own clipboard data (Docs, "read more" appenders) are left alone.
-            if ((event.clipboardData?.getData?.('text/plain') || '') !== '') return;
+            if (event.clipboardData?.types?.length > 0 || (event.clipboardData?.getData?.('text/plain') || '') !== '') return;
             copyUnblocked();
         };
 
@@ -409,7 +423,7 @@
                           ? [...cursor.classList.names].join(' ')
                           : '';
                 const id = cursor.id || '';
-                if (/menu|popover/i.test(`${classText} ${id}`)) return true;
+                if (/(?:^|[-_\s])(context-?menu|popup-?menu|dropdown-?menu|popover)(?:$|[-_\s])/i.test(`${classText} ${id}`)) return true;
             }
             return false;
         };

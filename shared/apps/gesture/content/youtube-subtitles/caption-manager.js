@@ -99,10 +99,14 @@
         const detectSeekDrift = (video) => {
             const currentTime = Number(video.currentTime) || 0;
             const nowMs = Date.now();
+            if (video.paused) {
+                state.lastSyncMediaTime = currentTime;
+                state.lastSyncWallTime = null;
+                return;
+            }
             if (
                 Number.isFinite(state.lastSyncMediaTime) &&
                 Number.isFinite(state.lastSyncWallTime) &&
-                !video.paused &&
                 state.consumedWordCount > 0
             ) {
                 const wallDeltaSeconds = (nowMs - state.lastSyncWallTime) / 1000;
@@ -189,7 +193,7 @@
             // Câu gốc hiện NGAY để bám sát lời nói.
             originalNode.textContent = chunk;
             originalNode.style.display = settings().showOriginal ? '' : 'none';
-            dom().applySettingsStyles(settings());
+            dom().applySettingsStyles(settings(), { skipReposition: true });
             dom().setPlayerTranslating(true);
             state.lastRenderedSource = chunk;
 
@@ -212,11 +216,12 @@
                 clearSubtitles();
                 return;
             }
-            const video = state.video || getCurrentVideo();
+            const video = state.video?.isConnected ? state.video : getCurrentVideo();
             if (!video) {
                 clearSubtitles();
                 return;
             }
+            if (state.video !== video) state.video = video;
             // Một lần trích DOM duy nhất mỗi lượt render: dùng luôn làm tín hiệu native-caption bật
             // (mobile) và tái dùng cho getLiveSource thay vì quét DOM hai lần.
             let domText = '';
@@ -238,10 +243,11 @@
 
             let source;
             let chunk = '';
-            let hasTrack = false;
+            let hasTrack;
             const transcript = getTranscriptSource(video);
             if (transcript) {
                 syncSourceIdentity(transcript.key);
+                hasTrack = !!activeTrack || !!transcript;
                 // Transcript: hiện nguyên cue, không chia chunk (không bao giờ mất chữ).
                 source = transcript.text;
                 if (source && source !== state.lastSource) {

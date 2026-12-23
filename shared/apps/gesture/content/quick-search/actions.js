@@ -239,10 +239,14 @@
                         throw new Error(`Image request failed: ${response.status}`);
                     }
                     const blob = await response.blob();
+                    const blobType = String(blob.type || '').toLowerCase().split(';')[0].trim();
+                    if (!blobType.startsWith('image/') || blobType === 'image/svg+xml' || blob.size <= 0 || blob.size > 25 * 1024 * 1024) {
+                        throw new Error('Unsupported image blob');
+                    }
                     const objectUrl = URL.createObjectURL(blob);
                     const a = document.createElement('a');
                     a.href = objectUrl;
-                    a.download = `${filenameBase}.${quickSearch.resolveImageExtension({ mime: blob.type, url })}`;
+                    a.download = `${filenameBase}.${quickSearch.resolveImageExtension({ mime: blobType, url })}`;
                     a.rel = 'noopener';
                     a.click();
                     window.setTimeout(() => URL.revokeObjectURL(objectUrl), 10_000);
@@ -252,8 +256,8 @@
                     // Rơi xuống phương án cuối cùng.
                 }
 
-                await openSearchTab(url);
-                toast('Không tải được, đã mở ảnh trong tab mới', 1500);
+                const opened = await openSearchTab(url);
+                toast(opened?.ok ? 'Không tải được, đã mở ảnh trong tab mới' : 'Không tải được và không mở được tab mới', 1500);
             },
             async translateSelectedText(session) {
                 const { translate, translateDetailed } = ext.shared.translateCore;
@@ -267,7 +271,9 @@
                 ensureTranslateStyles();
 
                 const selection = window.getSelection();
-                const anchorNode = selection?.anchorNode;
+                const liveAnchor = selection?.anchorNode;
+                const fallbackAnchor = typeof session.anchorNode?.isConnected === 'boolean' && session.anchorNode.isConnected ? session.anchorNode : null;
+                const anchorNode = liveAnchor || fallbackAnchor;
                 const targetNode = anchorNode instanceof Element ? anchorNode : anchorNode?.parentElement;
                 if (!targetNode) {
                     return;
@@ -364,7 +370,11 @@
                     // Đánh dấu node nguồn để orphan observer của Inline Translate
                     // (nếu đang chạy) dọn box khi node gốc bị SPA remove.
                     box.__gestureSourceNode = blockNode;
-                    blockNode.insertAdjacentElement('afterend', box);
+                    if (blockNode === document.body || blockNode === document.documentElement) {
+                        (document.body || document.documentElement).appendChild(box);
+                    } else {
+                        blockNode.insertAdjacentElement('afterend', box);
+                    }
                     translateBoxes.add(box);
                     content.textContent = result;
                     // The orphan observer only runs while boxes exist; tell it about this one.
@@ -377,7 +387,7 @@
                 }
             },
             async copyText(value) {
-                await ext.shared.domUtils.copyText(value);
+                return await ext.shared.domUtils.copyText(value);
             },
             async copyImage(image, url) {
                 if (url && !isAllowedResourceUrl(url)) {

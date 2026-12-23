@@ -15,8 +15,8 @@ html.fs-active .p-body-content{display:block!important;width:100%!important;max-
 .fs-column>*{margin:0!important;width:100%!important;max-width:100%!important;overflow:hidden;box-sizing:border-box}
 .fs-wrapper *{min-width:0!important;overflow-wrap:break-word!important}
 .fs-wrapper img{display:block;max-width:100%!important}
-.fs-wrapper video,.fs-wrapper iframe{display:block;max-width:100%!important;width:auto!important}
-.fs-wrapper video{height:auto!important}
+.fs-wrapper video{display:block;max-width:100%!important;width:auto!important;height:auto!important}
+.fs-wrapper iframe{display:block;max-width:100%!important}
 .fs-wrapper pre,.fs-wrapper code{white-space:pre-wrap!important;word-break:break-all!important;overflow:auto!important}
 .fs-wrapper table,.fs-wrapper blockquote{overflow:auto!important}
 .fs-original-hidden{display:none!important}`

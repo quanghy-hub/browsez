@@ -4,16 +4,18 @@
 
     inlineTranslate.createBlockTranslationManager = (deps) => {
         const { dom, actions, getSettings } = deps;
-        const activeKeys = new Set();
+        const activeNodes = new Set();
         const controllers = new Map();
 
-        const abortTranslation = (textKey) => {
+        const abortTranslation = (node) => {
+            if (!node) return;
             try {
-                controllers.get(textKey)?.abort();
+                controllers.get(node)?.abort();
             } catch {
                 // AbortController của môi trường khác
             }
-            controllers.delete(textKey);
+            controllers.delete(node);
+            activeNodes.delete(node);
         };
 
         // Same gesture on a translated block closes its translation; otherwise the block is translated.
@@ -21,33 +23,30 @@
             // Chặn tại điểm nghẽn này thì mọi đường kích hoạt (phím tắt, vuốt, chạm 3 ngón) đều tắt theo.
             if (getSettings?.()?.enabled === false) return;
             const hit = dom.hitTestTextBlock(x, y);
-            if (!hit || !dom.hasMeaningfulText(hit.text)) {
+            if (!hit || !dom.hasMeaningfulText(hit.text) || hit.node?.isConnected === false) {
                 return;
             }
 
             const textKey = dom.getTextKey(hit.text);
             const existing = dom.findRelatedTranslationBox(hit.node, textKey);
             if (existing) {
-                // Đóng khung dịch cũng huỷ request đang chờ cho block đó. Text vừa hit-test có thể đã bị
-                // lẫn chính bản dịch (box gắn trong node) nên key huỷ phải lấy từ box lúc tạo, không tính lại.
-                abortTranslation(existing.__gestureTextKey || textKey);
+                abortTranslation(existing.__gestureSourceNode || hit.node);
                 dom.removeTranslationBox(existing);
                 return;
             }
-            if (activeKeys.has(textKey)) {
+            if (activeNodes.has(hit.node)) {
                 return;
             }
-            activeKeys.add(textKey);
+            activeNodes.add(hit.node);
 
             const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-            if (controller) controllers.set(textKey, controller);
+            if (controller) controllers.set(hit.node, controller);
 
             const box = dom.createTranslationBox({ textKey, targetNode: hit.node });
             box.__gestureTextKey = textKey;
             dom.insertTranslationBox(hit.node, box);
-            // Click đóng khung (listener trong dom.js) cũng phải huỷ, không chỉ toggle bằng gesture.
             try {
-                box.addEventListener?.('click', () => abortTranslation(textKey));
+                box.addEventListener?.('click', () => abortTranslation(hit.node));
             } catch {
                 // Box giả lập trong test có thể không có addEventListener
             }
@@ -58,15 +57,17 @@
             } catch (error) {
                 if (box.isConnected && error?.name !== 'AbortError') dom.setTranslationBoxError(box, error?.message);
             } finally {
-                activeKeys.delete(textKey);
-                if (controllers.get(textKey) === controller) controllers.delete(textKey);
+                if (controllers.get(hit.node) === controller) {
+                    activeNodes.delete(hit.node);
+                    controllers.delete(hit.node);
+                }
             }
         };
 
         return {
             toggleTranslationAtPoint,
             abortAll() {
-                for (const textKey of [...controllers.keys()]) abortTranslation(textKey);
+                for (const node of [...controllers.keys()]) abortTranslation(node);
             }
         };
     };

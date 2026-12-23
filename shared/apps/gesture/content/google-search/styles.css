@@ -34,6 +34,8 @@
 .gesture-google-search-panel {
     position: fixed;
     z-index: 2147483645;
+    max-height: calc(100vh - 16px);
+    overflow-y: auto;
     padding: var(--space-4, 10px);
     border-radius: 12px;
     background: #1a1a1a;

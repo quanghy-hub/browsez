@@ -248,9 +248,15 @@
             observer = new MutationObserver((mutations) => {
                 if (applyingLayout) return;
                 if (!shouldActivate()) return;
-                const hasRelevantMutation = mutations.some((mutation) =>
-                    [...mutation.addedNodes, ...mutation.removedNodes].some((node) => canMutationAffectForumLayout(node))
-                );
+                const hasRelevantMutation = mutations.some((mutation) => {
+                    for (const node of mutation.addedNodes) {
+                        if (canMutationAffectForumLayout(node)) return true;
+                    }
+                    for (const node of mutation.removedNodes) {
+                        if (canMutationAffectForumLayout(node)) return true;
+                    }
+                    return false;
+                });
                 if (hasRelevantMutation) {
                     debouncedApply();
                 }
@@ -319,7 +325,7 @@
 
         return {
             onConfigChange(nextConfig) {
-                if (destroyed) return;
+                if (destroyed || !initialized) return;
                 const previousKey = JSON.stringify(currentConfig);
                 currentConfig = getForumConfig(nextConfig, location.host);
                 if (!isXenForoDocument()) return;

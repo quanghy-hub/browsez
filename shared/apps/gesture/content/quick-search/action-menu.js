@@ -30,8 +30,13 @@
                     onClick: () => {
                         actions
                             .copyText(session.text)
-                            .then(() => {
-                                ext.shared.toastCore.createToast('Đã chép', session.x, session.y, 1200);
+                            .then((copied) => {
+                                ext.shared.toastCore.createToast(
+                                    copied === false ? 'Không chép được' : 'Đã chép',
+                                    session.x,
+                                    session.y,
+                                    copied === false ? 1500 : 1200
+                                );
                             })
                             .catch(() => {
                                 ext.shared.toastCore.createToast('Không chép được', session.x, session.y, 1500);
@@ -73,7 +78,7 @@
                 }))
             ];
 
-            bubbleManager.ensureTextBubble().show(items, session.x, session.y, config.columns || 5);
+            bubbleManager.ensureTextBubble().show(items, session.x, session.y, config.columns || 5, { focus: false });
         };
 
         const showImageActions = (session) => {

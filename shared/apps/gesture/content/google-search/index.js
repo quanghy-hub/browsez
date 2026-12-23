@@ -103,7 +103,10 @@
         segments.forEach((segment) => {
             const eqIndex = segment.indexOf('=');
             const rawKey = eqIndex >= 0 ? segment.slice(0, eqIndex) : segment;
-            if (decodeQueryComponent(rawKey).toLowerCase() !== 'tbs') {
+            const decodedKey = decodeQueryComponent(rawKey).toLowerCase();
+            // Đổi khung thời gian phải quay về trang 1 để không bị kẹt ở offset start= cũ.
+            if (decodedKey === 'start') return;
+            if (decodedKey !== 'tbs') {
                 keptSegments.push(segment);
                 return;
             }
@@ -196,13 +199,17 @@
                     window.location.assign(buildTimeFilterUrl(window.location.href, period, amount));
                 };
 
+                const stripFiletypeOperators = (query) =>
+                    String(query || '')
+                        .replace(/"[^"]*"|((?:^|\s)-?(?:filetype|ext):\S+)/gi, (match, operator) => (operator ? ' ' : match))
+                        .replace(/\s+/g, ' ')
+                        .trim();
+
                 const applyFileFilter = (type) => {
                     const input = document.querySelector('textarea[name="q"], input[name="q"]');
                     const url = new URL(window.location.href);
-                    const currentQuery = (input?.value || url.searchParams.get('q') || '')
-                        .replace(/(?:^|\s)-?filetype:\S+/gi, ' ')
-                        .replace(/\s+/g, ' ')
-                        .trim();
+                    const currentQuery = stripFiletypeOperators(input?.value || url.searchParams.get('q') || '');
+                    url.searchParams.delete('start');
                     url.searchParams.set('q', [currentQuery, `filetype:${String(type).toLowerCase()}`].filter(Boolean).join(' '));
                     window.location.assign(url.toString());
                 };
@@ -233,6 +240,19 @@
                     }
                 };
 
+                let dragFrameId = 0;
+                const scheduleDragUpdate = () => {
+                    if (dragFrameId) return;
+                    if (typeof requestAnimationFrame === 'function') {
+                        dragFrameId = requestAnimationFrame(() => {
+                            dragFrameId = 0;
+                            updateUI();
+                        });
+                    } else {
+                        updateUI();
+                    }
+                };
+
                 const unbindDrag = floating.bindDragBehavior({
                     target: triggerRef.element,
                     getInitialPosition: () => ({ left: config.left, top: config.top }),
@@ -247,9 +267,14 @@
                         config.left = next.left;
                         config.top = next.top;
                         triggerRef.element.classList.add('is-dragging');
-                        updateUI();
+                        scheduleDragUpdate();
                     },
                     onDragEnd: () => {
+                        if (dragFrameId && typeof cancelAnimationFrame === 'function') {
+                            cancelAnimationFrame(dragFrameId);
+                            dragFrameId = 0;
+                        }
+                        updateUI();
                         triggerRef.element.classList.remove('is-dragging');
                         posStorage.save(config.left, config.top);
                     },
@@ -302,6 +327,10 @@
                     destroy() {
                         if (instanceDestroyed) return;
                         instanceDestroyed = true;
+                        if (dragFrameId && typeof cancelAnimationFrame === 'function') {
+                            cancelAnimationFrame(dragFrameId);
+                            dragFrameId = 0;
+                        }
                         unbindDrag();
                         unbindOutside();
                         document.removeEventListener('keydown', onKeydown);

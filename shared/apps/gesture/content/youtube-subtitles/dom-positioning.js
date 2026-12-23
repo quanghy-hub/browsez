@@ -51,7 +51,7 @@
             setContainerStyles(container, { left: '50%', right: 'auto', top: 'auto', bottom: '10%', transform: 'translateX(-50%)' });
             return;
         }
-        const left = Math.min(Math.max(rect.left + rect.width / 2, 0), window.innerWidth);
+        const left = Math.min(Math.max(rect.left + rect.width / 2, 16), Math.max(16, window.innerWidth - 16));
         const bottom = Math.max(8, window.innerHeight - rect.bottom) + rect.height * 0.12;
         setContainerStyles(container, {
             left: `${Math.round(left)}px`,
@@ -67,8 +67,17 @@
         // Config thiếu/hỏng từng phần không được ném lỗi ở đây: coerce sang chuỗi, thiếu thì mặc định lành.
         const rawPosition = settings?.containerPosition;
         const position = rawPosition && typeof rawPosition === 'object' ? rawPosition : {};
-        const x = position.x === undefined || position.x === null || String(position.x) === '' ? '50%' : String(position.x);
-        const y = position.y === undefined || position.y === null || String(position.y) === '' ? '10%' : String(position.y);
+        const xRaw = position.x === undefined || position.x === null || String(position.x) === '' ? '50%' : String(position.x);
+        const yRaw = position.y === undefined || position.y === null || String(position.y) === '' ? '10%' : String(position.y);
+        const clampPx = (raw, max) => {
+            const match = /^(-?\d+(?:\.\d+)?)px$/i.exec(raw.trim());
+            if (!match) return raw;
+            const value = Number(match[1]);
+            if (!Number.isFinite(value)) return raw;
+            return `${Math.round(Math.max(0, Math.min(value, Math.max(0, max))))}px`;
+        };
+        const x = clampPx(xRaw, (window.innerWidth || 0) - 60);
+        const y = clampPx(yRaw, (window.innerHeight || 0) - 40);
         setContainerStyles(container, {
             left: align === 'right' ? 'auto' : align === 'center' ? '50%' : x,
             right: align === 'right' ? x : 'auto',

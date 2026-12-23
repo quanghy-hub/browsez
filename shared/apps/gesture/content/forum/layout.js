@@ -103,16 +103,22 @@
         const scheduleFit = () => requestAnimationFrame(() => fitWrapperToViewport(wrapper));
 
         try {
-            container.parentNode?.insertBefore(wrapper, container);
-
-            // Vòng ghi 1: trải đều items vào 2 cột để chúng đạt đúng chiều rộng cột cuối cùng.
-            items.forEach((item, index) => moveNode(columns[index % 2], item));
-
-            // Vòng đọc: đo chiều cao hàng loạt — chỉ flush layout một lần thay vì mỗi item.
-            const targets = assignColumns(items.map((item) => item.offsetHeight));
-
-            // Vòng ghi 2: đặt lại theo thứ tự gốc để mỗi cột giữ đúng thứ tự bài, không chỉ dời bài sai cột.
-            items.forEach((item, index) => moveNode(columns[targets[index]], item));
+            const supportsMoveBefore =
+                typeof left.moveBefore === 'function' && typeof right.moveBefore === 'function';
+            if (supportsMoveBefore) {
+                container.parentNode?.insertBefore(wrapper, container);
+                // Vòng ghi 1: trải đều items vào 2 cột để chúng đạt đúng chiều rộng cột cuối cùng.
+                items.forEach((item, index) => moveNode(columns[index % 2], item));
+                // Vòng đọc: đo chiều cao hàng loạt — chỉ flush layout một lần thay vì mỗi item.
+                const targets = assignColumns(items.map((item) => item.offsetHeight));
+                // Vòng ghi 2: moveBefore giữ nguyên iframe/embed khi xếp lại đúng cột.
+                items.forEach((item, index) => moveNode(columns[targets[index]], item));
+            } else {
+                // Không có moveBefore: đo trước rồi chỉ appendChild một lần để tránh tải lại iframe 2 lần.
+                const targets = assignColumns(items.map((item) => item.offsetHeight));
+                container.parentNode?.insertBefore(wrapper, container);
+                items.forEach((item, index) => columns[targets[index]].appendChild(item));
+            }
 
             scheduleFit();
 

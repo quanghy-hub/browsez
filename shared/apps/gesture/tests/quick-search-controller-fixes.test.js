@@ -186,6 +186,7 @@ const createControllerEnv = (initialConfig = {}) => {
         scheduleSelectionEvaluation: record('scheduleSelectionEvaluation'),
         scheduleSelectionEvaluationSoon: record('scheduleSelectionEvaluationSoon'),
         getHoverImage: () => null,
+        resetHoverTimer: record('resetHoverTimer'),
         startHoverHideTimerByImage: record('startHoverHideTimerByImage'),
         setHoverImage: record('setHoverImage'),
         clearHoverTimer: record('clearHoverTimer'),

@@ -73,6 +73,22 @@
                     }
                 },
                 onDragEnd: () => {
+                    if (moveFrameId && typeof cancelAnimationFrame === 'function') {
+                        cancelAnimationFrame(moveFrameId);
+                        moveFrameId = 0;
+                    }
+                    if (pendingMove && !destroyed && triggerRef) {
+                        const latest = pendingMove;
+                        pendingMove = null;
+                        const next = floating.clampFixedPosition({
+                            left: latest.origin.left + latest.deltaX,
+                            top: latest.origin.top + latest.deltaY,
+                            width: CONFIG.triggerSize,
+                            height: CONFIG.triggerSize,
+                            margin: CONFIG.triggerMargin
+                        });
+                        triggerRef.setPosition(next.left, next.top);
+                    }
                     triggerRef.element.classList.remove('is-dragging');
                     const rect = triggerRef.element.getBoundingClientRect();
                     posStorage.save(rect.left, rect.top);

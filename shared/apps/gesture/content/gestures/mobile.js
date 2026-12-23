@@ -154,9 +154,7 @@
                 if (!event.touches || event.touches.length !== 1) {
                     cancelLongPress();
                     clearTapStart();
-                    state.edge.active = false;
-                    state.edge.velocity = 0;
-                    state.edge.velocityTime = 0;
+                    resetEdgeGesture();
                     return;
                 }
 
@@ -301,7 +299,10 @@
             const speedMultiplier = (configSnapshot || refreshConfigSnapshot()).speedMultiplier;
             // Độ mạnh lấy lúc touchstart: ngón tay trôi khỏi mép giữa chừng vẫn cuộn tiếp.
             const scrollDelta = deltaY * edge.strength * speedMultiplier;
-            edge.targetScrollTop += scrollDelta;
+            edge.targetScrollTop =
+                typeof scroll.clampScrollTop === 'function' && edge.element
+                    ? scroll.clampScrollTop(edge.targetScrollTop + scrollDelta, edge.element)
+                    : edge.targetScrollTop + scrollDelta;
             requestEdgeRender();
 
             edge.velocity = (scrollDelta * 1000) / deltaTime;
@@ -369,6 +370,29 @@
             if (isEditable(target) || isInteractive(target)) {
                 return;
             }
+            const hasSelection = (() => {
+                try {
+                    const sel = globalThis.getSelection?.() || document.getSelection?.();
+                    return !!sel && !sel.isCollapsed;
+                } catch {
+                    return false;
+                }
+            })();
+            const isTextNodeTarget = (() => {
+                if (!target) return false;
+                if (target.nodeType === 3) return true;
+                const children = target.childNodes;
+                if (children) {
+                    for (const child of children) {
+                        if (child?.nodeType === 3 && String(child.nodeValue || '').trim()) return true;
+                    }
+                }
+                return false;
+            })();
+            if (hasSelection || isTextNodeTarget) {
+                state.tap.last = null;
+                return;
+            }
             if (!isUserEvent(event)) return;
 
             const now = Date.now();
@@ -423,6 +447,20 @@
             },
             { capture: true, passive: true }
         );
+
+        const cancelOnInterrupt = () => {
+            cancelLongPress();
+            resetEdgeGesture();
+            clearTapStart();
+        };
+        if (typeof window?.addEventListener === 'function') {
+            addListener(window, 'blur', cancelOnInterrupt);
+        }
+        if (typeof document?.addEventListener === 'function') {
+            addListener(document, 'visibilitychange', () => {
+                if (document.hidden) cancelOnInterrupt();
+            });
+        }
 
         return {
             onConfigChange() {

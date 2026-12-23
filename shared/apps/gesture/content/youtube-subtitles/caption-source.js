@@ -65,13 +65,15 @@
         for (const root of [...captionContainers].reverse()) {
             const lineNodes = root.querySelectorAll?.('.caption-visual-line, .ytp-caption-segment') || [];
             if (lineNodes.length) {
-                const lineText = Array.from(lineNodes)
-                    .map((line) =>
-                        innermostSegments(line.querySelectorAll('.ytp-caption-segment, span'))
+                const lineText = innermostSegments(lineNodes)
+                    .map((line) => {
+                        const nested = innermostSegments(line.querySelectorAll?.('.ytp-caption-segment, span') || []);
+                        const parts = nested.length ? nested : [line];
+                        return parts
                             .map((segment) => segment.textContent.trim())
                             .filter(Boolean)
-                            .join(' ')
-                    )
+                            .join(' ');
+                    })
                     .filter(Boolean)
                     .join(' ')
                     .trim();
@@ -374,44 +376,47 @@
         // thứ tự phát. Prefetch dùng hàm này để khoá dịch khớp y hệt khoá lúc render
         // (nếu không, prefetch dịch cửa sổ 18 từ còn render xin chunk 5-6 từ → trượt
         // cache, mọi công prefetch thành vô ích và phụ đề vẫn trễ).
-        enumerateDisplayChunks(texts) {
-            // Mô phỏng các nhịp takePendingCaptionText của đường hiển thị mà danh sách text
-            // tự mã hoá được: text lặp lại y nguyên = caption đứng yên → sau CAPTION_FLUSH_MS
-            // phần còn chờ hiện thành chunk riêng (manager gọi takePending khi text không đổi);
-            // đuôi đủ dài (>= ngưỡng chunk) thì lượt render đứng yên kế tiếp hiện ngay kể cả
-            // chưa hết hạn flush. Cue ngắn bị thay ngay bởi cue khác vẫn được carry gộp qua
-            // getDisplayCaptionText như đường hiển thị thật, không ép flush.
+        enumerateDisplayChunkEntries(texts) {
+            // Mô phỏng các nhịp takePendingCaptionText kèm chỉ số cue nguồn để prefetch giữ đúng startTime.
             const localState = { consumedWordCount: 0 };
-            const chunks = [];
+            const entries = [];
             let previousSource = '';
+            let previousIndex = 0;
             const flushMs = youtubeSubtitles.CAPTION_FLUSH_MS || 700;
             const flushPrevious = (now) => {
-                const flushed = [];
-                if (!previousSource) return flushed;
+                if (!previousSource) return;
                 for (let guard = 0; guard < 1000; guard += 1) {
                     const tail = youtubeSubtitles.captionSource.takePendingCaptionText(previousSource, localState, now);
                     if (!tail) break;
-                    flushed.push(tail);
+                    entries.push({ text: tail, sourceIndex: previousIndex });
                 }
-                return flushed;
             };
-            for (const raw of texts || []) {
-                const source = normalizeCueText(raw);
+            const list = texts || [];
+            for (let index = 0; index < list.length; index += 1) {
+                const source = normalizeCueText(list[index]);
                 if (!source) {
                     // Giữ previousSource: cue trống thoáng qua không xoá ngữ cảnh chunking của cue trước.
-                    chunks.push(...flushPrevious(Date.now()));
+                    flushPrevious(Date.now());
                     continue;
                 }
                 if (source === previousSource) {
-                    const flushed = flushPrevious(Date.now() + flushMs + 1);
-                    chunks.push(...(flushed.length ? flushed : ['']));
+                    const before = entries.length;
+                    flushPrevious(Date.now() + flushMs + 1);
+                    if (entries.length === before) entries.push({ text: '', sourceIndex: index });
                     continue;
                 }
-                chunks.push(youtubeSubtitles.captionSource.getDisplayCaptionText(source, previousSource, localState) || '');
+                entries.push({
+                    text: youtubeSubtitles.captionSource.getDisplayCaptionText(source, previousSource, localState) || '',
+                    sourceIndex: index
+                });
                 previousSource = source;
+                previousIndex = index;
             }
-            chunks.push(...flushPrevious(Date.now()));
-            return chunks;
+            flushPrevious(Date.now());
+            return entries;
+        },
+        enumerateDisplayChunks(texts) {
+            return youtubeSubtitles.captionSource.enumerateDisplayChunkEntries(texts).map((entry) => entry.text);
         }
     };
 })();

@@ -99,14 +99,17 @@
                 lastPointerTarget = event.target;
                 lastPointerImage = image;
             }
-            if (image !== sessionManager.getHoverImage()) {
-                if (!image && bubbleManager.getImageBubble()) {
+            const prevHoverImage = sessionManager.getHoverImage();
+            if (image !== prevHoverImage) {
+                if (image) {
+                    sessionManager.resetHoverTimer();
+                } else if (bubbleManager.getImageBubble()) {
                     sessionManager.startHoverHideTimerByImage();
                 }
                 sessionManager.setHoverImage(image);
                 sessionManager.clearHoverTimer();
             }
-            if (!image) {
+            if (!image || image === prevHoverImage) {
                 return;
             }
             sessionManager.scheduleImageEvaluation(image, event);
@@ -334,7 +337,8 @@
                 lastPointerTarget = null;
                 lastPointerImage = null;
                 lastFocusedElement = null;
-                actions.cleanupTranslateBoxes?.();
+                if (typeof actions.destroy === 'function') actions.destroy();
+                else actions.cleanupTranslateBoxes?.();
                 sessionManager.destroy();
                 eventManager.destroy();
                 ui.teardown();

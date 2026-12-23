@@ -46,7 +46,7 @@
         return window.getComputedStyle(element).display === 'none';
     };
 
-    const getMeaningfulChildBlocks = (element) => {
+    const getMeaningfulChildBlocks = (element, textCache = null) => {
         const result = [];
         const children = element?.children || [];
         // Container feed có thể hàng trăm con: chặn số lượng quét để tránh
@@ -57,7 +57,7 @@
             if (!(child instanceof HTMLElement) || child.classList.contains('gesture-inline-translate-box')) {
                 continue;
             }
-            const text = getElementText(child);
+            const text = getCachedElementText(child, textCache);
             if (hasMeaningfulText(text) && text.length >= 24) {
                 result.push(child);
             }
@@ -65,14 +65,22 @@
         return result;
     };
 
-    const isParagraphLikeCandidate = (element, text) => {
+    const getCachedElementText = (element, textCache) => {
+        if (!textCache || !element) return getElementText(element);
+        if (textCache.has(element)) return textCache.get(element);
+        const text = getElementText(element);
+        textCache.set(element, text);
+        return text;
+    };
+
+    const isParagraphLikeCandidate = (element, text, textCache = null) => {
         if (!(element instanceof HTMLElement) || !VALID_TAGS.test(element.tagName)) return false;
         if (!hasMeaningfulText(text) || text.length > MAX_BLOCK_CHARS) return false;
         if (PARAGRAPH_TAGS.test(element.tagName)) return text.length >= 20;
         if (HEADING_TAGS.test(element.tagName)) return text.length >= 60;
         if (!CONTAINER_FALLBACK_TAGS.test(element.tagName)) return false;
 
-        const childBlocks = getMeaningfulChildBlocks(element);
+        const childBlocks = getMeaningfulChildBlocks(element, textCache);
         const childCount = childBlocks.length;
         const textNodes = [...element.childNodes].filter(
             (node) => node.nodeType === Node.TEXT_NODE && normalizeBlockText(node.textContent || '').length >= 20
@@ -80,7 +88,7 @@
         const ownParagraphChildren = childBlocks.filter((child) => PARAGRAPH_TAGS.test(child.tagName) || HEADING_TAGS.test(child.tagName));
 
         if (childCount === 0) return text.length >= 30;
-        if (childCount === 1) return getElementText(childBlocks[0]) === text;
+        if (childCount === 1) return getCachedElementText(childBlocks[0], textCache) === text;
         if (textNodes.length > 0 && childCount <= 2) return text.length >= 40;
         if (ownParagraphChildren.length === 1 && childCount <= 2 && text.length <= 700) return true;
         return false;
@@ -235,6 +243,7 @@
                     for (const selector of REDDIT_SELECTORS) {
                         const candidate = body.querySelector(selector);
                         if (!candidate || isFlairElement(candidate)) continue;
+                        if (!pointInElement(candidate, x, y)) continue;
                         const block = toTextBlock(candidate, MAX_REDDIT_BLOCK_CHARS);
                         if (block) {
                             return block;
@@ -247,6 +256,7 @@
         let current = element;
         let best = null;
         let depth = 0;
+        const textCache = new Map();
         while (current && current !== document.body && depth < MAX_WALK_DEPTH) {
             if (IS_REDDIT && isFlairElement(current)) {
                 current = current.parentElement;
@@ -270,8 +280,8 @@
                     CONTAINER_FALLBACK_TAGS.test(tagName) ||
                     VALID_TAGS.test(tagName)
                 ) {
-                    const text = getElementText(current);
-                    if (isParagraphLikeCandidate(current, text)) {
+                    const text = getCachedElementText(current, textCache);
+                    if (isParagraphLikeCandidate(current, text, textCache)) {
                         best = pickBetterBlock(best, current, text, depth);
                         if (PARAGRAPH_TAGS.test(tagName)) {
                             break;

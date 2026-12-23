@@ -16,6 +16,7 @@
 
     const BASE_CSS = `
         .gesture-inline-translate-box {
+            position: relative;
             display: block;
             width: 100%;
             clear: both;
@@ -33,7 +34,22 @@
             color: var(--gesture-ilt-fg);
             white-space: pre-wrap;
             font: italic var(--gesture-ilt-fs)/1.6 system-ui;
-            padding: 6px 12px;
+            padding: 6px 28px 6px 12px;
+        }
+        .gesture-inline-translate-close {
+            position: absolute;
+            top: 4px;
+            right: 2px;
+            border: 0;
+            background: transparent;
+            color: var(--gesture-ilt-fg);
+            cursor: pointer;
+            font: 16px/1 system-ui;
+            padding: 4px 8px;
+        }
+        .gesture-inline-translate-close:focus-visible {
+            outline: 2px solid var(--gesture-ilt-fg);
+            outline-offset: 1px;
         }
         .gesture-inline-translate-text.is-error {
             color: #ff6b6b;
@@ -131,6 +147,7 @@
     };
 
     const removeStyles = () => {
+        if (getBoxes().length) return;
         document.getElementById(STYLE_ID)?.remove?.();
     };
 
@@ -143,6 +160,7 @@
         const fontScale = getFontScale();
         for (const box of getBoxes()) {
             const content = box.firstElementChild;
+            if (content?.classList?.contains('is-error')) continue;
             const baseFontSize = content?.__gestureBaseFontSize;
             if (Number.isFinite(baseFontSize)) {
                 content.style.fontSize = `${Math.max(baseFontSize * fontScale, 12)}px`;
@@ -159,6 +177,7 @@
 
     // Boxes whose source node the page removed (SPA navigation, feed recycling) are removed too. The
     // observer only runs while at least one box exists.
+    const ownedBoxes = new Set();
     let orphanObserver = null;
     let orphanSweepFrame = 0;
     const getBoxes = () => document.querySelectorAll(BOX_SELECTOR);
@@ -171,16 +190,14 @@
         }
     };
     const sweepOrphans = () => {
-        let remaining = 0;
-        for (const box of getBoxes()) {
+        for (const box of [...ownedBoxes]) {
             const source = box.__gestureSourceNode;
-            if (source instanceof Node && !source.isConnected) {
+            if (!box.isConnected || (source instanceof Node && !source.isConnected)) {
+                ownedBoxes.delete(box);
                 box.remove();
-            } else {
-                remaining += 1;
             }
         }
-        if (!remaining) stopOrphanObserver();
+        if (!ownedBoxes.size) stopOrphanObserver();
     };
     // Trang bận bắn mutation liên tục: gộp mọi đợt quét thành tối đa một lần/frame thay vì quét
     // lại toàn bộ danh sách box sau mỗi đợt. Dọn chậm một frame không ảnh hưởng gì.
@@ -300,15 +317,21 @@
             window.clearTimeout(box.__gestureErrorTimer);
             box.__gestureErrorTimer = 0;
         }
+        ownedBoxes.delete(box);
         box?.remove();
-        if (orphanObserver && !getBoxes().length) stopOrphanObserver();
+        if (orphanObserver && !ownedBoxes.size) stopOrphanObserver();
+    };
+
+    const isInlineOwnedBox = (box) => {
+        if (!box?.classList?.contains('gesture-inline-translate-box')) return false;
+        const owner = box.dataset?.owner ?? box.getAttribute?.('data-owner');
+        return owner !== 'quick-search';
     };
 
     const findTranslationBox = (node) => {
-        return (
-            node.querySelector(`:scope > ${BOX_SELECTOR}`) ||
-            (node.nextElementSibling?.classList.contains('gesture-inline-translate-box') ? node.nextElementSibling : null)
-        );
+        const child = node.querySelector(`:scope > ${BOX_SELECTOR}`);
+        if (isInlineOwnedBox(child)) return child;
+        return isInlineOwnedBox(node.nextElementSibling) ? node.nextElementSibling : null;
     };
 
     inlineTranslate.dom = {
@@ -327,8 +350,6 @@
             wrapper.setAttribute?.('data-owner', 'inline-translate');
             wrapper.dataset.textKey = textKey ? String(textKey) : '';
             wrapper.title = 'Nhấn để đóng bản dịch';
-            wrapper.setAttribute('role', 'button');
-            wrapper.setAttribute('aria-label', 'Đóng bản dịch');
             wrapper.tabIndex = 0;
             if (IS_REDDIT) {
                 const slot = targetNode?.getAttribute('slot') || 'text-body';
@@ -336,6 +357,8 @@
             }
             const content = document.createElement('div');
             content.className = 'gesture-inline-translate-text';
+            content.setAttribute?.('aria-live', 'polite');
+            content.setAttribute?.('aria-atomic', 'true');
             const typography = getSourceTypography(targetNode);
             if (typography?.fontSize) {
                 // Cỡ chữ theo fontScale của người dùng (setting ở popup), lưu cỡ gốc để đổi setting
@@ -356,6 +379,19 @@
             meta.textContent = 'đang dịch…';
             content.appendChild(meta);
             wrapper.appendChild(content);
+            const closeBtn = document.createElement('button');
+            closeBtn.type = 'button';
+            closeBtn.className = 'gesture-inline-translate-close';
+            closeBtn.textContent = '×';
+            closeBtn.title = 'Đóng bản dịch';
+            closeBtn.setAttribute?.('aria-label', 'Đóng bản dịch');
+            closeBtn.addEventListener('click', (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                if (typeof wrapper.click === 'function') wrapper.click();
+                else removeTranslationBox(wrapper);
+            });
+            wrapper.appendChild(closeBtn);
             wrapper.addEventListener('click', (event) => {
                 event.preventDefault();
                 event.stopPropagation();
@@ -398,8 +434,7 @@
         removeTranslationBox,
         removeAllTranslationBoxes() {
             for (const box of getBoxes()) {
-                const owner = box.dataset?.owner ?? box.getAttribute?.('data-owner');
-                if (owner !== 'quick-search') {
+                if (isInlineOwnedBox(box)) {
                     removeTranslationBox(box);
                 }
             }
@@ -413,6 +448,7 @@
             } else {
                 anchor.host.appendChild(box);
             }
+            if (isInlineOwnedBox(box)) ownedBoxes.add(box);
             watchOrphanBoxes();
         },
         findRelatedTranslationBox(node, textKey) {
@@ -420,6 +456,7 @@
             if (direct) return direct;
             if (!textKey) return null;
             for (const box of document.querySelectorAll(`${BOX_SELECTOR}[data-text-key="${CSS.escape(String(textKey))}"]`)) {
+                if (!isInlineOwnedBox(box)) continue;
                 const sourceNode = box.__gestureSourceNode;
                 if (!(sourceNode instanceof Node) || !(node instanceof Node)) continue;
                 if (sourceNode === node || sourceNode.contains(node) || node.contains(sourceNode)) {

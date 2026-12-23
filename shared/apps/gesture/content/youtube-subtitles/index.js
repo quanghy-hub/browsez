@@ -46,6 +46,7 @@
                 return {
                     ...controller,
                     destroy() {
+                        ext.youtubeSubtitles.mounted = false;
                         try {
                             bareDestroy();
                         } finally {

@@ -18,33 +18,38 @@
 
     const FAVICON_SIZE = 64;
     const FAVICON_CACHE_LIMIT = 64;
-    // domain -> Promise<dataUrl|''>; một lần tải cho mọi lần mở bubble. Trần LRU ~64 domain:
-    // chỉ fetch khi domain thật sự được hiện (createIconElement trong show), cache cũ nhất bị evict.
+    const FAVICON_NEG_TTL_MS = 60 * 1000;
+    // domain -> { promise: Promise<dataUrl|''>, expiresAt: number }; LRU ~64 domain.
+    // Negative result giữ TTL ngắn để tránh dập lại s2/favicons liên tục khi domain lỗi/offline.
     const faviconCache = new Map();
 
     // Tải qua background: <img> trực tiếp bị CSP img-src của trang chặn.
     const loadFavicon = (domain) => {
+        const now = Date.now();
         if (faviconCache.has(domain)) {
             const cached = faviconCache.get(domain);
-            faviconCache.delete(domain);
-            faviconCache.set(domain, cached);
-            return cached;
-        }
-        {
-            const url = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=${FAVICON_SIZE}`;
-            const send = ext.shared.messaging?.sendRuntimeMessage;
-            const request = (send ? send('gesture-ext/fetch-image-data-url', { url }, { alwaysResolve: true }) : Promise.resolve(null))
-                .then((response) => (response?.ok && response.dataUrl ? response.dataUrl : ''))
-                .catch(() => '');
-            faviconCache.set(domain, request);
-            while (faviconCache.size > FAVICON_CACHE_LIMIT) {
-                faviconCache.delete(faviconCache.keys().next().value);
+            if (!cached.expiresAt || cached.expiresAt > now) {
+                faviconCache.delete(domain);
+                faviconCache.set(domain, cached);
+                return cached.promise;
             }
-            request.then((dataUrl) => {
-                if (!dataUrl) faviconCache.delete(domain);
-            });
+            faviconCache.delete(domain);
         }
-        return faviconCache.get(domain);
+        const url = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=${FAVICON_SIZE}`;
+        const send = ext.shared.messaging?.sendRuntimeMessage;
+        const entry = { promise: null, expiresAt: 0 };
+        entry.promise = (send ? send('gesture-ext/fetch-image-data-url', { url }, { alwaysResolve: true }) : Promise.resolve(null))
+            .then((response) => (response?.ok && response.dataUrl ? response.dataUrl : ''))
+            .catch(() => '');
+        faviconCache.set(domain, entry);
+        while (faviconCache.size > FAVICON_CACHE_LIMIT) {
+            faviconCache.delete(faviconCache.keys().next().value);
+        }
+        entry.promise.then((dataUrl) => {
+            if (faviconCache.get(domain) !== entry) return;
+            if (!dataUrl) entry.expiresAt = Date.now() + FAVICON_NEG_TTL_MS;
+        });
+        return entry.promise;
     };
 
     const isSafeCssColor = (value) => {
@@ -151,6 +156,14 @@
         .gesture-quick-search-item:focus-visible {
             outline: 2px solid #8ab4f8;
             outline-offset: 1px;
+        }
+        @media (pointer: coarse) {
+            .gesture-quick-search-item {
+                width: 44px;
+                height: 44px;
+                min-width: 44px;
+                min-height: 44px;
+            }
         }
         @media (prefers-reduced-motion: reduce) {
             .gesture-quick-search-item {
@@ -260,6 +273,7 @@
             const grid = document.createElement('div');
             grid.className = 'gesture-quick-search-grid';
             grid.setAttribute?.('role', 'toolbar');
+            grid.setAttribute?.('aria-label', type === 'image' ? 'Tìm kiếm ảnh nhanh' : 'Tìm kiếm nhanh');
             bubble.appendChild(grid);
             root.appendChild(bubble);
 
@@ -268,12 +282,14 @@
             let previouslyFocusedElement = null;
 
             grid.addEventListener('keydown', (event) => {
-                if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+                const isNext = event.key === 'ArrowRight' || event.key === 'ArrowDown';
+                const isPrev = event.key === 'ArrowLeft' || event.key === 'ArrowUp';
+                if (!isNext && !isPrev) return;
                 const buttons = [...grid.children];
                 if (!buttons.length) return;
                 const active = getFocusedInsideBubble();
                 const currentIndex = buttons.indexOf(active);
-                const delta = event.key === 'ArrowRight' ? 1 : -1;
+                const delta = isNext ? 1 : -1;
                 const nextIndex = currentIndex >= 0 ? (currentIndex + delta + buttons.length) % buttons.length : 0;
                 event.preventDefault?.();
                 event.stopPropagation?.();
@@ -352,7 +368,7 @@
                     grid.replaceChildren();
                     buttonHolders = [];
                     const columnCount = Math.max(1, Math.min(columns, Math.ceil(items.length / 2)));
-                    grid.style.gridTemplateColumns = `repeat(${columnCount}, 28px)`;
+                    grid.style.gridTemplateColumns = `repeat(${columnCount}, auto)`;
                     items.forEach((item) => {
                         const button = document.createElement('button');
                         button.type = 'button';

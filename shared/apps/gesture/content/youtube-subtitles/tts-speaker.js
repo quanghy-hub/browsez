@@ -24,6 +24,8 @@
         // Đang ở trạng thái pause theo tín hiệu play/pause tường minh (scheduler):
         // speakChunk không được tự resume làm hỏng trạng thái đó.
         let paused = false;
+        let pausedAt = 0;
+        let chunkPausedMs = 0;
         // Hàm settle của mọi lời gọi speak() đang chờ: cancel() phải giải quyết chúng
         // ngay, vì utterance bị cancel có thể không bao giờ bắn onend/onerror.
         const activeSettles = new Set();
@@ -224,6 +226,11 @@
                     resolve(result);
                 };
                 activeSettles.add(settle);
+                // Settle any previous pending speak() promise immediately when interrupted so callers
+                // (e.g. scheduler volume ducking) never hang if synth.cancel() skips firing onerror.
+                for (const prev of [...activeSettles]) {
+                    if (prev !== settle) prev({ completed: false });
+                }
                 const errorText = (error) => String(error?.message || error || 'Lỗi đọc giọng tạm thời.');
                 let synth = null;
                 try {
@@ -272,6 +279,7 @@
                             let startedAt = 0;
                             let settled = false;
                             let chunkWatchdog = 0;
+                            chunkPausedMs = 0;
                             const clearChunkWatchdog = () => {
                                 if (chunkWatchdog) {
                                     globalThis.clearTimeout(chunkWatchdog);
@@ -282,6 +290,7 @@
                             utterance.onstart = () => {
                                 if (mine !== token) return;
                                 startedAt = now();
+                                chunkPausedMs = 0;
                                 clearChunkWatchdog();
                             };
                             utterance.onend = () => {
@@ -292,7 +301,9 @@
                                     settle({ completed: false });
                                     return;
                                 }
-                                if (startedAt) learn(chunkText, utterance.rate, (now() - startedAt) / 1000);
+                                const pausedTail = pausedAt ? Math.max(0, now() - pausedAt) : 0;
+                                const activeMs = startedAt ? Math.max(0, now() - startedAt - chunkPausedMs - pausedTail) : 0;
+                                if (activeMs > 0) learn(chunkText, utterance.rate, activeMs / 1000);
                                 speakChunk(index + 1);
                             };
                             utterance.onerror = (event) => {
@@ -308,20 +319,22 @@
                             if (!paused) synth.resume?.();
                             synth.speak(utterance);
                             // Engine không bắt đầu đọc (không có giọng, bị treo): nhả để âm lượng video không bị hạ mãi.
-                            chunkWatchdog = globalThis.setTimeout(() => {
-                                if (settled || mine !== token || startedAt) return;
-                                settled = true;
-                                if (watchdog === chunkWatchdog) watchdog = 0;
-                                chunkWatchdog = 0;
-                                console.warn('[gesture-tts] speech did not start; voice:', voice?.name || '(default)');
-                                try {
-                                    synth.cancel();
-                                } catch {
-                                    // Vẫn phải settle bên dưới.
-                                }
-                                settle({ completed: false, error: 'không bắt đầu đọc' });
-                            }, startTimeoutMs);
-                            watchdog = chunkWatchdog;
+                            if (!paused) {
+                                chunkWatchdog = globalThis.setTimeout(() => {
+                                    if (settled || mine !== token || startedAt || paused) return;
+                                    settled = true;
+                                    if (watchdog === chunkWatchdog) watchdog = 0;
+                                    chunkWatchdog = 0;
+                                    console.warn('[gesture-tts] speech did not start; voice:', voice?.name || '(default)');
+                                    try {
+                                        synth.cancel();
+                                    } catch {
+                                        // Vẫn phải settle bên dưới.
+                                    }
+                                    settle({ completed: false, error: 'không bắt đầu đọc' });
+                                }, startTimeoutMs);
+                                watchdog = chunkWatchdog;
+                            }
                         } catch (error) {
                             settle({ completed: false, error: errorText(error) });
                         }
@@ -352,10 +365,21 @@
             cancel,
             destroy,
             pause: () => {
-                paused = true;
+                if (!paused) {
+                    paused = true;
+                    pausedAt = now();
+                }
+                if (watchdog) {
+                    globalThis.clearTimeout?.(watchdog);
+                    watchdog = 0;
+                }
                 getSynth()?.pause?.();
             },
             resume: () => {
+                if (pausedAt) {
+                    chunkPausedMs += Math.max(0, now() - pausedAt);
+                    pausedAt = 0;
+                }
                 paused = false;
                 getSynth()?.resume?.();
             },

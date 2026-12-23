@@ -26,6 +26,8 @@
         let startGeneration = 0;
         let recorderMimeType = '';
         let lastDrawnVideoTime = null;
+        let stopFallbackTimer = 0;
+        let overlaysSuspended = false;
 
         const makeAbortError = (message) => {
             const error = new Error(message);
@@ -253,6 +255,10 @@
                     // Video element may reject clearing srcObject in unusual environments.
                 }
             }
+            if (stopFallbackTimer) {
+                clearTimeout(stopFallbackTimer);
+                stopFallbackTimer = 0;
+            }
             startGeneration += 1;
             stoppingRecording = false;
             recorderMimeType = '';
@@ -268,8 +274,11 @@
             recorderVideo = null;
             hideRecorderControl();
             hideRecorderBorder();
-            // Khôi phục floating UI đã ẩn trong lúc ghi hình.
-            ctx.restoreFloatingOverlays?.();
+            // Khôi phục floating UI chỉ khi chính phiên ghi này đã tạm ẩn nó.
+            if (overlaysSuspended) {
+                overlaysSuspended = false;
+                ctx.restoreFloatingOverlays?.();
+            }
         };
 
         const isInvalidStateError = (error) =>
@@ -318,6 +327,12 @@
                 }
                 try {
                     recorder.stop();
+                    // Fallback if the engine never emits 'stop' after stopping.
+                    if (stopFallbackTimer) clearTimeout(stopFallbackTimer);
+                    stopFallbackTimer = setTimeout(() => {
+                        stopFallbackTimer = 0;
+                        finalizeRecording();
+                    }, 3000);
                 } catch (error) {
                     if (isInvalidStateError(error)) {
                         // Already inactive: no 'stop' event will follow, so finalize the
@@ -554,7 +569,10 @@
             // Ẩn nút trigger nổi trong suốt phiên ghi để không xuất hiện trong video.
             // Show UI BEFORE start(): if start() throws, outer cleanup hides it again;
             // showing it after start() left a started recorder to be discarded on error.
-            ctx.suspendFloatingOverlays?.();
+            if (!overlaysSuspended) {
+                overlaysSuspended = true;
+                ctx.suspendFloatingOverlays?.();
+            }
             showRecorderBorder(region);
             showRecorderControl(region);
             try {
@@ -648,9 +666,26 @@
 
         const isRecording = () => !!recorder;
 
+        const forceStopScreenRecording = () => {
+            if (!recorder) {
+                cleanupRecorder();
+                return;
+            }
+            try {
+                if (recorder.state !== 'inactive') {
+                    recorder.requestData?.();
+                    recorder.stop?.();
+                }
+            } catch {
+                // Fall through to synchronous finalize.
+            }
+            finalizeRecording();
+        };
+
         return {
             toggleScreenRecording,
             stopScreenRecording,
+            forceStopScreenRecording,
             canUseScreenRecorder,
             isRecording
         };

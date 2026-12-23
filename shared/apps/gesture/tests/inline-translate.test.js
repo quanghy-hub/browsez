@@ -145,11 +145,11 @@ module.exports = async ({ runTest, assert }) => {
         const running = manager.toggleTranslationAtPoint(10, 10);
         const box = paragraph.children[0];
         assert.ok(box?.classList.contains('gesture-inline-translate-box'));
-        assert.equal(box.textContent, 'đang dịch…', 'the source text is never shown as if it were the translation');
+        assert.equal(box.firstElementChild.textContent, 'đang dịch…', 'the source text is never shown as if it were the translation');
         assert.ok(document.getElementById('gesture-inline-translate-style'), 'styles are injected with the first box');
         pending.resolve('Bản dịch có dấu? Giảm 50%.');
         await running;
-        assert.equal(box.textContent, 'Bản dịch có dấu? Giảm 50%.');
+        assert.equal(box.firstElementChild.textContent, 'Bản dịch có dấu? Giảm 50%.');
 
         await manager.toggleTranslationAtPoint(10, 10);
         assert.equal(paragraph.children.length, 0, 'the same gesture closes the translation');
@@ -366,8 +366,13 @@ module.exports = async ({ runTest, assert }) => {
 
         const box = dom.createTranslationBox({ textKey: 'k', targetNode: paragraph });
         paragraph.appendChild(box);
-        assert.equal(box.getAttribute('role'), 'button');
-        assert.equal(box.getAttribute('aria-label'), 'Đóng bản dịch');
+        assert.equal(box.getAttribute('role'), null, 'wrapper không mang role=button để SR đọc được bản dịch');
+        assert.equal(box.firstElementChild.getAttribute('aria-live'), 'polite');
+        assert.equal(box.firstElementChild.getAttribute('aria-atomic'), 'true');
+        const closeBtn = box.children.find((el) => el.classList.contains('gesture-inline-translate-close'));
+        assert.ok(closeBtn, 'có nút đóng riêng biệt');
+        assert.equal(closeBtn.tagName, 'BUTTON');
+        assert.equal(closeBtn.getAttribute('aria-label'), 'Đóng bản dịch');
         assert.equal(box.tabIndex, 0, 'box nhận được focus bằng phím Tab');
 
         let prevented = false;

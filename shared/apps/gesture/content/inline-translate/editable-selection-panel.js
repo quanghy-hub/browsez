@@ -69,13 +69,13 @@
         editableSelectionPanel = document.createElement('div');
         editableSelectionPanel.className = 'gesture-inline-translate-selection-panel';
         editableSelectionPanel.setAttribute('role', 'button');
-        editableSelectionPanel.setAttribute('aria-live', 'polite');
         editableSelectionPanel.tabIndex = -1;
 
         editableSelectionPanelMeta = document.createElement('div');
         editableSelectionPanelMeta.className = 'gesture-inline-translate-selection-meta';
         editableSelectionPanelText = document.createElement('div');
         editableSelectionPanelText.className = 'gesture-inline-translate-selection-text';
+        editableSelectionPanelText.setAttribute('aria-live', 'polite');
         editableSelectionPanel.append(editableSelectionPanelMeta, editableSelectionPanelText);
 
         // Keep the user's selection in the field while they press the panel.
@@ -107,7 +107,11 @@
         panel.title = title;
         panel.tabIndex = actionable ? 0 : -1;
         panel.setAttribute('aria-disabled', actionable ? 'false' : 'true');
-        panel.setAttribute('aria-label', ariaLabel || title || meta || text);
+        if (ariaLabel) {
+            panel.setAttribute('aria-label', ariaLabel);
+        } else {
+            panel.removeAttribute?.('aria-label');
+        }
         editableSelectionPanelMeta.textContent = meta;
         editableSelectionPanelMeta.style.display = meta ? 'block' : 'none';
         editableSelectionPanelText.textContent = text;
@@ -144,17 +148,18 @@
                 meta: '',
                 text,
                 title: 'Bấm để thay đoạn đã chọn bằng bản dịch',
-                ariaLabel: 'Áp dụng bản dịch vào đoạn đã chọn',
+                ariaLabel: `${String(text || '')} — bấm để áp dụng bản dịch`,
                 onAction: onApply
             });
         },
         showEditableSelectionError({ anchor, message, onRetry }) {
+            const detail = String(message || 'Lỗi dịch tạm thời').slice(0, 140);
             setEditableSelectionPanelState({
                 mode: 'error',
                 anchor,
                 meta: onRetry ? 'Không dịch được · bấm để thử lại' : 'Không dịch được',
-                text: String(message || 'Lỗi dịch tạm thời').slice(0, 140),
-                ariaLabel: onRetry ? 'Không dịch được, bấm để thử lại' : 'Không dịch được',
+                text: detail,
+                ariaLabel: onRetry ? `Không dịch được: ${detail}. Bấm để thử lại` : `Không dịch được: ${detail}`,
                 onAction: onRetry
             });
         },

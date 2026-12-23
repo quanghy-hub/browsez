@@ -9,7 +9,9 @@
 
     const isInteractive = (el) =>
         el instanceof Element &&
-        !!el.closest('a[href], button, input, textarea, select, summary, video, audio, [role="button"], [role="link"]');
+        !!el.closest(
+            'a[href], button, input, textarea, select, summary, video, audio, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="checkbox"], [role="radio"], [role="switch"], [role="slider"], [role="option"]'
+        );
 
     // Chỉ coi là link thật: http(s), href không rỗng và không phải neo '#', không trỏ về trang hiện tại,
     // và không phải nút giả lập bằng role="button". Thiếu các điều kiện này thì right-click sẽ mở trang hiện tại.

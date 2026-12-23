@@ -23,6 +23,7 @@
         };
 
         const onMouseMove = (event) => {
+            if (getSettings().enabled === false) return;
             const point = touch.getPrimaryPoint(event);
             if (point) lastPointer = point;
         };
@@ -50,6 +51,7 @@
             }
 
             const settings = getSettings();
+            if (settings.enabled === false) return;
             // Holding the key would otherwise toggle the translation on and off with every repeat.
             if (!settings.hotkeyEnabled || event.repeat || event.isComposing) {
                 return;
@@ -90,6 +92,7 @@
         };
 
         const onSelectionChange = () => {
+            if (getSettings().enabled === false) return;
             editableSelectionManager.scheduleEditableSelectionEvaluation();
         };
 
@@ -100,20 +103,24 @@
         };
 
         const onMouseDown = (event) => {
+            if (getSettings().enabled === false) return;
             const point = touch.getPrimaryPoint(event);
             if (point) lastPointer = point;
         };
 
         const onMouseUp = () => {
+            if (getSettings().enabled === false) return;
             editableSelectionManager.scheduleEditableSelectionEvaluation();
         };
 
         const onKeyUp = () => {
+            if (getSettings().enabled === false) return;
             editableSelectionManager.scheduleEditableSelectionEvaluation();
         };
 
         // Scroll fires many times per frame; follow the selection once per frame.
         const onScrollOrResize = () => {
+            if (getSettings().enabled === false) return;
             if (syncFrame) return;
             syncFrame = window.requestAnimationFrame(() => {
                 syncFrame = 0;
@@ -126,23 +133,36 @@
             threeTouchTimer = 0;
         };
 
+        const onTouchMove = () => {
+            clearThreeTouchTimer();
+        };
+
         const onTouchStart = (event) => {
             clearThreeTouchTimer();
             const settings = getSettings();
+            if (settings.enabled === false) {
+                resetSwipeState();
+                return;
+            }
             if (event.touches && event.touches.length === 3) {
+                resetSwipeState();
                 const points = [...event.touches];
                 const x = points.reduce((sum, point) => sum + point.clientX, 0) / points.length;
                 const y = points.reduce((sum, point) => sum + point.clientY, 0) / points.length;
                 if (!dom.isInVideoZone(x, y)) {
                     threeTouchTimer = window.setTimeout(() => {
                         threeTouchTimer = 0;
-                        blockTranslationManager.toggleTranslationAtPoint(x, y);
+                        if (getSettings().enabled !== false) blockTranslationManager.toggleTranslationAtPoint(x, y);
                     }, THREE_TOUCH_TRANSLATE_MS);
                 }
                 return;
             }
 
-            if (!settings.swipeEnabled || !event.touches || event.touches.length !== 1) {
+            if (!event.touches || event.touches.length !== 1) {
+                resetSwipeState();
+                return;
+            }
+            if (!settings.swipeEnabled) {
                 return;
             }
             const point = touch.getPrimaryPoint(event);
@@ -159,14 +179,20 @@
         const onTouchEnd = (event) => {
             clearThreeTouchTimer();
             const settings = getSettings();
-            const elapsed = Date.now() - startTime;
-            if (!settings.swipeEnabled || typeof startX !== 'number' || typeof startY !== 'number' || elapsed > settings.swipeMaxDurationMs) {
+            if (settings.enabled === false) {
                 resetSwipeState();
                 return;
             }
+            const elapsed = Date.now() - startTime;
+            if (!settings.swipeEnabled || typeof startX !== 'number' || typeof startY !== 'number' || elapsed > settings.swipeMaxDurationMs) {
+                resetSwipeState();
+                editableSelectionManager.scheduleEditableSelectionEvaluation(80);
+                return;
+            }
 
-            const point = touch.getPrimaryPoint(event);
-            if (!point) {
+            const changedTouch = event.changedTouches?.[0];
+            const point = changedTouch ? { x: changedTouch.clientX, y: changedTouch.clientY } : touch.getPrimaryPoint(event);
+            if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) {
                 resetSwipeState();
                 return;
             }
@@ -209,6 +235,7 @@
             document.addEventListener('selectionchange', onSelectionChange, true);
             // Passive: a blocking touchstart on the document would delay the start of every scroll on mobile.
             document.addEventListener('touchstart', onTouchStart, { passive: true });
+            document.addEventListener('touchmove', onTouchMove, { passive: true });
             document.addEventListener('touchend', onTouchEnd, { passive: true });
             document.addEventListener('touchcancel', onTouchCancel, { passive: true });
             window.addEventListener('scroll', onScrollOrResize, true);
@@ -226,6 +253,7 @@
                 document.removeEventListener('pointerdown', onPointerDown, true);
                 document.removeEventListener('selectionchange', onSelectionChange, true);
                 document.removeEventListener('touchstart', onTouchStart, { passive: true });
+                document.removeEventListener('touchmove', onTouchMove, { passive: true });
                 document.removeEventListener('touchend', onTouchEnd, { passive: true });
                 document.removeEventListener('touchcancel', onTouchCancel, { passive: true });
                 window.removeEventListener('scroll', onScrollOrResize, true);
