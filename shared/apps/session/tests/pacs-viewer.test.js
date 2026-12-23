@@ -444,7 +444,7 @@ function toPlain(value) {
   return JSON.parse(JSON.stringify(value));
 }
 
-function createTouchViewerHarness({ href = "https://bvthuduc.com/ris/vrViewer?study=1", canvas = null, layers = [] } = {}) {
+function createTouchViewerHarness({ href = "https://bvthuduc.com/ris/vrViewer?study=1", canvas = null, layers = [], scrollContainers = [] } = {}) {
   const docListeners = new Map();
   const rafQueue = [];
   let rafId = 1;
@@ -452,6 +452,7 @@ function createTouchViewerHarness({ href = "https://bvthuduc.com/ris/vrViewer?st
   let installedStyle = null;
   const styles = new Map();
   const events = [];
+  const thumbs = [];
 
   const defaultCanvas = canvas || {
     tagName: "CANVAS",
@@ -481,13 +482,32 @@ function createTouchViewerHarness({ href = "https://bvthuduc.com/ris/vrViewer?st
       return {
         tagName: tag.toUpperCase(),
         id: "",
+        className: "",
+        style: {},
+        listeners: {},
+        parentNode: null,
         textContent: "",
+        setAttribute(name, value) {
+          this[name] = value;
+        },
+        addEventListener(type, fn) {
+          this.listeners[type] = fn;
+        },
         remove() {
+          const idx = thumbs.indexOf(this);
+          if (idx >= 0) thumbs.splice(idx, 1);
           if (this.id) styles.delete(this.id);
           installedStyle = null;
         },
       };
     },
+    body: {
+      appendChild(el) {
+        thumbs.push(el);
+        el.parentNode = this;
+      },
+    },
+    querySelectorAll: (sel) => (sel === "*" ? scrollContainers : []),
     getElementById: (id) => styles.get(id) || null,
     elementsFromPoint: () => (layers.length ? layers : [defaultCanvas]),
     addEventListener(type, fn, opts) {
@@ -536,6 +556,7 @@ function createTouchViewerHarness({ href = "https://bvthuduc.com/ris/vrViewer?st
     docListeners,
     events,
     styles,
+    thumbs,
     getInstalledStyle: () => installedStyle,
     enable: () => enableMainWorldPacs(context),
     enableWithDetail: (detail) => enableMainWorldPacs(context, detail),
@@ -869,4 +890,39 @@ test("touch slice scroll activates on viewer.html and subpath vrViewer URLs", ()
     h.flushRaf(2);
     assert.ok(h.events.length >= 2, `wheel steps dispatched on ${href}`);
   }
+});
+
+test("virtual scrollbar thumb drags its scroll container and is removed on disable", () => {
+  const container = {
+    tagName: "DIV",
+    isConnected: true,
+    scrollHeight: 1000,
+    clientHeight: 200,
+    clientWidth: 400,
+    scrollTop: 0,
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 200, right: 400 }),
+  };
+  const h = createTouchViewerHarness({ scrollContainers: [container] });
+  h.enable();
+
+  assert.equal(h.thumbs.length, 1, "one virtual thumb for the scroll container");
+  const thumb = h.thumbs[0];
+  assert.equal(thumb.style.position, "fixed");
+  assert.equal(thumb.style.width, "16px");
+  assert.equal(thumb.style.height, "40px", "thumb sized 200/1000 of the 200px track");
+  assert.equal(thumb.style.left, "382px", "thumb hugs the container right edge");
+  assert.equal(thumb.style.top, "0px");
+
+  thumb.listeners.pointerdown({ clientY: 10, preventDefault() {}, stopPropagation() {} });
+  h.emit("pointermove", { clientY: 90, preventDefault() {} });
+  // 80px of a 160px travel = halfway through the 800px scroll range.
+  assert.equal(container.scrollTop, 400);
+  assert.equal(thumb.style.top, "80px");
+
+  h.emit("pointerup", {});
+  h.emit("pointermove", { clientY: 190, preventDefault() {} });
+  assert.equal(container.scrollTop, 400, "drag ended: pointermove no longer scrolls");
+
+  h.disable();
+  assert.equal(h.thumbs.length, 0, "thumbs removed on disable");
 });

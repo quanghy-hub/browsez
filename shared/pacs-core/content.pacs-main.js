@@ -1178,6 +1178,12 @@
   const TOUCH_MOMENTUM_STOP_VELOCITY = 0.08;
   const TOUCH_MOMENTUM_DECAY = 0.9;
   const TOUCH_SPEED_OPTIONS = [1, 2, 3, 4, 5, 6];
+  // Android overlay scrollbars are OS-drawn, fade out, and cannot be grabbed
+  // by touch or a Bluetooth mouse, so the viewer gets its own draggable thumb.
+  const VSB_WIDTH_PX = 16;
+  const VSB_MIN_THUMB_PX = 28;
+  const VSB_MIN_SIDE_PX = 80;
+  const VSB_SCAN_MS = 1000;
 
   let touchSliceInstalled = false;
   let touchDrag = null;
@@ -1189,6 +1195,10 @@
   let touchActiveTarget = null;
   let touchMomentumVelocity = 0;
   let touchMomentumTime = 0;
+  const virtualScrollbars = new Map();
+  let vsbInstalled = false;
+  let vsbScanTimer = 0;
+  let vsbDrag = null;
 
   function normalizeTouchScrollSpeed(value) {
     const speed = Number(value);
@@ -1235,6 +1245,232 @@
     } catch {
       // Ignore removal failures.
     }
+  }
+
+  function isCoarsePointer() {
+    try {
+      const view = window;
+      if (view && typeof view.matchMedia === "function") {
+        const mq = view.matchMedia("(pointer: coarse)");
+        if (mq) return mq.matches === true;
+      }
+    } catch {
+      // Fall through: assume coarse so touch devices still get a thumb.
+    }
+    return true;
+  }
+
+  function isVirtualScrollable(el) {
+    if (!el || el.isConnected === false) return false;
+    if (!((el.scrollHeight || 0) > (el.clientHeight || 0) + 8)) return false;
+    if (!((el.clientHeight || 0) >= VSB_MIN_SIDE_PX)) return false;
+    if (!((el.clientWidth || 0) >= VSB_MIN_SIDE_PX)) return false;
+    const doc = getDocument();
+    // Root scrollers report visible overflow but still scroll the viewport.
+    if (doc && (el === doc.documentElement || el === doc.body)) return true;
+    try {
+      const view = el.ownerDocument?.defaultView || window;
+      const cs =
+        view && typeof view.getComputedStyle === "function" ? view.getComputedStyle(el) : null;
+      if (cs && cs.overflowY) {
+        return cs.overflowY === "auto" || cs.overflowY === "scroll" || cs.overflowY === "overlay";
+      }
+    } catch {
+      // Fall through: treat a tall scrollable box as a scroll container.
+    }
+    return true;
+  }
+
+  function removeVirtualThumb(entry) {
+    const thumb = entry?.thumb;
+    if (!thumb) return;
+    try {
+      if (typeof thumb.remove === "function") thumb.remove();
+      else if (thumb.parentNode && typeof thumb.parentNode.removeChild === "function") {
+        thumb.parentNode.removeChild(thumb);
+      }
+    } catch {
+      // Ignore removal failures.
+    }
+  }
+
+  function updateVirtualThumb(entry) {
+    const { el, thumb } = entry;
+    if (typeof el.getBoundingClientRect !== "function") {
+      thumb.style.display = "none";
+      return;
+    }
+    let rect;
+    try {
+      rect = el.getBoundingClientRect();
+    } catch {
+      rect = null;
+    }
+    const max = (el.scrollHeight || 0) - (el.clientHeight || 0);
+    if (!rect || !(rect.height > 0) || !(max > 8)) {
+      thumb.style.display = "none";
+      return;
+    }
+    const thumbH = Math.max(VSB_MIN_THUMB_PX, (rect.height * el.clientHeight) / el.scrollHeight);
+    const travel = Math.max(0, rect.height - thumbH);
+    const ratio = max > 0 ? (el.scrollTop || 0) / max : 0;
+    thumb.style.display = "";
+    thumb.style.height = `${thumbH}px`;
+    thumb.style.width = `${VSB_WIDTH_PX}px`;
+    thumb.style.left = `${Math.max(rect.left || 0, (rect.right || 0) - VSB_WIDTH_PX - 2)}px`;
+    thumb.style.top = `${(rect.top || 0) + travel * ratio}px`;
+  }
+
+  function createVirtualThumb(doc, el) {
+    const thumb = doc.createElement("div");
+    if (!thumb || typeof thumb.style !== "object" || thumb.style === null) return null;
+    thumb.className = "ss-pacs-vsb-thumb";
+    if (typeof thumb.setAttribute === "function") thumb.setAttribute("aria-hidden", "true");
+    thumb.style.position = "fixed";
+    thumb.style.margin = "0";
+    thumb.style.padding = "0";
+    thumb.style.border = "1px solid rgba(0,0,0,0.4)";
+    thumb.style.borderRadius = "8px";
+    thumb.style.background = "rgba(255,255,255,0.5)";
+    thumb.style.boxSizing = "border-box";
+    thumb.style.zIndex = "2147483647";
+    thumb.style.touchAction = "none";
+    thumb.style.cursor = "pointer";
+    if (typeof thumb.addEventListener === "function") {
+      thumb.addEventListener("pointerdown", (event) => onVirtualThumbDown(el, event));
+    }
+    return thumb;
+  }
+
+  function refreshVirtualScrollbars() {
+    const doc = getDocument();
+    if (!doc || typeof doc.querySelectorAll !== "function") return;
+    let els;
+    try {
+      els = Array.from(doc.querySelectorAll("*")).slice(0, 6000);
+    } catch {
+      return;
+    }
+    const parent = doc.body || doc.documentElement;
+    const seen = new Set();
+    for (const el of els) {
+      if (!isVirtualScrollable(el)) continue;
+      seen.add(el);
+      let entry = virtualScrollbars.get(el);
+      if (!entry) {
+        if (!parent || typeof parent.appendChild !== "function") continue;
+        const thumb = createVirtualThumb(doc, el);
+        if (!thumb) continue;
+        parent.appendChild(thumb);
+        entry = { el, thumb };
+        virtualScrollbars.set(el, entry);
+      }
+      updateVirtualThumb(entry);
+    }
+    for (const [el, entry] of Array.from(virtualScrollbars.entries())) {
+      if (seen.has(el)) continue;
+      removeVirtualThumb(entry);
+      virtualScrollbars.delete(el);
+      if (vsbDrag?.el === el) vsbDrag = null;
+    }
+  }
+
+  function onVirtualThumbDown(el, event) {
+    if (!el || !event || typeof event.clientY !== "number") return;
+    if (typeof event.preventDefault === "function") event.preventDefault();
+    if (typeof event.stopPropagation === "function") event.stopPropagation();
+    vsbDrag = { el, startY: event.clientY, startTop: el.scrollTop || 0 };
+  }
+
+  function onVirtualPointerMove(event) {
+    if (!vsbDrag || !event || typeof event.clientY !== "number") return;
+    const { el } = vsbDrag;
+    if (typeof el.getBoundingClientRect !== "function") return;
+    let rect;
+    try {
+      rect = el.getBoundingClientRect();
+    } catch {
+      return;
+    }
+    const max = (el.scrollHeight || 0) - (el.clientHeight || 0);
+    if (!rect || !(rect.height > 0) || !(max > 0)) return;
+    const thumbH = Math.max(VSB_MIN_THUMB_PX, (rect.height * el.clientHeight) / el.scrollHeight);
+    const travel = Math.max(1, rect.height - thumbH);
+    el.scrollTop = vsbDrag.startTop + ((event.clientY - vsbDrag.startY) / travel) * max;
+    const entry = virtualScrollbars.get(el);
+    if (entry) updateVirtualThumb(entry);
+    if (typeof event.preventDefault === "function") event.preventDefault();
+  }
+
+  function onVirtualPointerUp() {
+    vsbDrag = null;
+  }
+
+  function onVirtualScroll(event) {
+    const doc = getDocument();
+    let target = event?.target;
+    if (doc && target === doc) target = doc.documentElement;
+    const entry = target ? virtualScrollbars.get(target) : null;
+    if (entry) updateVirtualThumb(entry);
+  }
+
+  function installVirtualScrollbars() {
+    if (vsbInstalled) return;
+    if (!isCoarsePointer()) return;
+    const doc = getDocument();
+    if (!doc || typeof doc.querySelectorAll !== "function") return;
+    if (typeof doc.addEventListener !== "function") return;
+    const parent = doc.body || doc.documentElement;
+    if (!parent || typeof parent.appendChild !== "function") return;
+    vsbInstalled = true;
+    doc.addEventListener("pointermove", onVirtualPointerMove, { capture: true, passive: false });
+    doc.addEventListener("pointerup", onVirtualPointerUp, { capture: true });
+    doc.addEventListener("pointercancel", onVirtualPointerUp, { capture: true });
+    doc.addEventListener("scroll", onVirtualScroll, { capture: true, passive: true });
+    try {
+      if (typeof window.addEventListener === "function") {
+        window.addEventListener("resize", refreshVirtualScrollbars);
+      }
+    } catch {
+      // Ignore listener failures.
+    }
+    refreshVirtualScrollbars();
+    try {
+      vsbScanTimer = window.setInterval(refreshVirtualScrollbars, VSB_SCAN_MS);
+    } catch {
+      vsbScanTimer = 0;
+    }
+  }
+
+  function uninstallVirtualScrollbars() {
+    vsbDrag = null;
+    if (vsbInstalled) {
+      const doc = getDocument();
+      if (doc && typeof doc.removeEventListener === "function") {
+        doc.removeEventListener("pointermove", onVirtualPointerMove, { capture: true });
+        doc.removeEventListener("pointerup", onVirtualPointerUp, { capture: true });
+        doc.removeEventListener("pointercancel", onVirtualPointerUp, { capture: true });
+        doc.removeEventListener("scroll", onVirtualScroll, { capture: true });
+      }
+      try {
+        if (typeof window.removeEventListener === "function") {
+          window.removeEventListener("resize", refreshVirtualScrollbars);
+        }
+      } catch {
+        // Ignore listener failures.
+      }
+    }
+    if (vsbScanTimer) {
+      try {
+        window.clearInterval(vsbScanTimer);
+      } catch {
+        // Ignore clear failures.
+      }
+      vsbScanTimer = 0;
+    }
+    for (const entry of virtualScrollbars.values()) removeVirtualThumb(entry);
+    virtualScrollbars.clear();
+    vsbInstalled = false;
   }
 
   function isInteractiveTouchNode(node) {
@@ -1607,6 +1843,7 @@
     if (!doc || typeof doc.addEventListener !== "function") return;
     if (isTouchCapable()) {
       installTouchStyles();
+      installVirtualScrollbars();
       doc.addEventListener("touchstart", onTouchStart, { capture: true, passive: true });
       doc.addEventListener("touchmove", onTouchMove, { capture: true, passive: false });
       doc.addEventListener("touchend", onTouchEnd, { capture: true, passive: false });
@@ -1620,6 +1857,7 @@
     touchDrag = null;
     stopTouchMomentum();
     touchActiveTarget = null;
+    uninstallVirtualScrollbars();
     if (!touchSliceInstalled) return;
     const doc = getDocument();
     if (doc && typeof doc.removeEventListener === "function") {
