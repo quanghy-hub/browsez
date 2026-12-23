@@ -30,6 +30,11 @@
     viewerTabsEnabled = event.detail?.enabled === true;
     if (viewerTabsEnabled) {
       installOpenWrapper();
+      if (isViewerPage()) {
+        installTouchSliceScroll();
+      } else {
+        uninstallTouchSliceScroll();
+      }
       if (isReportPage()) {
         autoSizeAllTextareas();
         registerTextareaInputListener();
@@ -39,6 +44,7 @@
       }
     } else {
       uninstallOpenWrapper();
+      uninstallTouchSliceScroll();
       stopTextareaAutoSizeTimer();
       removeCopyButton();
       resetReportFillGuard();
@@ -1126,5 +1132,390 @@
       window.clearInterval(viewerNameTimer);
       viewerNameTimer = null;
     }
+  }
+
+  // ===== Touch-to-Wheel CT Slice Scroll (mobile / touch devices on /ris/vrViewer) =====
+  const TOUCH_STYLE_ID = "ss-pacs-touch-style";
+  const TOUCH_INTERACTIVE_SELECTOR =
+    "button, a, input, select, textarea, label, [role='button'], [role='slider'], [role='menuitem'], [contenteditable='true']";
+  const TOUCH_SLICE_STEP_PX = 14;
+  const TOUCH_DEADZONE_PX = 6;
+  const TOUCH_MIN_IMAGE_SIDE = 120;
+  const TOUCH_MIN_CANVAS_SIDE = 40;
+  const TOUCH_WHEEL_DELTA = 100;
+  const TOUCH_MAX_STEPS_PER_FRAME = 6;
+  const TOUCH_VELOCITY_WINDOW_MS = 100;
+  const TOUCH_MOMENTUM_MIN_VELOCITY = 0.25;
+  const TOUCH_MOMENTUM_STOP_VELOCITY = 0.08;
+  const TOUCH_MOMENTUM_DECAY = 0.9;
+
+  let touchSliceInstalled = false;
+  let touchDrag = null;
+  let touchMomentumRaf = 0;
+  let touchStepRaf = 0;
+  let touchPendingDeltaY = 0;
+  let touchLastClientX = 0;
+  let touchLastClientY = 0;
+  let touchActiveTarget = null;
+  let touchMomentumVelocity = 0;
+  let touchMomentumTime = 0;
+
+  function isTouchCapable() {
+    try {
+      if ("ontouchstart" in window) return true;
+    } catch {
+      // Ignore restricted globals.
+    }
+    try {
+      const nav = getNavigator();
+      return Boolean(nav && Number(nav.maxTouchPoints) > 0);
+    } catch {
+      return false;
+    }
+  }
+
+  function installTouchStyles() {
+    const doc = getDocument();
+    if (!doc || typeof doc.createElement !== "function" || typeof doc.getElementById !== "function") {
+      return;
+    }
+    if (doc.getElementById(TOUCH_STYLE_ID)) return;
+    const parent = doc.head || doc.documentElement;
+    if (!parent || typeof parent.appendChild !== "function") return;
+    const style = doc.createElement("style");
+    style.id = TOUCH_STYLE_ID;
+    style.textContent =
+      "canvas{touch-action:none!important}html,body{overscroll-behavior-y:none!important}";
+    parent.appendChild(style);
+  }
+
+  function removeTouchStyles() {
+    const doc = getDocument();
+    if (!doc || typeof doc.getElementById !== "function") return;
+    const style = doc.getElementById(TOUCH_STYLE_ID);
+    if (!style) return;
+    try {
+      if (typeof style.remove === "function") style.remove();
+      else style.parentNode?.removeChild?.(style);
+    } catch {
+      // Ignore removal failures.
+    }
+  }
+
+  function isInteractiveTouchNode(node) {
+    if (!node || typeof node.closest !== "function") return false;
+    try {
+      return Boolean(node.closest(TOUCH_INTERACTIVE_SELECTOR));
+    } catch {
+      return false;
+    }
+  }
+
+  function isLargeViewerMedia(node, minSide) {
+    if (!node || typeof node.getBoundingClientRect !== "function") return true;
+    try {
+      const rect = node.getBoundingClientRect();
+      return rect && rect.width >= minSide && rect.height >= minSide;
+    } catch {
+      return false;
+    }
+  }
+
+  function findSliceScrollTarget(event, touch) {
+    const rawTarget = event?.target;
+    if (!rawTarget || isInteractiveTouchNode(rawTarget)) return null;
+    if (typeof rawTarget.closest === "function") {
+      try {
+        const directCanvas = rawTarget.closest("canvas");
+        if (directCanvas && isLargeViewerMedia(directCanvas, TOUCH_MIN_CANVAS_SIDE)) {
+          return directCanvas;
+        }
+      } catch {
+        // Fall through to hit testing.
+      }
+    }
+    const tag = String(rawTarget.tagName || "").toUpperCase();
+    if (tag === "CANVAS" && isLargeViewerMedia(rawTarget, TOUCH_MIN_CANVAS_SIDE)) {
+      return rawTarget;
+    }
+    if (tag === "IMG" && isLargeViewerMedia(rawTarget, TOUCH_MIN_IMAGE_SIDE)) {
+      return rawTarget;
+    }
+    const doc = getDocument();
+    if (doc && typeof doc.elementsFromPoint === "function" && touch) {
+      let layers = [];
+      try {
+        layers = doc.elementsFromPoint(touch.clientX, touch.clientY) || [];
+      } catch {
+        layers = [];
+      }
+      for (let i = 0; i < layers.length; i++) {
+        const el = layers[i];
+        if (!el) continue;
+        if (isInteractiveTouchNode(el)) return null;
+        const elTag = String(el.tagName || "").toUpperCase();
+        if (elTag === "CANVAS" && isLargeViewerMedia(el, TOUCH_MIN_CANVAS_SIDE)) return el;
+        if (elTag === "IMG" && isLargeViewerMedia(el, TOUCH_MIN_IMAGE_SIDE)) return el;
+      }
+    }
+    return null;
+  }
+
+  function scheduleTouchRaf(cb) {
+    try {
+      if (typeof window.requestAnimationFrame === "function") {
+        return window.requestAnimationFrame(cb);
+      }
+    } catch {
+      // Fall through to setTimeout.
+    }
+    return window.setTimeout(() => cb(Date.now()), 16);
+  }
+
+  function cancelTouchRaf(id) {
+    if (!id) return;
+    try {
+      if (typeof window.cancelAnimationFrame === "function") {
+        window.cancelAnimationFrame(id);
+        return;
+      }
+    } catch {
+      // Fall through to clearTimeout.
+    }
+    try {
+      window.clearTimeout(id);
+    } catch {
+      // Ignore clear failures.
+    }
+  }
+
+  function dispatchWheelStep(target, deltaY, clientX, clientY) {
+    if (!target || target.isConnected === false || typeof target.dispatchEvent !== "function") {
+      return false;
+    }
+    const init = {
+      deltaY,
+      deltaX: 0,
+      deltaZ: 0,
+      deltaMode: 0,
+      bubbles: true,
+      cancelable: true,
+      clientX,
+      clientY,
+    };
+    let ev;
+    try {
+      const WheelCtor =
+        typeof globalThis.WheelEvent === "function"
+          ? globalThis.WheelEvent
+          : typeof window.WheelEvent === "function"
+            ? window.WheelEvent
+            : null;
+      ev = WheelCtor ? new WheelCtor("wheel", init) : Object.assign(new Event("wheel", init), init);
+    } catch {
+      ev = { type: "wheel", ...init };
+    }
+    try {
+      target.dispatchEvent(ev);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function flushPendingWheelSteps() {
+    touchStepRaf = 0;
+    if (!touchActiveTarget || touchActiveTarget.isConnected === false) {
+      touchPendingDeltaY = 0;
+      return;
+    }
+    let steps = 0;
+    while (
+      Math.abs(touchPendingDeltaY) >= TOUCH_SLICE_STEP_PX &&
+      steps < TOUCH_MAX_STEPS_PER_FRAME
+    ) {
+      const dir = touchPendingDeltaY > 0 ? 1 : -1;
+      touchPendingDeltaY -= dir * TOUCH_SLICE_STEP_PX;
+      if (!dispatchWheelStep(touchActiveTarget, dir * TOUCH_WHEEL_DELTA, touchLastClientX, touchLastClientY)) {
+        touchPendingDeltaY = 0;
+        return;
+      }
+      steps += 1;
+    }
+    if (Math.abs(touchPendingDeltaY) >= TOUCH_SLICE_STEP_PX && !touchStepRaf) {
+      touchStepRaf = scheduleTouchRaf(flushPendingWheelSteps);
+    }
+  }
+
+  function stopTouchMomentum() {
+    if (touchMomentumRaf) {
+      cancelTouchRaf(touchMomentumRaf);
+      touchMomentumRaf = 0;
+    }
+    if (touchStepRaf) {
+      cancelTouchRaf(touchStepRaf);
+      touchStepRaf = 0;
+    }
+    touchMomentumVelocity = 0;
+    touchMomentumTime = 0;
+    touchPendingDeltaY = 0;
+  }
+
+  function runTouchMomentum(time) {
+    touchMomentumRaf = 0;
+    if (!viewerTabsEnabled || !touchActiveTarget || touchActiveTarget.isConnected === false) {
+      stopTouchMomentum();
+      return;
+    }
+    const now = typeof time === "number" && Number.isFinite(time) ? time : Date.now();
+    const dt = touchMomentumTime ? Math.min(Math.max(now - touchMomentumTime, 8), 34) : 16;
+    touchMomentumTime = now;
+    touchMomentumVelocity *= Math.pow(TOUCH_MOMENTUM_DECAY, dt / 16);
+    if (Math.abs(touchMomentumVelocity) < TOUCH_MOMENTUM_STOP_VELOCITY) {
+      touchMomentumVelocity = 0;
+      touchMomentumTime = 0;
+      flushPendingWheelSteps();
+      return;
+    }
+    touchPendingDeltaY += touchMomentumVelocity * dt;
+    flushPendingWheelSteps();
+    touchMomentumRaf = scheduleTouchRaf(runTouchMomentum);
+  }
+
+  function computeTouchVelocity(samples, now) {
+    if (!samples || samples.length < 2) return 0;
+    const latest = samples[samples.length - 1];
+    if (now - latest.t > TOUCH_VELOCITY_WINDOW_MS) return 0;
+    const cutoff = latest.t - TOUCH_VELOCITY_WINDOW_MS;
+    let earliest = samples[0];
+    for (let i = 0; i < samples.length - 1; i++) {
+      if (samples[i].t >= cutoff) {
+        earliest = samples[i];
+        break;
+      }
+    }
+    const dt = latest.t - earliest.t;
+    if (dt < 8) return 0;
+    // Positive velocity = finger moving up (scrolling forward / +deltaY).
+    return (earliest.y - latest.y) / dt;
+  }
+
+  function onTouchStart(event) {
+    if (!viewerTabsEnabled || !isViewerPage()) return;
+    stopTouchMomentum();
+    if (!event.touches || event.touches.length !== 1) {
+      touchDrag = null;
+      return;
+    }
+    const touch = event.touches[0];
+    const target = findSliceScrollTarget(event, touch);
+    if (!target) {
+      touchDrag = null;
+      return;
+    }
+    const now = Date.now();
+    touchActiveTarget = target;
+    touchLastClientX = touch.clientX;
+    touchLastClientY = touch.clientY;
+    touchDrag = {
+      identifier: touch.identifier,
+      startX: touch.clientX,
+      startY: touch.clientY,
+      lastY: touch.clientY,
+      lock: null,
+      target,
+      samples: [{ y: touch.clientY, t: now }],
+    };
+  }
+
+  function onTouchMove(event) {
+    if (!touchDrag || !viewerTabsEnabled) return;
+    if (!event.touches || event.touches.length !== 1) {
+      touchDrag = null;
+      stopTouchMomentum();
+      return;
+    }
+    const touch = event.touches[0];
+    if (touchDrag.identifier !== undefined && touch.identifier !== touchDrag.identifier) {
+      return;
+    }
+    const totalX = touch.clientX - touchDrag.startX;
+    const totalY = touch.clientY - touchDrag.startY;
+    if (!touchDrag.lock) {
+      if (Math.abs(totalX) < TOUCH_DEADZONE_PX && Math.abs(totalY) < TOUCH_DEADZONE_PX) {
+        return;
+      }
+      touchDrag.lock = Math.abs(totalY) >= Math.abs(totalX) * 0.9 ? "y" : "x";
+      if (touchDrag.lock === "y") {
+        touchDrag.lastY = touchDrag.startY;
+      }
+    }
+    if (touchDrag.lock !== "y") return;
+
+    if (event.cancelable) event.preventDefault();
+    if (typeof event.stopPropagation === "function") event.stopPropagation();
+
+    const now = Date.now();
+    const dy = touchDrag.lastY - touch.clientY;
+    touchDrag.lastY = touch.clientY;
+    touchLastClientX = touch.clientX;
+    touchLastClientY = touch.clientY;
+    touchPendingDeltaY += dy;
+    touchDrag.samples.push({ y: touch.clientY, t: now });
+    while (touchDrag.samples.length > 8) touchDrag.samples.shift();
+
+    if (!touchStepRaf) {
+      touchStepRaf = scheduleTouchRaf(flushPendingWheelSteps);
+    }
+  }
+
+  function onTouchEnd(event) {
+    if (!touchDrag) return;
+    const drag = touchDrag;
+    touchDrag = null;
+    if (drag.lock !== "y" || !viewerTabsEnabled) return;
+    if (event?.cancelable) event.preventDefault();
+    const velocity = computeTouchVelocity(drag.samples, Date.now());
+    if (Math.abs(velocity) >= TOUCH_MOMENTUM_MIN_VELOCITY) {
+      touchMomentumVelocity = velocity;
+      touchMomentumTime = 0;
+      if (!touchMomentumRaf) touchMomentumRaf = scheduleTouchRaf(runTouchMomentum);
+    } else {
+      flushPendingWheelSteps();
+    }
+  }
+
+  function onTouchCancel() {
+    touchDrag = null;
+    stopTouchMomentum();
+  }
+
+  function installTouchSliceScroll() {
+    if (touchSliceInstalled) return;
+    if (!isTouchCapable()) return;
+    const doc = getDocument();
+    if (!doc || typeof doc.addEventListener !== "function") return;
+    installTouchStyles();
+    doc.addEventListener("touchstart", onTouchStart, { capture: true, passive: true });
+    doc.addEventListener("touchmove", onTouchMove, { capture: true, passive: false });
+    doc.addEventListener("touchend", onTouchEnd, { capture: true, passive: false });
+    doc.addEventListener("touchcancel", onTouchCancel, { capture: true, passive: true });
+    touchSliceInstalled = true;
+  }
+
+  function uninstallTouchSliceScroll() {
+    touchDrag = null;
+    stopTouchMomentum();
+    touchActiveTarget = null;
+    if (!touchSliceInstalled) return;
+    const doc = getDocument();
+    if (doc && typeof doc.removeEventListener === "function") {
+      doc.removeEventListener("touchstart", onTouchStart, { capture: true });
+      doc.removeEventListener("touchmove", onTouchMove, { capture: true });
+      doc.removeEventListener("touchend", onTouchEnd, { capture: true });
+      doc.removeEventListener("touchcancel", onTouchCancel, { capture: true });
+    }
+    removeTouchStyles();
+    touchSliceInstalled = false;
   }
 })();

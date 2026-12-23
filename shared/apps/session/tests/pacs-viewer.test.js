@@ -374,3 +374,276 @@ function createCustomEvent(type, init) {
 function toPlain(value) {
   return JSON.parse(JSON.stringify(value));
 }
+
+function createTouchViewerHarness({ href = "https://bvthuduc.com/ris/vrViewer?study=1", canvas = null, layers = [] } = {}) {
+  const docListeners = new Map();
+  const rafQueue = [];
+  let rafId = 1;
+  let nowMs = 1000;
+  let installedStyle = null;
+  const styles = new Map();
+  const events = [];
+
+  const defaultCanvas = canvas || {
+    tagName: "CANVAS",
+    isConnected: true,
+    closest: (sel) => (sel === "canvas" ? defaultCanvas : null),
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 600 }),
+    dispatchEvent(ev) {
+      events.push(ev);
+      return true;
+    },
+  };
+
+  const doc = {
+    head: {
+      appendChild(el) {
+        if (el.id) styles.set(el.id, el);
+        installedStyle = el;
+      },
+    },
+    documentElement: {
+      appendChild(el) {
+        if (el.id) styles.set(el.id, el);
+        installedStyle = el;
+      },
+    },
+    createElement(tag) {
+      return {
+        tagName: tag.toUpperCase(),
+        id: "",
+        textContent: "",
+        remove() {
+          if (this.id) styles.delete(this.id);
+          installedStyle = null;
+        },
+      };
+    },
+    getElementById: (id) => styles.get(id) || null,
+    elementsFromPoint: () => (layers.length ? layers : [defaultCanvas]),
+    addEventListener(type, fn, opts) {
+      docListeners.set(type, { fn, opts });
+    },
+    removeEventListener(type) {
+      docListeners.delete(type);
+    },
+  };
+
+  const win = createMainWorldWindow(href);
+  win.ontouchstart = null;
+  win.document = doc;
+  win.requestAnimationFrame = (cb) => {
+    const id = rafId++;
+    rafQueue.push({ id, cb });
+    return id;
+  };
+  win.cancelAnimationFrame = (id) => {
+    const idx = rafQueue.findIndex((item) => item.id === id);
+    if (idx >= 0) rafQueue.splice(idx, 1);
+  };
+
+  const FakeDate = class extends Date {
+    static now() {
+      return nowMs;
+    }
+  };
+  const context = vm.createContext({
+    URL,
+    Date: FakeDate,
+    Math,
+    window: win,
+    document: doc,
+    navigator: { maxTouchPoints: 5 },
+    CustomEvent: createCustomEvent,
+    WheelEvent: function WheelEvent(type, init) {
+      this.type = type;
+      Object.assign(this, init);
+    },
+  });
+  vm.runInContext(mainWorldSource, context);
+
+  return {
+    canvas: defaultCanvas,
+    docListeners,
+    events,
+    styles,
+    getInstalledStyle: () => installedStyle,
+    enable: () => enableMainWorldPacs(context),
+    disable: () =>
+      vm.runInContext(
+        `window.dispatchEvent(new CustomEvent('session-switcher:pacs-config', { detail: { enabled: false } }))`,
+        context,
+      ),
+    emit(type, ev) {
+      docListeners.get(type)?.fn(ev);
+    },
+    advanceTime(ms) {
+      nowMs += ms;
+    },
+    flushRaf(maxFrames = 1) {
+      for (let i = 0; i < maxFrames && rafQueue.length; i++) {
+        const { cb } = rafQueue.shift();
+        cb(nowMs);
+      }
+    },
+    pendingRafs: () => rafQueue.length,
+  };
+}
+
+test("touch slice scroll dispatches stepped WheelEvents for vertical swipe on canvas and tears down on disable", () => {
+  const h = createTouchViewerHarness();
+  h.enable();
+  assert.ok(h.styles.get("ss-pacs-touch-style"), "touch CSS injected on viewer page");
+  assert.equal(h.docListeners.get("touchmove")?.opts?.passive, false);
+
+  const makeTouch = (x, y, id = 1) => ({ clientX: x, clientY: y, identifier: id });
+  let prevented = 0;
+  let stopped = 0;
+  const moveEv = (x, y) => ({
+    touches: [makeTouch(x, y)],
+    target: h.canvas,
+    cancelable: true,
+    preventDefault: () => (prevented += 1),
+    stopPropagation: () => (stopped += 1),
+  });
+
+  // Start at y=300, drag UP 42px -> 3 stepped +100 WheelEvents (remainder 0).
+  h.emit("touchstart", { touches: [makeTouch(150, 300)], target: h.canvas });
+  h.advanceTime(16);
+  h.emit("touchmove", moveEv(150, 290)); // crosses 6px deadzone, locks 'y' (dy=10)
+  h.advanceTime(16);
+  h.emit("touchmove", moveEv(150, 258)); // total dy = 42px -> 3 steps of 14px
+  h.flushRaf();
+
+  assert.equal(prevented, 2);
+  assert.equal(stopped, 2);
+  assert.equal(h.events.length, 3);
+  assert.deepEqual(
+    h.events.map((e) => e.deltaY),
+    [100, 100, 100],
+  );
+
+  // Reverse direction: drag DOWN 28px -> 2 stepped -100 WheelEvents.
+  h.events.length = 0;
+  h.advanceTime(16);
+  h.emit("touchmove", moveEv(150, 286));
+  h.flushRaf();
+  assert.deepEqual(
+    h.events.map((e) => e.deltaY),
+    [-100, -100],
+  );
+
+  // Wait > 100ms before lift (user stopped on a slice) -> no momentum.
+  h.advanceTime(150);
+  h.emit("touchend", { cancelable: true, preventDefault() {} });
+  assert.equal(h.pendingRafs(), 0);
+
+  // Disabling removes listeners and style.
+  h.disable();
+  assert.equal(h.styles.get("ss-pacs-touch-style"), undefined);
+  assert.equal(h.docListeners.size, 0);
+});
+
+test("touch slice scroll handles overlay div over canvas, ignores buttons, pinch and horizontal drag", () => {
+  const canvas = {
+    tagName: "CANVAS",
+    isConnected: true,
+    closest: () => null,
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 600 }),
+    dispatchEvent(ev) {
+      h.events.push(ev);
+      return true;
+    },
+  };
+  const overlay = {
+    tagName: "DIV",
+    closest: () => null,
+  };
+  const h = createTouchViewerHarness({ layers: [overlay, canvas] });
+  h.enable();
+
+  // Touching overlay above canvas still scrolls the canvas.
+  h.emit("touchstart", { touches: [{ clientX: 100, clientY: 300, identifier: 1 }], target: overlay });
+  h.advanceTime(16);
+  h.emit("touchmove", {
+    touches: [{ clientX: 100, clientY: 270, identifier: 1 }],
+    target: overlay,
+    cancelable: true,
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  h.flushRaf();
+  assert.ok(h.events.length >= 1, "overlay over canvas dispatches wheel events to canvas");
+
+  // Horizontal drag locks 'x' and does not preventDefault or emit wheel.
+  h.events.length = 0;
+  let horizPrevented = false;
+  h.emit("touchstart", { touches: [{ clientX: 100, clientY: 300, identifier: 2 }], target: overlay });
+  h.emit("touchmove", {
+    touches: [{ clientX: 140, clientY: 302, identifier: 2 }],
+    target: overlay,
+    cancelable: true,
+    preventDefault: () => (horizPrevented = true),
+  });
+  h.flushRaf();
+  assert.equal(horizPrevented, false);
+  assert.equal(h.events.length, 0);
+
+  // Two-finger pinch cancels active drag.
+  h.emit("touchstart", { touches: [{ clientX: 100, clientY: 300, identifier: 3 }], target: overlay });
+  h.emit("touchmove", {
+    touches: [
+      { clientX: 100, clientY: 280, identifier: 3 },
+      { clientX: 200, clientY: 280, identifier: 4 },
+    ],
+    target: overlay,
+    cancelable: true,
+    preventDefault: () => (horizPrevented = true),
+  });
+  assert.equal(horizPrevented, false);
+
+  // Button target is completely ignored.
+  const button = { tagName: "BUTTON", closest: (sel) => (sel.includes("button") ? button : null) };
+  h.emit("touchstart", { touches: [{ clientX: 10, clientY: 10, identifier: 5 }], target: button });
+  h.emit("touchmove", {
+    touches: [{ clientX: 10, clientY: 40, identifier: 5 }],
+    target: button,
+    cancelable: true,
+    preventDefault: () => (horizPrevented = true),
+  });
+  assert.equal(horizPrevented, false);
+});
+
+test("touch slice scroll flick momentum emits extra steps and stops on new touch", () => {
+  const h = createTouchViewerHarness();
+  h.enable();
+
+  const makeTouch = (y) => ({ clientX: 120, clientY: y, identifier: 1 });
+  h.emit("touchstart", { touches: [makeTouch(400)], target: h.canvas });
+  h.advanceTime(16);
+  h.emit("touchmove", {
+    touches: [makeTouch(380)],
+    target: h.canvas,
+    cancelable: true,
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  h.advanceTime(16);
+  h.emit("touchmove", {
+    touches: [makeTouch(320)],
+    target: h.canvas,
+    cancelable: true,
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  h.flushRaf();
+  const beforeEnd = h.events.length;
+  h.emit("touchend", { cancelable: true, preventDefault() {} });
+  h.advanceTime(16);
+  h.flushRaf(3);
+  assert.ok(h.events.length > beforeEnd, "flick momentum emits extra slice steps");
+
+  // New touch stops momentum immediately.
+  h.emit("touchstart", { touches: [makeTouch(200)], target: h.canvas });
+  assert.equal(h.pendingRafs(), 0);
+});
