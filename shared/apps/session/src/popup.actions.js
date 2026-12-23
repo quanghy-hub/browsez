@@ -257,6 +257,20 @@ async function setPacsViewerTabsEnabled(siteId, enabled) {
   );
 }
 
+async function setPacsTouchScrollSpeed(speed) {
+  const next = Number(speed);
+  pacsTouchScrollSpeed = [1, 2, 3, 4, 5, 6].includes(next) ? next : 1;
+  await chrome.storage.local.set({
+    [PACS_TOUCH_SCROLL_SPEED_KEY]: pacsTouchScrollSpeed,
+  });
+  try {
+    await send("setPacsTouchScrollSpeed", { speed: pacsTouchScrollSpeed });
+    setStatus(`PACS touch scroll speed: ${pacsTouchScrollSpeed}x.`);
+  } catch (error) {
+    setStatus(error.message, "error");
+  }
+}
+
 async function removeSession(siteId, slot) {
   const site = state.sites.find((item) => item.id === siteId);
   const session = site?.sessions?.[slot];

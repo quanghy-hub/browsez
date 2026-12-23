@@ -40,11 +40,16 @@ test("background enables PACS viewer tabs per configured site", async () => {
     supported: true,
     configured: true,
     enabled: true,
+    touchScrollSpeed: 1,
   });
   assert.deepEqual(toPlain(notifiedTabs), [
     {
       tabId: 7,
-      message: { type: "pacsViewerTabsConfigChanged", enabled: true },
+      message: {
+        type: "pacsViewerTabsConfigChanged",
+        enabled: true,
+        touchScrollSpeed: 1,
+      },
     },
   ]);
 });
@@ -101,6 +106,7 @@ test("background reports disabled config for unconfigured hosts", async () => {
     supported: false,
     configured: false,
     enabled: false,
+    touchScrollSpeed: 1,
   });
 });
 
@@ -119,7 +125,7 @@ test("content script forwards enabled config to the page world", async () => {
         },
         async sendMessage(message) {
           assert.equal(message.type, "getPacsViewerConfig");
-          return { ok: true, data: { enabled: true } };
+          return { ok: true, data: { enabled: true, touchScrollSpeed: 2 } };
         },
       },
     },
@@ -128,7 +134,10 @@ test("content script forwards enabled config to the page world", async () => {
   await new Promise((resolve) => setImmediate(resolve));
 
   assert.deepEqual(toPlain(dispatchedEvents), [
-    { type: "session-switcher:pacs-config", detail: { enabled: true } },
+    {
+      type: "session-switcher:pacs-config",
+      detail: { enabled: true, touchScrollSpeed: 2 },
+    },
   ]);
 });
 
@@ -157,11 +166,71 @@ test("content script forwards live toggle changes to the page world", async () =
   vm.runInContext(contentSource, context);
   await new Promise((resolve) => setImmediate(resolve));
 
-  messageListener({ type: "pacsViewerTabsConfigChanged", enabled: true });
+  messageListener({
+    type: "pacsViewerTabsConfigChanged",
+    enabled: true,
+    touchScrollSpeed: 3,
+  });
 
   assert.deepEqual(toPlain(dispatchedEvents), [
     { type: "session-switcher:pacs-config", detail: { enabled: false } },
-    { type: "session-switcher:pacs-config", detail: { enabled: true } },
+    {
+      type: "session-switcher:pacs-config",
+      detail: { enabled: true, touchScrollSpeed: 3 },
+    },
+  ]);
+});
+
+test("content script reads touch scroll speed from storage and forwards live storage changes", async () => {
+  let storageListener;
+  const dispatchedEvents = [];
+  const context = vm.createContext({
+    window: createEventTarget(
+      "https://pacs.example.test/ris/vrViewer?study=abc",
+      dispatchedEvents,
+    ),
+    CustomEvent: createCustomEvent,
+    chrome: {
+      runtime: {
+        onMessage: {
+          addListener() {},
+        },
+        async sendMessage() {
+          return { ok: true, data: { enabled: true } };
+        },
+      },
+      storage: {
+        local: {
+          async get(key) {
+            assert.equal(key, "pacsTouchScrollSpeed");
+            return { pacsTouchScrollSpeed: 2 };
+          },
+        },
+        onChanged: {
+          addListener(listener) {
+            storageListener = listener;
+          },
+        },
+      },
+    },
+  });
+  vm.runInContext(contentSource, context);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  storageListener(
+    { pacsTouchScrollSpeed: { newValue: 3 } },
+    "local",
+  );
+
+  assert.deepEqual(toPlain(dispatchedEvents), [
+    {
+      type: "session-switcher:pacs-config",
+      detail: { enabled: true, touchScrollSpeed: 2 },
+    },
+    {
+      type: "session-switcher:pacs-config",
+      detail: { enabled: true, touchScrollSpeed: 3 },
+    },
   ]);
 });
 
@@ -360,9 +429,9 @@ function createMainWorldContext(window) {
   });
 }
 
-function enableMainWorldPacs(context) {
+function enableMainWorldPacs(context, detail = { enabled: true }) {
   vm.runInContext(
-    `window.dispatchEvent(new CustomEvent('session-switcher:pacs-config', { detail: { enabled: true } }))`,
+    `window.dispatchEvent(new CustomEvent('session-switcher:pacs-config', { detail: ${JSON.stringify(detail)} }))`,
     context,
   );
 }
@@ -469,6 +538,7 @@ function createTouchViewerHarness({ href = "https://bvthuduc.com/ris/vrViewer?st
     styles,
     getInstalledStyle: () => installedStyle,
     enable: () => enableMainWorldPacs(context),
+    enableWithDetail: (detail) => enableMainWorldPacs(context, detail),
     disable: () =>
       vm.runInContext(
         `window.dispatchEvent(new CustomEvent('session-switcher:pacs-config', { detail: { enabled: false } }))`,
@@ -507,30 +577,32 @@ test("touch slice scroll dispatches stepped WheelEvents for vertical swipe on ca
     stopPropagation: () => (stopped += 1),
   });
 
-  // Start at y=300, drag UP 42px -> 3 stepped +100 WheelEvents (remainder 0).
+  // Start at y=300, drag UP 42px -> 3 stepped -100 WheelEvents (remainder 0).
   h.emit("touchstart", { touches: [makeTouch(150, 300)], target: h.canvas });
   h.advanceTime(16);
   h.emit("touchmove", moveEv(150, 290)); // crosses 6px deadzone, locks 'y' (dy=10)
   h.advanceTime(16);
   h.emit("touchmove", moveEv(150, 258)); // total dy = 42px -> 3 steps of 14px
   h.flushRaf();
+  assert.equal(h.events.length, 1, "steps play out one slice per frame, not as a burst");
+  h.flushRaf(2);
 
   assert.equal(prevented, 2);
   assert.equal(stopped, 2);
   assert.equal(h.events.length, 3);
   assert.deepEqual(
     h.events.map((e) => e.deltaY),
-    [100, 100, 100],
+    [-100, -100, -100],
   );
 
-  // Reverse direction: drag DOWN 28px -> 2 stepped -100 WheelEvents.
+  // Reverse direction: drag DOWN 28px -> 2 stepped +100 WheelEvents.
   h.events.length = 0;
   h.advanceTime(16);
   h.emit("touchmove", moveEv(150, 286));
-  h.flushRaf();
+  h.flushRaf(2);
   assert.deepEqual(
     h.events.map((e) => e.deltaY),
-    [-100, -100],
+    [100, 100],
   );
 
   // Wait > 100ms before lift (user stopped on a slice) -> no momentum.
@@ -544,7 +616,48 @@ test("touch slice scroll dispatches stepped WheelEvents for vertical swipe on ca
   assert.equal(h.docListeners.size, 0);
 });
 
-test("touch slice scroll handles overlay div over canvas, ignores buttons, pinch and horizontal drag", () => {
+test("touch slice scroll scales wheel steps with the configured speed", () => {
+  const h = createTouchViewerHarness();
+  h.enableWithDetail({ enabled: true, touchScrollSpeed: 3 });
+
+  const makeTouch = (x, y, id = 1) => ({ clientX: x, clientY: y, identifier: id });
+  const moveEv = (x, y) => ({
+    touches: [makeTouch(x, y)],
+    target: h.canvas,
+    cancelable: true,
+    preventDefault() {},
+    stopPropagation() {},
+  });
+
+  h.emit("touchstart", { touches: [makeTouch(150, 300)], target: h.canvas });
+  h.advanceTime(16);
+  h.emit("touchmove", moveEv(150, 290));
+  h.advanceTime(16);
+  h.emit("touchmove", moveEv(150, 258)); // 42px at 14/3 px per step -> 9 steps
+  h.flushRaf(9); // one step per frame; the rest flush on following frames
+
+  assert.equal(h.events.length, 9);
+  assert.ok(h.events.every((e) => e.deltaY === -100));
+
+  // Unknown speeds fall back to 1x.
+  h.events.length = 0;
+  h.enableWithDetail({ enabled: true, touchScrollSpeed: 99 });
+  h.advanceTime(16);
+  h.emit("touchmove", moveEv(150, 216)); // another 42px -> 3 steps
+  h.flushRaf(3);
+  assert.equal(h.events.length, 3);
+
+  // The top of the scale: 14px at 6x (14/6 px per step) -> 6 steps.
+  h.events.length = 0;
+  h.enableWithDetail({ enabled: true, touchScrollSpeed: 6 });
+  h.advanceTime(16);
+  h.emit("touchmove", moveEv(150, 202));
+  h.flushRaf(6);
+  assert.equal(h.events.length, 6);
+  assert.ok(h.events.every((e) => e.deltaY === -100));
+});
+
+test("touch slice scroll handles overlay div over canvas, ignores buttons and pinch, scrolls slices on horizontal drag", () => {
   const canvas = {
     tagName: "CANVAS",
     isConnected: true,
@@ -575,7 +688,8 @@ test("touch slice scroll handles overlay div over canvas, ignores buttons, pinch
   h.flushRaf();
   assert.ok(h.events.length >= 1, "overlay over canvas dispatches wheel events to canvas");
 
-  // Horizontal drag locks 'x' and does not preventDefault or emit wheel.
+  // Horizontal drag locks 'x' and walks slices like a vertical swipe:
+  // 40px right at 1x -> 2 stepped +100 WheelEvents.
   h.events.length = 0;
   let horizPrevented = false;
   h.emit("touchstart", { touches: [{ clientX: 100, clientY: 300, identifier: 2 }], target: overlay });
@@ -585,11 +699,15 @@ test("touch slice scroll handles overlay div over canvas, ignores buttons, pinch
     cancelable: true,
     preventDefault: () => (horizPrevented = true),
   });
-  h.flushRaf();
-  assert.equal(horizPrevented, false);
-  assert.equal(h.events.length, 0);
+  h.flushRaf(2);
+  assert.equal(horizPrevented, true);
+  assert.deepEqual(
+    h.events.map((e) => e.deltaY),
+    [100, 100],
+  );
 
   // Two-finger pinch cancels active drag.
+  horizPrevented = false;
   h.emit("touchstart", { touches: [{ clientX: 100, clientY: 300, identifier: 3 }], target: overlay });
   h.emit("touchmove", {
     touches: [
@@ -612,6 +730,88 @@ test("touch slice scroll handles overlay div over canvas, ignores buttons, pinch
     preventDefault: () => (horizPrevented = true),
   });
   assert.equal(horizPrevented, false);
+});
+
+test("horizontal wheel deltaX walks slices at the configured speed, vertical wheel passes through", () => {
+  const h = createTouchViewerHarness();
+  h.enableWithDetail({ enabled: true, touchScrollSpeed: 2 });
+
+  let prevented = false;
+  const wheelEv = (deltaX, deltaY) => ({
+    target: h.canvas,
+    clientX: 150,
+    clientY: 300,
+    deltaX,
+    deltaY,
+    deltaMode: 0,
+    cancelable: true,
+    preventDefault: () => (prevented = true),
+    stopPropagation() {},
+  });
+
+  // Vertical wheel is left for the viewer untouched.
+  h.emit("wheel", wheelEv(0, 100));
+  h.flushRaf();
+  assert.equal(prevented, false);
+  assert.equal(h.events.length, 0);
+
+  // One wheel event is clamped to a single notch (14px of travel), so even a
+  // ~100px tilt-wheel notch moves at most `speed` slices: 28px right at 2x
+  // (7px per step) -> 2 stepped +100 WheelEvents, not 4.
+  h.emit("wheel", wheelEv(28, 0));
+  assert.equal(prevented, true);
+  h.flushRaf();
+  assert.deepEqual(
+    h.events.map((e) => e.deltaY),
+    [100],
+    "second slice waits for the next frame instead of jumping with the first",
+  );
+  h.flushRaf();
+  assert.deepEqual(
+    h.events.map((e) => e.deltaY),
+    [100, 100],
+  );
+
+  // Line-mode deltas (deltaMode 1) scale x16 before the same clamp:
+  // 2 lines left -> 32px -> clamped to one notch back -> 2 steps at 2x.
+  h.events.length = 0;
+  h.emit("wheel", { ...wheelEv(-2, 0), deltaMode: 1 });
+  h.flushRaf(2);
+  assert.deepEqual(
+    h.events.map((e) => e.deltaY),
+    [-100, -100],
+  );
+});
+
+test("horizontal touch drag has no flick momentum after lift", () => {
+  const h = createTouchViewerHarness();
+  h.enable();
+
+  const makeTouch = (x) => ({ clientX: x, clientY: 300, identifier: 1 });
+  const moveEv = (x) => ({
+    touches: [makeTouch(x)],
+    target: h.canvas,
+    cancelable: true,
+    preventDefault() {},
+    stopPropagation() {},
+  });
+
+  // Fast sideways flick: 80px right in 16ms locks 'x' -> 5 steps at 1x.
+  h.emit("touchstart", { touches: [makeTouch(100)], target: h.canvas });
+  h.advanceTime(16);
+  h.emit("touchmove", moveEv(180));
+  h.flushRaf();
+  assert.equal(h.events.length, 1, "steps play out one slice per frame, not as a burst");
+
+  // Lifting the finger starts no momentum: only the steps already earned by
+  // the finger's travel drain (one per frame), then it stops for good.
+  h.advanceTime(16);
+  h.emit("touchend", { cancelable: true, preventDefault() {} });
+  h.flushRaf(10);
+  assert.equal(h.events.length, 5);
+  assert.equal(h.pendingRafs(), 0);
+  h.flushRaf(3);
+  assert.equal(h.events.length, 5);
 });
 
 test("touch slice scroll flick momentum emits extra steps and stops on new touch", () => {
@@ -666,7 +866,7 @@ test("touch slice scroll activates on viewer.html and subpath vrViewer URLs", ()
       preventDefault() {},
       stopPropagation() {},
     });
-    h.flushRaf();
+    h.flushRaf(2);
     assert.ok(h.events.length >= 2, `wheel steps dispatched on ${href}`);
   }
 });

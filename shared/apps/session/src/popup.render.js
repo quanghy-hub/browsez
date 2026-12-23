@@ -38,7 +38,7 @@ function renderMainView() {
   }
 
   sessionsEl.append(
-    createPacsViewerToggle(activeInfo.site),
+    createPacsViewerControls(activeInfo.site),
     ...activeInfo.site.sessions.map((session, index) =>
       createSessionRow(session, index),
     ),
@@ -298,6 +298,35 @@ function createSessionNameEditor(siteId, index, currentName) {
       { title: "Cancel renaming", onclick: cancelRenamingSession },
       "✕",
     ),
+  );
+}
+
+function createPacsViewerControls(site) {
+  return h(
+    "div",
+    { className: "pacs-viewer-controls" },
+    createPacsViewerToggle(site),
+    createTouchScrollSpeedControl(),
+  );
+}
+
+function createTouchScrollSpeedControl() {
+  const select = h(
+    "select",
+    {
+      "aria-label": "PACS touch scroll speed",
+      onchange: (event) => setPacsTouchScrollSpeed(event.target.value),
+    },
+    ...[1, 2, 3, 4, 5, 6].map((speed) =>
+      h("option", { value: String(speed) }, `${speed}x`),
+    ),
+  );
+  select.value = String(pacsTouchScrollSpeed);
+  return h(
+    "label",
+    { className: "feature-toggle" },
+    h("span", {}, "Touch scroll speed"),
+    select,
   );
 }
 

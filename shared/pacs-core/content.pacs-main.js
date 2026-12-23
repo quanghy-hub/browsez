@@ -9,6 +9,7 @@
   const TOUCH_VIEWER_PATH_RE = /(?:^|\/)(?:vrviewer|viewer\.html)$/i;
   const VIEWER_WINDOW_NAME_PREFIX = "session-switcher-pacs-viewer-";
   let viewerTabsEnabled = false;
+  let touchScrollSpeed = 1;
   let viewerNameTimer = null;
   let originalOpen = null;
   let wrappedOpen = null;
@@ -55,6 +56,7 @@
 
   window.addEventListener(CONFIG_EVENT_NAME, (event) => {
     viewerTabsEnabled = event.detail?.enabled === true;
+    touchScrollSpeed = normalizeTouchScrollSpeed(event.detail?.touchScrollSpeed);
     if (viewerTabsEnabled) {
       installOpenWrapper();
       if (isTouchViewerPage()) {
@@ -1170,11 +1172,12 @@
   const TOUCH_MIN_IMAGE_SIDE = 120;
   const TOUCH_MIN_CANVAS_SIDE = 40;
   const TOUCH_WHEEL_DELTA = 100;
-  const TOUCH_MAX_STEPS_PER_FRAME = 6;
+  const TOUCH_MAX_STEPS_PER_FRAME = 1;
   const TOUCH_VELOCITY_WINDOW_MS = 100;
   const TOUCH_MOMENTUM_MIN_VELOCITY = 0.25;
   const TOUCH_MOMENTUM_STOP_VELOCITY = 0.08;
   const TOUCH_MOMENTUM_DECAY = 0.9;
+  const TOUCH_SPEED_OPTIONS = [1, 2, 3, 4, 5, 6];
 
   let touchSliceInstalled = false;
   let touchDrag = null;
@@ -1186,6 +1189,11 @@
   let touchActiveTarget = null;
   let touchMomentumVelocity = 0;
   let touchMomentumTime = 0;
+
+  function normalizeTouchScrollSpeed(value) {
+    const speed = Number(value);
+    return TOUCH_SPEED_OPTIONS.includes(speed) ? speed : 1;
+  }
 
   function isTouchCapable() {
     try {
@@ -1363,25 +1371,36 @@
   }
 
   function flushPendingWheelSteps() {
+    // Direct calls (lift-off, momentum) can run while a step RAF is still
+    // queued; cancel it so its id is not orphaned past stopTouchMomentum().
+    if (touchStepRaf) cancelTouchRaf(touchStepRaf);
     touchStepRaf = 0;
     if (!touchActiveTarget || touchActiveTarget.isConnected === false) {
       touchPendingDeltaY = 0;
       return;
     }
+    const stepPx = TOUCH_SLICE_STEP_PX / touchScrollSpeed;
+    // A small epsilon keeps a fractional step (14/3 px at 3x) from losing a
+    // slice to floating-point rounding.
+    const thresholdPx = stepPx - 1e-6;
     let steps = 0;
+    // One slice per frame regardless of speed: a multi-slice step (a 3x
+    // wheel notch, a swipe) plays out slice by slice across frames instead
+    // of landing as one jump in a single tick. Leftover steps are flushed
+    // on the next frame by the reschedule below.
     while (
-      Math.abs(touchPendingDeltaY) >= TOUCH_SLICE_STEP_PX &&
+      Math.abs(touchPendingDeltaY) >= thresholdPx &&
       steps < TOUCH_MAX_STEPS_PER_FRAME
     ) {
       const dir = touchPendingDeltaY > 0 ? 1 : -1;
-      touchPendingDeltaY -= dir * TOUCH_SLICE_STEP_PX;
+      touchPendingDeltaY -= dir * stepPx;
       if (!dispatchWheelStep(touchActiveTarget, dir * TOUCH_WHEEL_DELTA, touchLastClientX, touchLastClientY)) {
         touchPendingDeltaY = 0;
         return;
       }
       steps += 1;
     }
-    if (Math.abs(touchPendingDeltaY) >= TOUCH_SLICE_STEP_PX && !touchStepRaf) {
+    if (Math.abs(touchPendingDeltaY) >= thresholdPx && !touchStepRaf) {
       touchStepRaf = scheduleTouchRaf(flushPendingWheelSteps);
     }
   }
@@ -1421,7 +1440,7 @@
     touchMomentumRaf = scheduleTouchRaf(runTouchMomentum);
   }
 
-  function computeTouchVelocity(samples, now) {
+  function computeTouchVelocity(samples, now, axis) {
     if (!samples || samples.length < 2) return 0;
     const latest = samples[samples.length - 1];
     if (now - latest.t > TOUCH_VELOCITY_WINDOW_MS) return 0;
@@ -1435,8 +1454,10 @@
     }
     const dt = latest.t - earliest.t;
     if (dt < 8) return 0;
-    // Positive velocity = finger moving up (scrolling forward / +deltaY).
-    return (earliest.y - latest.y) / dt;
+    // Matches the drag delta on the locked axis: dragging up/left gives a
+    // negative velocity, dragging down/right a positive one.
+    const coord = axis === "x" ? "x" : "y";
+    return (latest[coord] - earliest[coord]) / dt;
   }
 
   function onTouchStart(event) {
@@ -1460,10 +1481,11 @@
       identifier: touch.identifier,
       startX: touch.clientX,
       startY: touch.clientY,
+      lastX: touch.clientX,
       lastY: touch.clientY,
       lock: null,
       target,
-      samples: [{ y: touch.clientY, t: now }],
+      samples: [{ x: touch.clientX, y: touch.clientY, t: now }],
     };
   }
 
@@ -1487,20 +1509,31 @@
       touchDrag.lock = Math.abs(totalY) >= Math.abs(totalX) * 0.9 ? "y" : "x";
       if (touchDrag.lock === "y") {
         touchDrag.lastY = touchDrag.startY;
+      } else {
+        touchDrag.lastX = touchDrag.startX;
       }
     }
-    if (touchDrag.lock !== "y") return;
 
     if (event.cancelable) event.preventDefault();
     if (typeof event.stopPropagation === "function") event.stopPropagation();
 
     const now = Date.now();
-    const dy = touchDrag.lastY - touch.clientY;
-    touchDrag.lastY = touch.clientY;
+    // Both axes walk the slice stack: dragging down/right walks forward.
+    // (The viewer's wheel direction is inverted relative to the natural
+    // content-scroll feel on touch screens, and a horizontal swipe would
+    // otherwise do nothing at all — the viewer has no horizontal handler.)
+    let delta;
+    if (touchDrag.lock === "x") {
+      delta = touch.clientX - touchDrag.lastX;
+      touchDrag.lastX = touch.clientX;
+    } else {
+      delta = touch.clientY - touchDrag.lastY;
+      touchDrag.lastY = touch.clientY;
+    }
     touchLastClientX = touch.clientX;
     touchLastClientY = touch.clientY;
-    touchPendingDeltaY += dy;
-    touchDrag.samples.push({ y: touch.clientY, t: now });
+    touchPendingDeltaY += delta;
+    touchDrag.samples.push({ x: touch.clientX, y: touch.clientY, t: now });
     while (touchDrag.samples.length > 8) touchDrag.samples.shift();
 
     if (!touchStepRaf) {
@@ -1512,9 +1545,15 @@
     if (!touchDrag) return;
     const drag = touchDrag;
     touchDrag = null;
-    if (drag.lock !== "y" || !viewerTabsEnabled) return;
+    if ((drag.lock !== "y" && drag.lock !== "x") || !viewerTabsEnabled) return;
     if (event?.cancelable) event.preventDefault();
-    const velocity = computeTouchVelocity(drag.samples, Date.now());
+    // No momentum on the horizontal axis: a sideways flick would otherwise
+    // keep walking slices long after the finger lifts (dozens of slides).
+    if (drag.lock === "x") {
+      flushPendingWheelSteps();
+      return;
+    }
+    const velocity = computeTouchVelocity(drag.samples, Date.now(), drag.lock);
     if (Math.abs(velocity) >= TOUCH_MOMENTUM_MIN_VELOCITY) {
       touchMomentumVelocity = velocity;
       touchMomentumTime = 0;
@@ -1529,16 +1568,51 @@
     stopTouchMomentum();
   }
 
+  // Trackpads and tilt-wheel mice emit a dominant deltaX that the viewer
+  // ignores (it only binds vertical mousewheel, sign-only). Map it onto the
+  // same slice-step queue as a touch swipe: scrolling right walks forward.
+  function onWheel(event) {
+    if (!viewerTabsEnabled || event.ctrlKey) return;
+    const deltaX = Number(event.deltaX) || 0;
+    const deltaY = Number(event.deltaY) || 0;
+    if (!deltaX || Math.abs(deltaX) <= Math.abs(deltaY)) return;
+    const target = findSliceScrollTarget(event, event);
+    if (!target) return;
+    if (event.cancelable) event.preventDefault();
+    if (typeof event.stopPropagation === "function") event.stopPropagation();
+    stopTouchMomentum();
+    let scale = 1;
+    if (event.deltaMode === 1) scale = 16;
+    else if (event.deltaMode === 2) scale = 400;
+    touchActiveTarget = target;
+    touchLastClientX = event.clientX || 0;
+    touchLastClientY = event.clientY || 0;
+    // Clamp one wheel event to a single notch of travel: a tilt-wheel notch
+    // reports ~100px, which at 14px per step (fewer at 2x/3x) would jump
+    // dozens of slices in one click. Trackpad deltas are small, pass under
+    // the clamp, and still accumulate across events.
+    const added = Math.max(
+      -TOUCH_SLICE_STEP_PX,
+      Math.min(TOUCH_SLICE_STEP_PX, deltaX * scale),
+    );
+    touchPendingDeltaY += added;
+    if (!touchStepRaf) {
+      touchStepRaf = scheduleTouchRaf(flushPendingWheelSteps);
+    }
+  }
+
   function installTouchSliceScroll() {
     if (touchSliceInstalled) return;
-    if (!isTouchCapable()) return;
     const doc = getDocument();
     if (!doc || typeof doc.addEventListener !== "function") return;
-    installTouchStyles();
-    doc.addEventListener("touchstart", onTouchStart, { capture: true, passive: true });
-    doc.addEventListener("touchmove", onTouchMove, { capture: true, passive: false });
-    doc.addEventListener("touchend", onTouchEnd, { capture: true, passive: false });
-    doc.addEventListener("touchcancel", onTouchCancel, { capture: true, passive: true });
+    if (isTouchCapable()) {
+      installTouchStyles();
+      doc.addEventListener("touchstart", onTouchStart, { capture: true, passive: true });
+      doc.addEventListener("touchmove", onTouchMove, { capture: true, passive: false });
+      doc.addEventListener("touchend", onTouchEnd, { capture: true, passive: false });
+      doc.addEventListener("touchcancel", onTouchCancel, { capture: true, passive: true });
+    }
+    doc.addEventListener("wheel", onWheel, { capture: true, passive: false });
     touchSliceInstalled = true;
   }
 
@@ -1553,6 +1627,7 @@
       doc.removeEventListener("touchmove", onTouchMove, { capture: true });
       doc.removeEventListener("touchend", onTouchEnd, { capture: true });
       doc.removeEventListener("touchcancel", onTouchCancel, { capture: true });
+      doc.removeEventListener("wheel", onWheel, { capture: true });
     }
     removeTouchStyles();
     touchSliceInstalled = false;

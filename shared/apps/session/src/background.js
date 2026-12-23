@@ -122,6 +122,8 @@ async function handleMessage(message, sender) {
       );
     case "setPacsViewerTabsEnabled":
       return setPacsViewerTabsEnabled(message.siteId, message.enabled);
+    case "setPacsTouchScrollSpeed":
+      return setPacsTouchScrollSpeed(message.speed);
     case "switchProfile":
       return switchProfile(message.profileId);
     case "cloudflareVerify":

@@ -1,6 +1,8 @@
 // Hosts with viewer tabs enabled. Every page load in every tab checks this
 // short list instead of reading the whole session state.
 const PACS_VIEWER_HOSTS_KEY = "pacsViewerHosts";
+const PACS_TOUCH_SCROLL_SPEED_KEY = "pacsTouchScrollSpeed";
+const PACS_TOUCH_SCROLL_SPEEDS = [1, 2, 3, 4, 5, 6];
 
 // Content scripts are injected programmatically (the manifest no longer
 // declares them), so re-inject whenever a page finishes loading on a site
@@ -54,7 +56,32 @@ async function getPacsViewerConfig(pageUrl) {
     supported: Boolean(site),
     configured: Boolean(site),
     enabled: site?.pacsViewerTabsEnabled === true,
+    touchScrollSpeed: await getPacsTouchScrollSpeed(),
   };
+}
+
+function normalizePacsTouchScrollSpeed(value) {
+  const speed = Number(value);
+  return PACS_TOUCH_SCROLL_SPEEDS.includes(speed) ? speed : 1;
+}
+
+async function getPacsTouchScrollSpeed() {
+  const stored = await chrome.storage.local.get(PACS_TOUCH_SCROLL_SPEED_KEY);
+  return normalizePacsTouchScrollSpeed(stored[PACS_TOUCH_SCROLL_SPEED_KEY]);
+}
+
+// The speed is a device preference (kept out of synced session state), so it
+// lives in its own local storage key. Push it to every PACS tab right away.
+async function setPacsTouchScrollSpeed(speed) {
+  const next = normalizePacsTouchScrollSpeed(speed);
+  await chrome.storage.local.set({ [PACS_TOUCH_SCROLL_SPEED_KEY]: next });
+  const state = await getState();
+  await Promise.all(
+    state.sites
+      .filter((site) => site.pacsViewerTabsEnabled === true && site.host)
+      .map((site) => notifyPacsContentScripts(site)),
+  );
+  return next;
 }
 
 async function setPacsViewerTabsEnabled(siteId, enabled) {
@@ -87,6 +114,7 @@ async function notifyPacsContentScripts(site) {
   const tabs = await chrome.tabs.query({
     url: permissionOriginsForHost(site.host),
   });
+  const touchScrollSpeed = await getPacsTouchScrollSpeed();
   await Promise.all(
     tabs.map(async (tab) => {
       if (!tab.id) {
@@ -96,6 +124,7 @@ async function notifyPacsContentScripts(site) {
         await chrome.tabs.sendMessage(tab.id, {
           type: "pacsViewerTabsConfigChanged",
           enabled: site.pacsViewerTabsEnabled === true,
+          touchScrollSpeed,
         });
       } catch {
         await injectPacsContentScripts(tab.id);

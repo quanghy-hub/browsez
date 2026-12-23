@@ -8,6 +8,7 @@ async function init() {
   try {
     const [savedSync, savedSession] = await Promise.all([
       chrome.storage.local.get([
+        PACS_TOUCH_SCROLL_SPEED_KEY,
         SYNC_KEYS.workerUrl,
         SYNC_KEYS.apiCode,
         SYNC_KEYS.profile,
@@ -30,6 +31,9 @@ async function init() {
       await chrome.storage.local.set({ [SYNC_KEYS.apiCode]: apiCode });
       await chrome.storage.session.remove(SYNC_KEYS.apiCode);
     }
+
+    const savedSpeed = Number(savedSync[PACS_TOUCH_SCROLL_SPEED_KEY]);
+    pacsTouchScrollSpeed = [1, 2, 3, 4, 5, 6].includes(savedSpeed) ? savedSpeed : 1;
 
     syncWorkerUrl.value = savedSync[SYNC_KEYS.workerUrl] || DEFAULT_WORKER_URL;
     syncApiCode.value = apiCode;
