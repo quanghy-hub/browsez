@@ -6,6 +6,7 @@
 
   const CONFIG_EVENT_NAME = "session-switcher:pacs-config";
   const VIEWER_PATH = "/ris/vrViewer";
+  const TOUCH_VIEWER_PATH_RE = /(?:^|\/)(?:vrviewer|viewer\.html)$/i;
   const VIEWER_WINDOW_NAME_PREFIX = "session-switcher-pacs-viewer-";
   let viewerTabsEnabled = false;
   let viewerNameTimer = null;
@@ -18,19 +19,45 @@
   let reportFillRetryTimer = null;
   let reportFillGeneration = 0;
 
-  function isViewerPage() {
+  function isViewerUrl(href) {
     try {
-      return new URL(window.location.href).pathname === VIEWER_PATH;
+      const path = new URL(href).pathname.replace(/\/+$/, "").toLowerCase();
+      return path === VIEWER_PATH.toLowerCase();
     } catch {
       return false;
     }
+  }
+
+  function isTouchViewerUrl(href) {
+    try {
+      const path = new URL(href).pathname.replace(/\/+$/, "");
+      return TOUCH_VIEWER_PATH_RE.test(path);
+    } catch {
+      return false;
+    }
+  }
+
+  function isViewerPage() {
+    return isViewerUrl(window.location.href);
+  }
+
+  function isTouchViewerPage() {
+    if (isTouchViewerUrl(window.location.href)) return true;
+    try {
+      if (window.top && window.top !== window && isTouchViewerUrl(window.top.location.href)) {
+        return true;
+      }
+    } catch {
+      // Cross-origin top frame: ignore.
+    }
+    return false;
   }
 
   window.addEventListener(CONFIG_EVENT_NAME, (event) => {
     viewerTabsEnabled = event.detail?.enabled === true;
     if (viewerTabsEnabled) {
       installOpenWrapper();
-      if (isViewerPage()) {
+      if (isTouchViewerPage()) {
         installTouchSliceScroll();
       } else {
         uninstallTouchSliceScroll();
@@ -1317,6 +1344,18 @@
     }
     try {
       target.dispatchEvent(ev);
+      // Legacy RIS/DICOM viewers listen to `mousewheel` instead of `wheel`.
+      // Only fall back when no `wheel` listener prevented default, so modern
+      // viewers never double-scroll.
+      if (!ev.defaultPrevented && typeof window.Event === "function") {
+        const legacyWheelDelta = deltaY > 0 ? -120 : 120;
+        const mw = new window.Event("mousewheel", { bubbles: true, cancelable: true });
+        Object.defineProperty(mw, "wheelDelta", { value: legacyWheelDelta });
+        Object.defineProperty(mw, "wheelDeltaY", { value: legacyWheelDelta });
+        Object.defineProperty(mw, "clientX", { value: clientX });
+        Object.defineProperty(mw, "clientY", { value: clientY });
+        target.dispatchEvent(mw);
+      }
       return true;
     } catch {
       return false;
@@ -1401,7 +1440,7 @@
   }
 
   function onTouchStart(event) {
-    if (!viewerTabsEnabled || !isViewerPage()) return;
+    if (!viewerTabsEnabled || !isTouchViewerPage()) return;
     stopTouchMomentum();
     if (!event.touches || event.touches.length !== 1) {
       touchDrag = null;

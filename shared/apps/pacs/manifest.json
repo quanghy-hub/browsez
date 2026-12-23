@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Audio & PACS Controller",
   "description": "Tab and domain audio volume booster up to 400% plus PACS viewer workspace manager.",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "browser_specific_settings": {
     "gecko": {
       "id": "session-switcher@quanghy.hub",

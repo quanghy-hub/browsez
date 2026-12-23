@@ -647,3 +647,26 @@ test("touch slice scroll flick momentum emits extra steps and stops on new touch
   h.emit("touchstart", { touches: [makeTouch(200)], target: h.canvas });
   assert.equal(h.pendingRafs(), 0);
 });
+
+test("touch slice scroll activates on viewer.html and subpath vrViewer URLs", () => {
+  for (const href of [
+    "https://bvthuduc.com/viewer.html",
+    "https://bvthuduc.com/ris/viewer.html",
+    "https://bvthuduc.com/ris/vrViewer/",
+  ]) {
+    const h = createTouchViewerHarness({ href });
+    h.enable();
+    assert.ok(h.styles.get("ss-pacs-touch-style"), `touch CSS injected on ${href}`);
+    h.emit("touchstart", { touches: [{ clientX: 150, clientY: 300, identifier: 1 }], target: h.canvas });
+    h.advanceTime(16);
+    h.emit("touchmove", {
+      touches: [{ clientX: 150, clientY: 270, identifier: 1 }],
+      target: h.canvas,
+      cancelable: true,
+      preventDefault() {},
+      stopPropagation() {},
+    });
+    h.flushRaf();
+    assert.ok(h.events.length >= 2, `wheel steps dispatched on ${href}`);
+  }
+});
