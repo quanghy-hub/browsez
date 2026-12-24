@@ -1,6 +1,6 @@
 {
   "name": "session-switcher",
-  "version": "0.4.14",
+  "version": "0.4.15",
   "description": "Save and switch cookie-based login sessions for configured sites.",
   "private": true,
   "scripts": {

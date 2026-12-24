@@ -824,48 +824,39 @@ test("horizontal touch drag has no flick momentum after lift", () => {
   h.flushRaf();
   assert.equal(h.events.length, 1, "steps play out one slice per frame, not as a burst");
 
-  // Lifting the finger starts no momentum: only the steps already earned by
-  // the finger's travel drain (one per frame), then it stops for good.
+  // Lifting the finger clears queued steps too: nothing keeps walking.
   h.advanceTime(16);
   h.emit("touchend", { cancelable: true, preventDefault() {} });
-  h.flushRaf(10);
-  assert.equal(h.events.length, 5);
   assert.equal(h.pendingRafs(), 0);
-  h.flushRaf(3);
-  assert.equal(h.events.length, 5);
+  h.flushRaf(10);
+  assert.equal(h.events.length, 1);
 });
 
-test("touch slice scroll flick momentum emits extra steps and stops on new touch", () => {
+test("vertical touch drag stops exactly on finger lift with no momentum or queued tail", () => {
   const h = createTouchViewerHarness();
   h.enable();
 
   const makeTouch = (y) => ({ clientX: 120, clientY: y, identifier: 1 });
+  const moveEv = (y) => ({
+    touches: [makeTouch(y)],
+    target: h.canvas,
+    cancelable: true,
+    preventDefault() {},
+    stopPropagation() {},
+  });
   h.emit("touchstart", { touches: [makeTouch(400)], target: h.canvas });
   h.advanceTime(16);
-  h.emit("touchmove", {
-    touches: [makeTouch(380)],
-    target: h.canvas,
-    cancelable: true,
-    preventDefault() {},
-    stopPropagation() {},
-  });
+  h.emit("touchmove", moveEv(380));
   h.advanceTime(16);
-  h.emit("touchmove", {
-    touches: [makeTouch(320)],
-    target: h.canvas,
-    cancelable: true,
-    preventDefault() {},
-    stopPropagation() {},
-  });
+  h.emit("touchmove", moveEv(320)); // 80px -> 5 steps at 1x, 1 per frame
   h.flushRaf();
   const beforeEnd = h.events.length;
+  assert.equal(beforeEnd, 1, "steps play out one slice per frame while dragging");
+
   h.emit("touchend", { cancelable: true, preventDefault() {} });
   h.advanceTime(16);
   h.flushRaf(3);
-  assert.ok(h.events.length > beforeEnd, "flick momentum emits extra slice steps");
-
-  // New touch stops momentum immediately.
-  h.emit("touchstart", { touches: [makeTouch(200)], target: h.canvas });
+  assert.equal(h.events.length, beforeEnd, "no momentum or queued tail after lift");
   assert.equal(h.pendingRafs(), 0);
 });
 

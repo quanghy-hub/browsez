@@ -1173,10 +1173,6 @@
   const TOUCH_MIN_CANVAS_SIDE = 40;
   const TOUCH_WHEEL_DELTA = 100;
   const TOUCH_MAX_STEPS_PER_FRAME = 1;
-  const TOUCH_VELOCITY_WINDOW_MS = 100;
-  const TOUCH_MOMENTUM_MIN_VELOCITY = 0.25;
-  const TOUCH_MOMENTUM_STOP_VELOCITY = 0.08;
-  const TOUCH_MOMENTUM_DECAY = 0.9;
   const TOUCH_SPEED_OPTIONS = [1, 2, 3, 4, 5, 6];
   // Android overlay scrollbars are OS-drawn, fade out, and cannot be grabbed
   // by touch or a Bluetooth mouse, so the viewer gets its own draggable thumb.
@@ -1187,14 +1183,11 @@
 
   let touchSliceInstalled = false;
   let touchDrag = null;
-  let touchMomentumRaf = 0;
   let touchStepRaf = 0;
   let touchPendingDeltaY = 0;
   let touchLastClientX = 0;
   let touchLastClientY = 0;
   let touchActiveTarget = null;
-  let touchMomentumVelocity = 0;
-  let touchMomentumTime = 0;
   const virtualScrollbars = new Map();
   let vsbInstalled = false;
   let vsbScanTimer = 0;
@@ -1608,7 +1601,7 @@
 
   function flushPendingWheelSteps() {
     // Direct calls (lift-off, momentum) can run while a step RAF is still
-    // queued; cancel it so its id is not orphaned past stopTouchMomentum().
+    // queued; cancel it so its id is not orphaned past stopTouchSliceScroll().
     if (touchStepRaf) cancelTouchRaf(touchStepRaf);
     touchStepRaf = 0;
     if (!touchActiveTarget || touchActiveTarget.isConnected === false) {
@@ -1641,64 +1634,19 @@
     }
   }
 
-  function stopTouchMomentum() {
-    if (touchMomentumRaf) {
-      cancelTouchRaf(touchMomentumRaf);
-      touchMomentumRaf = 0;
-    }
+  // Finger lift ends scrolling exactly there: no flick momentum, no queued
+  // slice tail continuing after the touch is gone.
+  function stopTouchSliceScroll() {
     if (touchStepRaf) {
       cancelTouchRaf(touchStepRaf);
       touchStepRaf = 0;
     }
-    touchMomentumVelocity = 0;
-    touchMomentumTime = 0;
     touchPendingDeltaY = 0;
-  }
-
-  function runTouchMomentum(time) {
-    touchMomentumRaf = 0;
-    if (!viewerTabsEnabled || !touchActiveTarget || touchActiveTarget.isConnected === false) {
-      stopTouchMomentum();
-      return;
-    }
-    const now = typeof time === "number" && Number.isFinite(time) ? time : Date.now();
-    const dt = touchMomentumTime ? Math.min(Math.max(now - touchMomentumTime, 8), 34) : 16;
-    touchMomentumTime = now;
-    touchMomentumVelocity *= Math.pow(TOUCH_MOMENTUM_DECAY, dt / 16);
-    if (Math.abs(touchMomentumVelocity) < TOUCH_MOMENTUM_STOP_VELOCITY) {
-      touchMomentumVelocity = 0;
-      touchMomentumTime = 0;
-      flushPendingWheelSteps();
-      return;
-    }
-    touchPendingDeltaY += touchMomentumVelocity * dt;
-    flushPendingWheelSteps();
-    touchMomentumRaf = scheduleTouchRaf(runTouchMomentum);
-  }
-
-  function computeTouchVelocity(samples, now, axis) {
-    if (!samples || samples.length < 2) return 0;
-    const latest = samples[samples.length - 1];
-    if (now - latest.t > TOUCH_VELOCITY_WINDOW_MS) return 0;
-    const cutoff = latest.t - TOUCH_VELOCITY_WINDOW_MS;
-    let earliest = samples[0];
-    for (let i = 0; i < samples.length - 1; i++) {
-      if (samples[i].t >= cutoff) {
-        earliest = samples[i];
-        break;
-      }
-    }
-    const dt = latest.t - earliest.t;
-    if (dt < 8) return 0;
-    // Matches the drag delta on the locked axis: dragging up/left gives a
-    // negative velocity, dragging down/right a positive one.
-    const coord = axis === "x" ? "x" : "y";
-    return (latest[coord] - earliest[coord]) / dt;
   }
 
   function onTouchStart(event) {
     if (!viewerTabsEnabled || !isTouchViewerPage()) return;
-    stopTouchMomentum();
+    stopTouchSliceScroll();
     if (!event.touches || event.touches.length !== 1) {
       touchDrag = null;
       return;
@@ -1709,7 +1657,6 @@
       touchDrag = null;
       return;
     }
-    const now = Date.now();
     touchActiveTarget = target;
     touchLastClientX = touch.clientX;
     touchLastClientY = touch.clientY;
@@ -1721,7 +1668,6 @@
       lastY: touch.clientY,
       lock: null,
       target,
-      samples: [{ x: touch.clientX, y: touch.clientY, t: now }],
     };
   }
 
@@ -1729,7 +1675,7 @@
     if (!touchDrag || !viewerTabsEnabled) return;
     if (!event.touches || event.touches.length !== 1) {
       touchDrag = null;
-      stopTouchMomentum();
+      stopTouchSliceScroll();
       return;
     }
     const touch = event.touches[0];
@@ -1753,7 +1699,6 @@
     if (event.cancelable) event.preventDefault();
     if (typeof event.stopPropagation === "function") event.stopPropagation();
 
-    const now = Date.now();
     // Both axes walk the slice stack: dragging down/right walks forward.
     // (The viewer's wheel direction is inverted relative to the natural
     // content-scroll feel on touch screens, and a horizontal swipe would
@@ -1769,8 +1714,6 @@
     touchLastClientX = touch.clientX;
     touchLastClientY = touch.clientY;
     touchPendingDeltaY += delta;
-    touchDrag.samples.push({ x: touch.clientX, y: touch.clientY, t: now });
-    while (touchDrag.samples.length > 8) touchDrag.samples.shift();
 
     if (!touchStepRaf) {
       touchStepRaf = scheduleTouchRaf(flushPendingWheelSteps);
@@ -1783,25 +1726,12 @@
     touchDrag = null;
     if ((drag.lock !== "y" && drag.lock !== "x") || !viewerTabsEnabled) return;
     if (event?.cancelable) event.preventDefault();
-    // No momentum on the horizontal axis: a sideways flick would otherwise
-    // keep walking slices long after the finger lifts (dozens of slides).
-    if (drag.lock === "x") {
-      flushPendingWheelSteps();
-      return;
-    }
-    const velocity = computeTouchVelocity(drag.samples, Date.now(), drag.lock);
-    if (Math.abs(velocity) >= TOUCH_MOMENTUM_MIN_VELOCITY) {
-      touchMomentumVelocity = velocity;
-      touchMomentumTime = 0;
-      if (!touchMomentumRaf) touchMomentumRaf = scheduleTouchRaf(runTouchMomentum);
-    } else {
-      flushPendingWheelSteps();
-    }
+    stopTouchSliceScroll();
   }
 
   function onTouchCancel() {
     touchDrag = null;
-    stopTouchMomentum();
+    stopTouchSliceScroll();
   }
 
   // Trackpads and tilt-wheel mice emit a dominant deltaX that the viewer
@@ -1816,7 +1746,7 @@
     if (!target) return;
     if (event.cancelable) event.preventDefault();
     if (typeof event.stopPropagation === "function") event.stopPropagation();
-    stopTouchMomentum();
+    stopTouchSliceScroll();
     let scale = 1;
     if (event.deltaMode === 1) scale = 16;
     else if (event.deltaMode === 2) scale = 400;
@@ -1855,7 +1785,7 @@
 
   function uninstallTouchSliceScroll() {
     touchDrag = null;
-    stopTouchMomentum();
+    stopTouchSliceScroll();
     touchActiveTarget = null;
     uninstallVirtualScrollbars();
     if (!touchSliceInstalled) return;
