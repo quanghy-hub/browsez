@@ -29,18 +29,31 @@ export const orderingMethods = {
     if (!dragged || !target) return;
     const sourceGroup = dragged.parent;
 
-    if (targetGroup && dragged.parent !== targetGroup) {
-      // Moving across groups must bump updatedAt so LWW sync keeps the move.
+    const newParent = targetGroup || target.parent;
+    if (newParent !== dragged.parent) {
+      // Moving across groups must bump updatedAt so LWW sync keeps the move,
+      // including when the target group only comes from the target link.
       dragged.updatedAt = Date.now();
     }
-    dragged.parent = targetGroup || target.parent;
+    const sameGroup = dragged.parent === newParent;
+    dragged.parent = newParent;
 
     const groupLinks = this.getLinksForGroup(dragged.parent);
+    const draggedIdx = groupLinks.indexOf(dragged);
+    const targetIdx = groupLinks.indexOf(target);
     const filtered = groupLinks.filter((l) => l._id !== draggedId);
-    const targetIdx = filtered.findIndex((l) => l._id === targetId);
+    const filteredTargetIdx = filtered.findIndex((l) => l._id === targetId);
 
-    if (targetIdx !== -1) {
-      filtered.splice(targetIdx, 0, dragged);
+    if (filteredTargetIdx !== -1) {
+      // Same group, moving down: the target shifts one slot up once the
+      // dragged link is removed, so insert after it to land on its slot
+      // (inserting at the filtered index would leave an adjacent drop a
+      // no-op). Moving up (or across groups) inserts before the target.
+      const insertAt =
+        sameGroup && draggedIdx !== -1 && targetIdx !== -1 && draggedIdx < targetIdx
+          ? filteredTargetIdx + 1
+          : filteredTargetIdx;
+      filtered.splice(insertAt, 0, dragged);
     } else {
       filtered.push(dragged);
     }
@@ -88,7 +101,7 @@ export const orderingMethods = {
         this.groups.list[to],
         this.groups.list[from]
       ];
-      this.groups.orderUpdatedAt = Date.now();
+      this.stampGroupOrder();
     }
     this.saveData();
     this.onRender();
@@ -102,7 +115,7 @@ export const orderingMethods = {
 
     this.groups.list.splice(draggedIdx, 1);
     this.groups.list.splice(targetIdx, 0, draggedName);
-    this.groups.orderUpdatedAt = Date.now();
+    this.stampGroupOrder();
 
     this.saveData();
     this.onRender();

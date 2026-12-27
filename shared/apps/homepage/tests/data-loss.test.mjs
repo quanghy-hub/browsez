@@ -112,7 +112,10 @@ test('dropping a link into another group survives a last-write-wins merge', asyn
   };
   await listeners.drop[0]({
     target: grid,
-    dataTransfer: { getData: (type) => (type === 'text/plain' ? 'a' : '') },
+    dataTransfer: {
+      types: ['application/x-browsez-link-id'],
+      getData: (type) => (type === 'application/x-browsez-link-id' ? 'a' : '')
+    },
     preventDefault: () => {}
   });
 
@@ -203,27 +206,27 @@ test('merging tombstones drops entries past the TTL', () => {
   assert.deepEqual(merged, { fresh: now - 1000 });
 });
 
-/* ========== (4) THE DEFAULT FAVICON IS NOT GOOGLE ========== */
+/* ========== (4) THE DEFAULT FAVICON IS GOOGLE S2 WITH CHROME FALLBACK ========== */
 
-test('the default favicon never asks Google', (t) => {
-  assert.equal(getDefaultFaviconSource(), FAVICON_SOURCES.chrome);
-  assert.notEqual(getDefaultFaviconSource(), FAVICON_SOURCES.google);
+test('the default favicon uses Google S2 and keeps chrome selectable', (t) => {
+  assert.equal(getDefaultFaviconSource(), FAVICON_SOURCES.google);
+  assert.notEqual(getDefaultFaviconSource(), FAVICON_SOURCES.chrome);
 
-  // No `_favicon/` endpoint (Firefox, tests): the site's own icon.
-  const siteUrl = getFaviconUrl('https://example.com/doc?token=secret');
-  assert.equal(siteUrl, 'https://example.com/favicon.ico');
-  assert.doesNotMatch(siteUrl, /google\.com/);
+  // Default URL only sends the hostname to Google S2 at 128px.
+  const googleUrl = getFaviconUrl('https://example.com/doc?token=secret');
+  assert.equal(googleUrl, 'https://www.google.com/s2/favicons?domain=example.com&sz=128');
+  assert.doesNotMatch(googleUrl, /token|secret|doc/);
 
-  // Google stays available, but only when it is the chosen source.
-  assert.match(
-    getFaviconUrl('https://example.com/', FAVICON_SOURCES.google),
-    /^https:\/\/www\.google\.com\/s2\/favicons\?domain=example\.com/
+  // Explicit chrome source uses the site's own icon without `_favicon/`...
+  assert.equal(
+    getFaviconUrl('https://example.com/doc?token=secret', FAVICON_SOURCES.chrome),
+    'https://example.com/favicon.ico'
   );
 
-  // With the Chromium endpoint the browser's own cache is used (no network at all).
+  // ...and the Chromium `_favicon/` endpoint when available.
   mockGlobal(t, 'chrome', { runtime: { id: 'extension-id' } });
   assert.match(
-    getFaviconUrl('https://example.com/path'),
+    getFaviconUrl('https://example.com/path', FAVICON_SOURCES.chrome),
     /^chrome-extension:\/\/extension-id\/_favicon\/\?pageUrl=/
   );
 });
@@ -269,7 +272,7 @@ test('dragging the icon size slider previews live but saves once, on commit', as
 
 /* ========== (6) FAVICON PREVIEW IS DEBOUNCED ========== */
 
-test('typing a URL previews the favicon once, after a pause, and never via Google', async (t) => {
+test('typing a URL previews both favicons once, after a pause', async (t) => {
   mockGlobal(t, 'chrome', { runtime: { id: 'extension-id' } });
   mockGlobal(t, 'document', {
     activeElement: null,
@@ -317,7 +320,9 @@ test('typing a URL previews the favicon once, after a pause, and never via Googl
     title: 'Example',
     url: 'https://example.com/'
   });
+  await tick(5);
   refreshes = 0;
+  fetchCalls = 0;
 
   for (const value of ['https://exa', 'https://examp', 'https://example.com/']) {
     dom.inputUrl.value = value;
@@ -325,19 +330,22 @@ test('typing a URL previews the favicon once, after a pause, and never via Googl
   }
   await tick(120);
   assert.equal(refreshes, 0, 'no fetch per keystroke');
-  assert.equal(fetchCalls, 0, 'nothing is asked of Google');
+  assert.equal(fetchCalls, 0, 'no preview request before debounce');
 
   await tick(260);
   assert.equal(refreshes, 1, 'one preview after the typing pause');
-  assert.equal(fetchCalls, 0);
-  assert.equal(googlePreview.src, undefined, 'the Google preview is not loaded where _favicon exists');
+  assert.equal(fetchCalls, 2, 'Google S2 + icon.horse preview cycle runs once after debounce');
+  assert.equal(
+    googlePreview.src,
+    'https://www.google.com/s2/favicons?domain=example.com&sz=128'
+  );
   assert.match(chromePreview.src, /^chrome-extension:\/\/extension-id\/_favicon\//);
   assert.equal(inputs[0].value, FAVICON_SOURCES.google);
 });
 
-/* ========== NEW LINKS DO NOT DEFAULT TO GOOGLE ========== */
+/* ========== NEW LINKS DEFAULT TO GOOGLE S2 ========== */
 
-test('adding a link stores the browser icon as its favicon source', async (t) => {
+test('adding a link stores Google S2 as its favicon source', async (t) => {
   mockGlobal(t, 'document', {
     activeElement: null,
     addEventListener() {},
@@ -371,9 +379,9 @@ test('adding a link stores the browser icon as its favicon source', async (t) =>
 
   assert.equal(saved.length, 1);
   const [added] = links;
-  assert.equal(added.faviconSource, FAVICON_SOURCES.chrome);
-  assert.equal(added.faviconUrl, 'https://example.com/favicon.ico');
-  assert.doesNotMatch(added.faviconUrl, /google\.com/);
+  assert.equal(added.faviconSource, FAVICON_SOURCES.google);
+  assert.equal(added.faviconUrl, 'https://www.google.com/s2/favicons?domain=example.com&sz=128');
+  assert.doesNotMatch(added.faviconUrl, /token|secret|page/);
 });
 
 /* ========== HELPERS ========== */

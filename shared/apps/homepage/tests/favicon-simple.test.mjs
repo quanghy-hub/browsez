@@ -12,10 +12,15 @@ import { buildExportData } from '../src/newtab/sync-api.js';
 import { normalizeLinks, normalizeSettings } from '../src/newtab/storage.js';
 import { restoreGlobalsAfter } from './test-globals.mjs';
 
-test('builds candidate set for Google favicon source', () => {
+test('builds candidate set for Google favicon source with site and icon.horse fallback without _favicon', () => {
+  delete globalThis.chrome;
   const googleCandidates = getFaviconCandidates('https://example.com/path?token=secret');
 
-  assert.equal(googleCandidates[0], 'https://www.google.com/s2/favicons?domain=example.com&sz=128');
+  assert.deepEqual(googleCandidates, [
+    'https://www.google.com/s2/favicons?domain=example.com&sz=128',
+    'https://example.com/favicon.ico',
+    'https://icon.horse/icon/example.com?fallback=404'
+  ]);
   assert.equal(
     googleCandidates.some((url) => url.startsWith('chrome-extension://')),
     false
@@ -30,12 +35,13 @@ test('appends icon.horse last where the _favicon endpoint is unavailable', () =>
   assert.equal(candidates.at(-1), 'https://icon.horse/icon/example.com?fallback=404');
 });
 
-test('does not append icon.horse when the _favicon endpoint exists', (t) => {
+test('appends icon.horse on Chromium so Google S2 misses do not lock into blurry _favicon/', (t) => {
   restoreGlobalsAfter(t, ['chrome']);
   globalThis.chrome = { runtime: { id: 'extension-id' } };
 
   assert.deepEqual(getFaviconCandidates('https://example.com/path'), [
-    'https://www.google.com/s2/favicons?domain=example.com&sz=128'
+    'https://www.google.com/s2/favicons?domain=example.com&sz=128',
+    'https://icon.horse/icon/example.com?fallback=404'
   ]);
 });
 
@@ -53,7 +59,7 @@ test('fills missing favicon URLs with the default 128px source', () => {
   assert.match(link.faviconUrl, /[?&]sz=128$/);
 });
 
-test('keeps Google favicon URLs in the shared synchronized links payload', () => {
+test('omits derived faviconUrl from the shared synchronized links payload', () => {
   const faviconUrl = getDefaultFaviconUrl('https://example.com/');
   const state = {
     groups: { list: ['A'], pinned: ['A'], selected: 'A' },
@@ -72,9 +78,11 @@ test('keeps Google favicon URLs in the shared synchronized links payload', () =>
 
   const exported = buildExportData(state, 3);
 
-  assert.equal(exported.links[0].faviconUrl, faviconUrl);
+  assert.equal('faviconUrl' in exported.links[0], false);
   assert.equal(exported.links[0].faviconSource, FAVICON_SOURCES.google);
   assert.equal(exported.profileId, 'mobile');
+  // Original in-memory state stays untouched.
+  assert.equal(state.links[0].faviconUrl, faviconUrl);
 });
 
 test('buildExportData includes deletedMap tombstones in the sync payload', () => {

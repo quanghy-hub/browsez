@@ -3,9 +3,12 @@ import { clampNumber, sendRuntimeMessage } from "./foundation-kit/index.js";
 import { normalizeUrl } from "./url-kit/index.js";
 import { scoreMediaCandidate, pickBestMediaCandidate } from "./media-detector/index.js";
 
+import { isMagnetUrl } from "./engineRouter.js";
+
 export {
   getActiveTab,
   clampNumber,
+  isMagnetUrl,
   scoreMediaCandidate,
   pickBestMediaCandidate,
 };
@@ -25,14 +28,19 @@ export function normalizePlayableUrl(value) {
       return `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
     }
   } catch {
-    return url;
+    return "";
   }
 
   return url;
 }
 
-export function requiresUrl(tool) {
-  return !["subliminal", "spotdl"].includes(tool);
+export function normalizeDownloadSource(value, tool) {
+  const raw = String(value || "").trim();
+  if (!raw) return "";
+  if ((tool === "auto" || tool === "gopeed") && isMagnetUrl(raw)) {
+    return raw;
+  }
+  return normalizePlayableUrl(raw);
 }
 
 export function isFacebookReelsListing(url) {

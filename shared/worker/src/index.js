@@ -19,6 +19,7 @@ import {
 } from './storage.js';
 import { stateWriteRejection } from './models.js';
 import { RateLimiter } from './rate-limiter.js';
+import { FAVICON_RATE_LIMIT_MAX_REQUESTS, handleFaviconRequest } from './favicon.js';
 
 export { RateLimiter };
 
@@ -110,6 +111,26 @@ export default {
     }
 
     const url = new URL(request.url);
+    if (/^\/favicon\/?$/.test(url.pathname)) {
+      const clientIp = getClientIp(request);
+      const authFailureKey = `auth-fail:${clientIp}`;
+      if (await checkRateLimit(authFailureKey, env, { max: AUTH_FAILURE_LIMIT, peek: true })) {
+        return tooManyRequests();
+      }
+      if (!(await isAuthorized(request, env))) {
+        await checkRateLimit(authFailureKey, env, { max: AUTH_FAILURE_LIMIT });
+        return errorResponse('Unauthorized', 401);
+      }
+      if (await checkRateLimit(`favicon:${clientIp}`, env, { max: FAVICON_RATE_LIMIT_MAX_REQUESTS })) {
+        return tooManyRequests();
+      }
+      try {
+        return await handleFaviconRequest(request, env, url);
+      } catch (err) {
+        return failureResponse(err, 'Favicon request failed');
+      }
+    }
+
     const route = parseRoute(url.pathname);
     if (route?.invalid) {
       return errorResponse('Bad request', 400);

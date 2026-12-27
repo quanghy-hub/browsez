@@ -1,12 +1,12 @@
 export function getDomRefs() {
+  const radiosNamed = (name) =>
+    Array.from(document.querySelectorAll(`input[name="${name}"]`));
   const getRadioVal = (name) =>
-    /** @type {HTMLInputElement | null} */ (
-      document.querySelector(`input[name="${name}"]:checked`)
-    )?.value || '';
+    radiosNamed(name).find((el) => /** @type {HTMLInputElement} */ (el).checked)?.value || '';
   const setRadioVal = (name, val) => {
-    const el = /** @type {HTMLInputElement | null} */ (
-      document.querySelector(`input[name="${name}"][value="${val}"]`)
-    );
+    // Compare .value directly instead of interpolating it into a selector:
+    // a profile id containing a quote would break (or escape) the selector.
+    const el = radiosNamed(name).find((radio) => radio.value === val);
     if (el) el.checked = true;
   };
   const addRadioListener = (name, event, cb) => {

@@ -6,16 +6,8 @@ Uses Python stdlib (ast, tokenize, sys, pathlib) for zero-dependency static anal
 
 import os
 import ast
-import builtins
 import pathlib
 import sys
-
-BUILTIN_NAMES = set(dir(builtins)) | {
-    "__file__",
-    "__name__",
-    "__doc__",
-    "__package__",
-}
 
 
 class CodeLinter(ast.NodeVisitor):
@@ -103,15 +95,11 @@ def lint_python_file(file_path: pathlib.Path) -> tuple[list[str], list[str]]:
 
 def main():
     target_dirs = [pathlib.Path(os.environ.get("REEL_HOST_DIR", "host")), pathlib.Path("tests")]
-    single_files = [pathlib.Path("extract_helium_cookies.py")]
 
     files = []
     for d in target_dirs:
         if d.exists() and d.is_dir():
             files.extend(sorted(d.glob("*.py")))
-    for sf in single_files:
-        if sf.exists() and sf.is_file():
-            files.append(sf)
 
     total_errors = []
     total_warnings = []

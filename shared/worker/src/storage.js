@@ -209,11 +209,11 @@ export async function writeState(bucket, appId, incoming) {
   };
 
   if (profileId) {
-    next.profiles[profileId] = normalizeProfile(payload.profile, groups);
+    next.profiles[profileId] = normalizeProfile(payload.profile, nextGroups);
   } else {
     Object.entries(asObject(payload.profiles)).forEach(([id, profile]) => {
       if (APP_ID_PATTERN.test(id)) {
-        next.profiles[id] = normalizeProfile(profile, groups);
+        next.profiles[id] = normalizeProfile(profile, nextGroups);
       }
     });
   }

@@ -1,3 +1,4 @@
+import ipaddress
 import re
 import urllib.parse
 
@@ -14,14 +15,102 @@ def is_site_hostname(hostname):
     return len(hostname_labels(hostname)) >= 2
 
 
+def _has_forbidden_chars(url):
+    return any(
+        ord(char) < 32 or 127 <= ord(char) < 160 or char.isspace() or char == "\\"
+        for char in url
+    )
+
+
+def _parsed_ip(hostname):
+    try:
+        return ipaddress.ip_address(hostname)
+    except (ValueError, TypeError):
+        return None
+
+
+def _is_rejected_ip(ip):
+    if ip is None:
+        return False
+    # IPv4-mapped / 6to4 / Teredo wrappers must not smuggle a private v4.
+    mapped = getattr(ip, "ipv4_mapped", None)
+    if mapped is not None and _is_rejected_ip(mapped):
+        return True
+    sixtofour = getattr(ip, "sixtofour", None)
+    if sixtofour is not None and _is_rejected_ip(sixtofour):
+        return True
+    teredo = getattr(ip, "teredo", None)
+    if teredo is not None and _is_rejected_ip(teredo[0]):
+        return True
+    return bool(
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip.is_unspecified
+        or not ip.is_global
+    )
+
+
+_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$")
+
+
+def _validate_domain_hostname(hostname):
+    host = hostname.rstrip(".").lower()
+    if not host or len(host) > 253:
+        raise ValueError("Invalid URL")
+    if host == "localhost" or host.endswith(".localhost") or host.endswith(".local"):
+        raise ValueError("Invalid URL")
+    if not is_site_hostname(host):
+        raise ValueError("Invalid URL")
+    # IDNA-encode unicode labels, then enforce plain DNS label syntax.
+    try:
+        ascii_host = host.encode("idna").decode("ascii")
+    except (UnicodeError, ValueError):
+        raise ValueError("Invalid URL") from None
+    labels = hostname_labels(ascii_host)
+    if len(labels) < 2:
+        raise ValueError("Invalid URL")
+    for label in labels:
+        if not (1 <= len(label) <= 63) or not _LABEL_RE.fullmatch(label):
+            raise ValueError("Invalid URL")
+    # A numeric TLD means this was meant to be an IP literal (and it did not
+    # parse as a valid public IP above).
+    if labels[-1].isdigit():
+        raise ValueError("Invalid URL")
+    return host
+
+
 def validate_url(url):
     if not url or not isinstance(url, str):
         raise ValueError("URL must be a non-empty string")
-    parsed = urllib.parse.urlparse(url)
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
-        raise ValueError(f"Invalid URL: {url}")
-    if not is_site_hostname(parsed.hostname):
-        raise ValueError(f"URL host is not a domain name: {url}")
+    if _has_forbidden_chars(url):
+        raise ValueError("Invalid URL")
+    try:
+        parsed = urllib.parse.urlparse(url)
+    except ValueError:
+        raise ValueError("Invalid URL") from None
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.hostname:
+        raise ValueError("Invalid URL")
+    # Embedded credentials must never reach download tools, logs or state.
+    try:
+        username = parsed.username
+        password = parsed.password
+        _port = parsed.port
+    except ValueError:
+        raise ValueError("Invalid URL") from None
+    if username is not None or password is not None or "@" in (parsed.netloc or ""):
+        raise ValueError("Invalid URL")
+    hostname = parsed.hostname
+    if hostname == "localhost" or hostname.endswith(".localhost") or hostname.endswith(".local"):
+        raise ValueError("Invalid URL")
+    ip = _parsed_ip(hostname)
+    if ip is not None:
+        if _is_rejected_ip(ip):
+            raise ValueError("Invalid URL")
+        return url
+    _validate_domain_hostname(hostname)
     return url
 
 
@@ -55,15 +144,12 @@ def normalize_single_watch_url(url):
 
 
 def normalize_optional_url(url):
-    if not url:
+    if not url or not isinstance(url, str):
         return ""
     try:
-        parsed = urllib.parse.urlparse(url)
-        if parsed.scheme in ("http", "https"):
-            return url
-    except Exception:
-        pass
-    return ""
+        return validate_url(url)
+    except (ValueError, TypeError):
+        return ""
 
 
 def is_facebook_reels_listing(url):
@@ -75,3 +161,17 @@ def is_facebook_reels_listing(url):
         return on_facebook and path.endswith("/reels") and not re.search(r"/reel/\d+", path)
     except Exception:
         return False
+
+
+def is_magnet_url(url):
+    if not url or not isinstance(url, str):
+        return False
+    if any(ord(char) < 32 or 127 <= ord(char) < 160 for char in url):
+        return False
+    return bool(re.match(r"^magnet:\?(?:.*&)?xt=urn:(?:btih|btmh):[A-Za-z0-9]+", url, re.IGNORECASE))
+
+
+def validate_gopeed_source(source):
+    if is_magnet_url(source):
+        return source
+    return validate_url(source)

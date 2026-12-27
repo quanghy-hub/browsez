@@ -17,9 +17,18 @@ export function createFaviconSourcePicker({ inputs, previews }) {
 
   async function refresh(pageUrl) {
     const currentRequestId = ++requestId;
-    previews.forEach(({ element }) => element.removeAttribute('src'));
+    // Keep the previous preview visible until its replacement resolves, so a
+    // slow/failed lookup never blanks the other (or this) preview. Snapshot
+    // then restore synchronously: removeAttribute signals a fresh lookup
+    // without an observable blank frame.
+    previews.forEach(({ element }) => {
+      if (!element) return;
+      const previousSrc = element.src;
+      element.removeAttribute?.('src');
+      if (previousSrc) element.src = previousSrc;
+    });
 
-    const results = await Promise.all(
+    const settled = await Promise.allSettled(
       previews.map(async ({ element, source }) => ({
         element,
         source,
@@ -28,8 +37,12 @@ export function createFaviconSourcePicker({ inputs, previews }) {
     );
     if (currentRequestId !== requestId) return;
 
-    results.forEach(({ element, url }) => {
+    settled.forEach((result) => {
+      if (result.status !== 'fulfilled') return;
+      const { element, url } = result.value;
+      if (element.isConnected === false) return;
       if (url) element.src = url;
+      else element.removeAttribute?.('src');
     });
   }
 

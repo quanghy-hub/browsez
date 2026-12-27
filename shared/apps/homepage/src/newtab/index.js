@@ -4,6 +4,7 @@ import { getDomRefs } from './dom.js';
 import { bindDragDrop } from './drag-drop.js';
 import { bindEditModeActivation } from './edit-mode.js';
 import { describeFocus, restoreFocus } from './focus-restore.js';
+import { getSyncSettings } from './cloudflare-sync.js';
 import { createHomeRenderer } from './home-renderer.js';
 import { closeTopmostLayer } from './layers.js';
 import { createModalController } from './modal-controller.js';
@@ -23,6 +24,11 @@ import { createUndoBar } from './undo-bar.js';
   /* ========== DOM REFS ========== */
   const dom = getDomRefs();
   const { editModeBtn, quickActionStatus, syncProfileSelect } = dom;
+  // Hoisted so callbacks registered above their construction sites (render,
+  // refresh, Back handlers) can never hit a temporal dead zone.
+  let settingsController;
+  let syncController;
+  let modalController;
   const IS_TOUCH_DEVICE =
     window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
 
@@ -69,6 +75,7 @@ import { createUndoBar } from './undo-bar.js';
     getLinksForGroup: (groupName) => store.getLinksForGroup(groupName),
     getSelectedGroup: () => store.selectedGroup,
     getSettings: () => store.settings,
+    getSyncConfig: () => getSyncSettings(dom),
     isEditMode: () => store.isEditMode,
     onAddCurrent: () => addCurrentPage(),
     onAddGroup: () => openAddGroupModal(),
@@ -90,7 +97,7 @@ import { createUndoBar } from './undo-bar.js';
   const pushBackEntry = (kind) => backHistory.push(kind);
   const popBackEntry = (kind) => backHistory.pop(kind);
 
-  const settingsController = createSettingsController({
+  settingsController = createSettingsController({
     applySettings,
     clearFaviconCache: () => store.clearFaviconCache(),
     dom,
@@ -120,7 +127,15 @@ import { createUndoBar } from './undo-bar.js';
     document.body.classList.toggle('has-scroll-overflow', overflows);
   }
 
-  window.addEventListener('resize', syncScrollEndSpace);
+  let scrollSyncRafId = 0;
+  function scheduleSyncScrollEndSpace() {
+    if (scrollSyncRafId) return;
+    scrollSyncRafId = requestAnimationFrame(() => {
+      scrollSyncRafId = 0;
+      syncScrollEndSpace();
+    });
+  }
+  window.addEventListener('resize', scheduleSyncScrollEndSpace);
 
   function setQuickActionStatus(message, type = '') {
     if (!quickActionStatus) return;
@@ -147,7 +162,7 @@ import { createUndoBar } from './undo-bar.js';
     render();
   }
 
-  const modalController = createModalController({
+  modalController = createModalController({
     dom,
     deleteGroup: (groupName) => deleteGroupWithUndo(groupName),
     deleteLink: (linkId) => deleteLinkWithUndo(linkId),
@@ -163,6 +178,7 @@ import { createUndoBar } from './undo-bar.js';
     render,
     saveData: (options) => store.saveData(options),
     setSelectedGroup: (groupName) => store.setSelectedGroup(groupName),
+    stampGroupOrder: () => store.stampGroupOrder(),
     togglePinGroup: (groupName) => store.togglePinGroup(groupName)
   });
 
@@ -201,7 +217,7 @@ import { createUndoBar } from './undo-bar.js';
     undoBar.show(`Deleted “${removed.title || removed.url}”`, () => {
       store.restoreLink(removed);
       // The undo button is gone with the bar: put focus back on the restored link.
-      focusAfterRender(`.link-item[data-id="${CSS.escape(removed._id)}"]`);
+      focusAfterRender(() => findLinkEl(removed._id));
     });
   }
 
@@ -213,21 +229,45 @@ import { createUndoBar } from './undo-bar.js';
       `Deleted group “${removed.name}”${count ? ` and ${count} link${count === 1 ? '' : 's'}` : ''}`,
       () => {
         store.restoreGroup(removed);
-        const name = CSS.escape(removed.name);
         focusAfterRender(
-          `.pinned-group-header[data-group-name="${name}"], #group-tabs .tab[data-group-name="${name}"]`
+          () => findPinnedHeaderEl(removed.name) || findGroupTabEl(removed.name)
         );
       }
     );
   }
 
+  // Dataset-matching lookups instead of interpolated selectors: group names
+  // and ids may contain quotes, which CSS.escape handling kept fragile.
+  function findLinkEl(linkId) {
+    return (
+      Array.from(document.querySelectorAll('.link-item')).find(
+        (el) => el.dataset?.id === linkId
+      ) || null
+    );
+  }
+  function findPinnedHeaderEl(groupName) {
+    return (
+      Array.from(document.querySelectorAll('.pinned-group-header')).find(
+        (el) => el.dataset?.groupName === groupName
+      ) || null
+    );
+  }
+  function findGroupTabEl(groupName) {
+    return (
+      Array.from(document.querySelectorAll('#group-tabs .tab')).find(
+        (el) => el.dataset?.groupName === groupName
+      ) || null
+    );
+  }
+
   let focusRafId = 0;
-  function focusAfterRender(selector) {
+  function focusAfterRender(findTarget) {
     if (focusRafId) cancelAnimationFrame(focusRafId);
     focusRafId = requestAnimationFrame(() => {
       focusRafId = 0;
       if (modalController.isOpen() || settingsController.isOpen()) return;
-      document.querySelector(selector)?.focus();
+      const el = typeof findTarget === 'function' ? findTarget() : null;
+      el?.focus();
     });
   }
 
@@ -251,7 +291,7 @@ import { createUndoBar } from './undo-bar.js';
         return true;
       }
       if (e.altKey && delta && store.moveLink(linkId, delta)) {
-        focusAfterRender(`.link-item[data-id="${CSS.escape(linkId)}"]`);
+        focusAfterRender(() => findLinkEl(linkId));
         return true;
       }
       return false;
@@ -268,10 +308,11 @@ import { createUndoBar } from './undo-bar.js';
       return true;
     }
     if (e.altKey && delta && store.moveGroup(groupName, delta)) {
-      const selector = groupEl.classList.contains('pinned-group-header')
-        ? `.pinned-group-header[data-group-name="${CSS.escape(groupName)}"]`
-        : `#group-tabs .tab[data-group-name="${CSS.escape(groupName)}"]`;
-      focusAfterRender(selector);
+      focusAfterRender(() =>
+        groupEl.classList.contains('pinned-group-header')
+          ? findPinnedHeaderEl(groupName)
+          : findGroupTabEl(groupName)
+      );
       return true;
     }
     return false;
@@ -315,7 +356,8 @@ import { createUndoBar } from './undo-bar.js';
 
         e.preventDefault();
         store.setSelectedGroup(groupName);
-        store.saveData();
+        // Switching the viewed tab is local; avoid pushing the whole state to the cloud.
+        store.saveData({ skipAutoSync: true });
         render();
         return;
       }
@@ -364,7 +406,7 @@ import { createUndoBar } from './undo-bar.js';
     openAddLinkModal(recent.url, recent.title || autoTitle(recent.url), store.selectedGroup);
   }
 
-  const syncController = createSyncController({
+  syncController = createSyncController({
     applyImportedState: (imported) => store.applyImportedState(imported),
     dom,
     getRevision: () => store.syncRevision,
@@ -416,7 +458,7 @@ import { createUndoBar } from './undo-bar.js';
       return;
     }
 
-    if (e.key === 'Escape') {
+    if (e.key === 'Escape' && !e.isComposing) {
       // One Escape closes one layer: the modal, else Settings, else edit mode.
       closeTopmostLayer({
         isModalOpen: () => modalController.isOpen(),
@@ -429,7 +471,13 @@ import { createUndoBar } from './undo-bar.js';
       return;
     }
 
-    if ((e.key === 'e' || e.key === 'E') && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    if (
+      (e.key === 'e' || e.key === 'E') &&
+      !e.metaKey &&
+      !e.ctrlKey &&
+      !e.altKey &&
+      !e.isComposing
+    ) {
       const isModalOpen = modalController.isOpen() || settingsController.isOpen();
 
       if (!isInput && !isModalOpen) {
@@ -494,22 +542,44 @@ import { createUndoBar } from './undo-bar.js';
     isTouchDevice: IS_TOUCH_DEVICE
   });
   setEditMode(false);
-  Promise.all([
+  const dataPromise = store.loadData();
+  Promise.allSettled([
+    dataPromise,
     // Favicon entries are looked up per link, so links load first.
-    store.loadData().then(() => store.loadFaviconCache()),
+    dataPromise.then(() => store.loadFaviconCache()),
     syncController.loadSavedRevision(),
     syncController.loadSavedReady(),
     syncController.loadSavedPending(),
     syncController.loadSavedCredentials(),
     syncController.loadSavedStatuses()
   ])
-    .then(([, savedRevision]) => {
-      store.syncRevision = savedRevision;
-      render();
-      syncController.bootstrapCloud({ force: true, startup: true }).catch(() => {});
-      syncController.startAutoRestore();
-      queueIdleTask(() => store.collectFaviconGarbage(), 5000);
-    })
+    .then(
+      ([dataResult, faviconResult, savedRevisionResult, ...syncResults]) => {
+        // Only a data failure blocks the first render; a favicon cache or
+        // sync-settings failure must not blank out links that did load.
+        if (dataResult.status === 'rejected') {
+          showStartupError(dataResult.reason);
+          return;
+        }
+        [faviconResult, savedRevisionResult, ...syncResults]
+          .filter((result) => result.status === 'rejected')
+          .forEach((result) => console.error('Homepage startup step failed', result.reason));
+        if (savedRevisionResult.status === 'fulfilled') {
+          store.syncRevision = savedRevisionResult.value;
+        }
+        render();
+        syncController.bootstrapCloud({ force: true, startup: true }).catch((err) => {
+          console.error('Homepage sync bootstrap failed', err);
+          if (dom.syncStatus) {
+            dom.syncStatus.textContent =
+              'Sync unavailable. Your links are saved on this device.';
+            dom.syncStatus.className = 'sync-status err';
+          }
+        });
+        syncController.startAutoRestore();
+        queueIdleTask(() => store.collectFaviconGarbage(), 5000);
+      }
+    )
     .catch(showStartupError)
     .finally(() => {
       requestAnimationFrame(() => {

@@ -36,8 +36,8 @@ function makeFakeElement(tag) {
   return el;
 }
 
-function loadReelContext() {
-  const locationObj = { hostname: 'www.youtube.com' };
+function loadReelContext(hostname = 'www.youtube.com') {
+  const locationObj = { hostname };
   const sandbox = {
     location: locationObj,
     document: {
@@ -93,6 +93,28 @@ test('Reel utils: detects media kinds correctly', () => {
   assert.equal(Reel.getMediaKind('https://example.com/stream.mpd'), 'dash');
   assert.equal(Reel.getMediaKind('https://example.com/clip.mp4?source=video'), 'video');
   assert.equal(Reel.getMediaKind('https://example.com/image.jpg'), '');
+});
+
+test('Reel utils: platform detection matches whole domains, not substrings', () => {
+  const cases = [
+    ['www.youtube.com', 'youtube'],
+    ['m.youtube.com', 'youtube'],
+    ['notyoutube.com', 'html5'],
+    ['x.com', 'twitter'],
+    ['mobile.twitter.com', 'twitter'],
+    ['netflix.com', 'html5'],
+    ['max.com', 'html5'],
+    ['dropbox.com', 'html5'],
+    ['box.com', 'html5'],
+    ['xbox.com', 'html5'],
+    ['www.tiktok.com', 'tiktok'],
+    ['www.instagram.com', 'instagram'],
+    ['www.facebook.com', 'facebook'],
+    ['example.com', 'html5'],
+  ];
+  for (const [hostname, expected] of cases) {
+    assert.equal(loadReelContext(hostname).Reel.platform, expected, hostname);
+  }
 });
 
 test('Reel utils: scores media candidates via BrowsezMedia', () => {

@@ -37,22 +37,31 @@ def play_url(url, fallback_url="", cookie_file="", cookies_refreshed=False):
 
 def launch_mpv(mpv_bin, url, cookie_file=""):
     # Each mpv gets its own copy of the cookie file and removes it on exit:
-    # its yt-dlp hook reads the file while it plays.
-    own_cookie_file = copy_cookie_file(cookie_file)
+    # its yt-dlp hook reads the file while it plays. Copying itself can
+    # fail (e.g. OSError), so it lives inside the try and any failure
+    # becomes a structured error instead of propagating to the caller.
+    own_cookie_file = ""
     try:
+        own_cookie_file = copy_cookie_file(cookie_file)
         process = subprocess.Popen(
             build_mpv_command(mpv_bin, url, own_cookie_file),
             env=native_env(),
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
+            start_new_session=True,
         )
+    except Exception as error:
+        remove_cookie_file(own_cookie_file)
+        return {"status": "error", "message": f"Failed to run mpv: {error}"}
+    try:
         time.sleep(MPV_STARTUP_GRACE_SECONDS)
         if process.poll() is None:
             return {"status": "success"}
         return {"status": "error", "message": f"mpv exited immediately with status {process.returncode}"}
     except Exception as error:
         remove_cookie_file(own_cookie_file)
-        return {"status": "error", "message": f"Failed to run mpv: {error}"}
+        return {"status": "error", "message": f"Failed to run mpv: {error}"} 
 
 
 def build_mpv_command(mpv_bin, url, cookie_file=""):

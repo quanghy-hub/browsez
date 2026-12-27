@@ -2,7 +2,8 @@ import {
   BACKUP_SLOTS,
   buildConfiguredSync,
   getBackupEndpoint,
-  getSyncHeaders
+  getSyncHeaders,
+  getValidWorkerBase
 } from './sync-api-endpoints.js';
 import { buildExportData, mergeLocalAddsIntoRemote } from './sync-api-merge.js';
 
@@ -27,6 +28,17 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = SYNC_REQUEST_TIME
   }
 }
 
+function assertPlainObject(data, message = 'Invalid sync state response') {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    throw new Error(message);
+  }
+  return data;
+}
+
+async function readJsonObject(res, message) {
+  return assertPlainObject(await res.json(), message);
+}
+
 export async function verifyCloudflareSync(workerUrl, apiCode, options = {}) {
   const { endpoint, headers } = buildConfiguredSync(workerUrl, apiCode);
   const res = await fetchWithTimeout(
@@ -39,7 +51,7 @@ export async function verifyCloudflareSync(workerUrl, apiCode, options = {}) {
   );
 
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.json();
+  return readJsonObject(res, 'Invalid sync state response');
 }
 
 export async function pullCloudflareState(workerUrl, apiCode, options = {}) {
@@ -54,7 +66,7 @@ export async function pullCloudflareState(workerUrl, apiCode, options = {}) {
   );
 
   if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
-  return res.json();
+  return readJsonObject(res, 'Invalid sync state response');
 }
 
 export async function pullCloudflareBackup(workerUrl, apiCode, slot, options = {}) {
@@ -62,10 +74,10 @@ export async function pullCloudflareBackup(workerUrl, apiCode, slot, options = {
   if (!BACKUP_SLOTS.includes(normalizedSlot)) {
     throw new Error('Invalid backup slot');
   }
+  if (!workerUrl) throw new Error('Please enter Worker URL first');
+  if (!getValidWorkerBase(workerUrl)) throw new Error('Invalid Worker URL');
   const endpoint = getBackupEndpoint(workerUrl, normalizedSlot);
   const headers = getSyncHeaders(apiCode);
-
-  if (!workerUrl) throw new Error('Please enter Worker URL first');
   if (!headers) throw new Error('Please enter API code first');
 
   const res = await fetchWithTimeout(
@@ -78,31 +90,27 @@ export async function pullCloudflareBackup(workerUrl, apiCode, slot, options = {
   );
 
   if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
-  return res.json();
+  return readJsonObject(res, 'Invalid backup response');
 }
 
-export async function pushCloudflareBackup(workerUrl, apiCode, slot, options = {}) {
+/**
+ * Backups are server-only: the Worker intentionally rejects client
+ * PUT /sync/<appId>/backup/<slot> with 405 (it snapshots prior state itself).
+ * Kept exported for API compatibility, but fails fast instead of sending a
+ * broken/empty PUT that would always fail.
+ */
+export async function pushCloudflareBackup(workerUrl, apiCode, slot, _options = {}) {
   const normalizedSlot = String(slot || '').toLowerCase();
   if (!BACKUP_SLOTS.includes(normalizedSlot)) {
     throw new Error('Invalid backup slot');
   }
-  const endpoint = getBackupEndpoint(workerUrl, normalizedSlot);
-  const headers = getSyncHeaders(apiCode);
-
   if (!workerUrl) throw new Error('Please enter Worker URL first');
+  if (!getValidWorkerBase(workerUrl)) throw new Error('Invalid Worker URL');
+  const headers = getSyncHeaders(apiCode);
   if (!headers) throw new Error('Please enter API code first');
-
-  const res = await fetchWithTimeout(
-    endpoint,
-    {
-      method: 'PUT',
-      headers
-    },
-    options.timeoutMs
+  throw new Error(
+    'pushCloudflareBackup is not supported: backups are server-only and the Worker rejects client PUT /backup/* requests with 405'
   );
-
-  if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
-  return res.json();
 }
 
 export async function pushCloudflareState(

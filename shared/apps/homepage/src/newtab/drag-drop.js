@@ -1,3 +1,8 @@
+const LINK_ID_TYPE = 'application/x-browsez-link-id';
+const GROUP_TYPE = 'text/group-name';
+const PINNED_GROUP_TYPE = 'text/pinned-group-name';
+const INTERNAL_TYPES = [LINK_ID_TYPE, GROUP_TYPE, PINNED_GROUP_TYPE];
+
 export function bindDragDrop({
   getLinks,
   getLinksForGroup,
@@ -7,28 +12,116 @@ export function bindDragDrop({
   reorderLink,
   reorderGroup,
   reorderPinnedGroup,
-  saveData
+  saveData,
+  signal
 }) {
   let touchDrag = null;
+  const registrations = [];
 
-  // `e.target` is typed as EventTarget, which has no `closest`; these handlers
-  // only ever fire on elements, so resolve ancestors through one helper.
+  function on(target, type, handler, options) {
+    let opts = options;
+    if (signal) {
+      opts =
+        options && typeof options === 'object' ? { ...options, signal } : { ...(opts ? { passive: opts.passive } : null), signal };
+      // Preserve boolean/object options when merging the signal.
+      if (typeof options === 'boolean') opts = { signal };
+    }
+    target.addEventListener(type, handler, opts);
+    registrations.push({ target, type, handler, options: opts });
+    return handler;
+  }
+
+  function teardown() {
+    for (const { target, type, handler, options } of registrations.splice(0)) {
+      try {
+        target.removeEventListener(type, handler, options);
+      } catch {
+        // Already gone (mock targets may not implement removal).
+      }
+    }
+    try {
+      clearDragOver();
+    } catch {
+      // Document may be a partial mock.
+    }
+    if (touchDrag?.el?.classList) {
+      try {
+        touchDrag.el.classList.remove(touchDrag.startClass);
+      } catch {
+        // ignore
+      }
+    }
+    touchDrag = null;
+    if (signal && typeof signal.removeEventListener === 'function') {
+      try {
+        signal.removeEventListener('abort', teardown);
+      } catch {
+        // ignore
+      }
+    }
+  }
+  teardown.unbind = teardown;
+  teardown.destroy = teardown;
+  teardown.teardown = teardown;
+  teardown.dispose = teardown;
+
+  if (signal && typeof signal.addEventListener === 'function') {
+    if (signal.aborted) {
+      // Still register nothing: callers get an inert binding.
+      return teardown;
+    }
+    signal.addEventListener('abort', teardown, { once: true });
+  }
+
+  // `e.target` is typed as EventTarget, which has no `closest` (text nodes,
+  // document, window, mocks); never call it unguarded.
   /**
    * @param {any} target
    * @param {string} selector
    * @returns {any}
    */
   function closest(target, selector) {
-    return target.closest(selector);
+    try {
+      return target?.closest?.(selector) ?? null;
+    } catch {
+      return null;
+    }
   }
 
   function clearDragOver() {
-    document.querySelectorAll('.drag-over').forEach((node) => node.classList.remove('drag-over'));
+    try {
+      document.querySelectorAll('.drag-over').forEach((node) => node.classList.remove('drag-over'));
+    } catch {
+      // Partial document mocks have no querySelectorAll.
+    }
+  }
+
+  function dataTransferTypes(event) {
+    try {
+      const types = event?.dataTransfer?.types;
+      if (!types) return null;
+      return Array.from(types).map((t) => String(t).toLowerCase());
+    } catch {
+      return null;
+    }
+  }
+
+  function hasInternalDragType(event) {
+    const types = dataTransferTypes(event);
+    // No `types` list (older engines / test doubles): cannot prove the drag
+    // is external, so keep the previous permissive dragover behaviour. The
+    // drop handler is stricter and only accepts the custom type.
+    if (!types || !types.length) return true;
+    return types.some((t) => INTERNAL_TYPES.includes(t));
   }
 
   function getTouchDropTarget(touch) {
     if (!touch) return null;
-    return document.elementFromPoint(touch.clientX, touch.clientY);
+    try {
+      return document.elementFromPoint(touch.clientX, touch.clientY);
+    } catch {
+      return null;
+    }
   }
 
   function getTouchDragCandidate(target) {
@@ -136,8 +229,12 @@ export function bindDragDrop({
     if (!dragged) return false;
     const sourceGroup = dragged.parent;
     const targetLinks = getLinksForGroup(targetGroup).filter((link) => link._id !== draggedId);
-    // Moving across groups must bump updatedAt so the last-write-wins merge keeps the move.
-    if (targetGroup !== sourceGroup) dragged.updatedAt = Date.now();
+    // Always bump updatedAt/orderUpdatedAt, including a reorder to the end
+    // of the same group via a grid drop: without a newer clock the
+    // last-write-wins merge would resurrect the old position from the cloud.
+    const now = Date.now();
+    dragged.updatedAt = now;
+    dragged.orderUpdatedAt = now;
     dragged.parent = targetGroup;
     dragged.order = targetLinks.length;
     normalizeGroupOrders(sourceGroup, targetGroup);
@@ -146,94 +243,78 @@ export function bindDragDrop({
     return true;
   }
 
-  document.addEventListener(
-    'touchstart',
-    (e) => {
-      if (!isEditMode() || e.touches.length !== 1) return;
-      if (closest(e.target, '.link-edit-badge')) return;
+  function onTouchStart(e) {
+    if (!isEditMode() || e.touches.length !== 1) return;
+    if (closest(e.target, '.link-edit-badge')) return;
 
-      const candidate = getTouchDragCandidate(e.target);
-      if (!candidate) return;
+    const candidate = getTouchDragCandidate(e.target);
+    if (!candidate) return;
 
-      const touch = e.touches[0];
-      touchDrag = {
-        ...candidate,
-        active: false,
-        startX: touch.clientX,
-        startY: touch.clientY,
-        lastX: touch.clientX,
-        lastY: touch.clientY
-      };
-    },
-    { passive: true }
-  );
+    const touch = e.touches[0];
+    touchDrag = {
+      ...candidate,
+      active: false,
+      startX: touch.clientX,
+      startY: touch.clientY,
+      lastX: touch.clientX,
+      lastY: touch.clientY
+    };
+  }
 
-  document.addEventListener(
-    'touchmove',
-    (e) => {
-      if (!touchDrag) return;
-      if (e.touches.length !== 1) {
-        touchDrag.el.classList.remove(touchDrag.startClass);
-        clearDragOver();
-        touchDrag = null;
-        return;
-      }
+  function onTouchMove(e) {
+    if (!touchDrag) return;
+    if (e.touches.length !== 1) {
+      touchDrag.el.classList.remove(touchDrag.startClass);
+      clearDragOver();
+      touchDrag = null;
+      return;
+    }
 
-      const touch = e.touches[0];
-      touchDrag.lastX = touch.clientX;
-      touchDrag.lastY = touch.clientY;
+    const touch = e.touches[0];
+    touchDrag.lastX = touch.clientX;
+    touchDrag.lastY = touch.clientY;
 
-      const dx = Math.abs(touch.clientX - touchDrag.startX);
-      const dy = Math.abs(touch.clientY - touchDrag.startY);
-      if (!touchDrag.active && dx < 8 && dy < 8) return;
+    const dx = Math.abs(touch.clientX - touchDrag.startX);
+    const dy = Math.abs(touch.clientY - touchDrag.startY);
+    if (!touchDrag.active && dx < 8 && dy < 8) return;
 
-      if (!touchDrag.active) {
-        touchDrag.active = true;
-        touchDrag.el.classList.add(touchDrag.startClass);
-      }
+    if (!touchDrag.active) {
+      touchDrag.active = true;
+      touchDrag.el.classList.add(touchDrag.startClass);
+    }
 
+    e.preventDefault();
+    markTouchDragOver(getTouchDropTarget(touch));
+  }
+
+  function onTouchEnd(e) {
+    if (!touchDrag) return;
+
+    const dropTouch = e.changedTouches?.[0] || {
+      clientX: touchDrag.lastX,
+      clientY: touchDrag.lastY
+    };
+    const dropTarget = getTouchDropTarget(dropTouch);
+    const wasActive = touchDrag.active;
+
+    if (wasActive) {
       e.preventDefault();
-      markTouchDragOver(getTouchDropTarget(touch));
-    },
-    { passive: false }
-  );
+      finishTouchDrag(dropTarget);
+    }
 
-  document.addEventListener(
-    'touchend',
-    (e) => {
-      if (!touchDrag) return;
+    touchDrag.el.classList.remove(touchDrag.startClass);
+    clearDragOver();
+    touchDrag = null;
+  }
 
-      const dropTouch = e.changedTouches[0] || {
-        clientX: touchDrag.lastX,
-        clientY: touchDrag.lastY
-      };
-      const dropTarget = getTouchDropTarget(dropTouch);
-      const wasActive = touchDrag.active;
+  function onTouchCancel() {
+    if (!touchDrag) return;
+    touchDrag.el.classList.remove(touchDrag.startClass);
+    clearDragOver();
+    touchDrag = null;
+  }
 
-      if (wasActive) {
-        e.preventDefault();
-        finishTouchDrag(dropTarget);
-      }
-
-      touchDrag.el.classList.remove(touchDrag.startClass);
-      clearDragOver();
-      touchDrag = null;
-    },
-    { passive: false }
-  );
-
-  document.addEventListener(
-    'touchcancel',
-    () => {
-      if (!touchDrag) return;
-      touchDrag.el.classList.remove(touchDrag.startClass);
-      clearDragOver();
-      touchDrag = null;
-    },
-    { passive: true }
-  );
-
-  document.addEventListener('dragstart', (e) => {
+  function onDragStart(e) {
     if (!isEditMode()) {
       e.preventDefault();
       return;
@@ -245,7 +326,7 @@ export function bindDragDrop({
     if (header) {
       header.classList.add('dragging-group-header');
       e.dataTransfer.effectAllowed = 'move';
-      e.dataTransfer.setData('text/pinned-group-name', header.dataset.groupName);
+      e.dataTransfer.setData(PINNED_GROUP_TYPE, header.dataset.groupName);
       return;
     }
 
@@ -254,20 +335,22 @@ export function bindDragDrop({
     if (tab && !tab.classList.contains('tab-add-group')) {
       tab.classList.add('dragging-group');
       e.dataTransfer.effectAllowed = 'move';
-      e.dataTransfer.setData('text/group-name', tab.dataset.groupName);
+      e.dataTransfer.setData(GROUP_TYPE, tab.dataset.groupName);
       return;
     }
 
-    // Link items
+    // Link items: custom internal type only. Deliberately no text/plain,
+    // so an external text/URL drag can never be mistaken for one of ours
+    // (and dropping a link item does not leak its id as plain text).
     const item = closest(e.target, '.link-item');
     if (!item) return;
     item.classList.add('dragging');
     e.dataTransfer.effectAllowed = 'move';
-    e.dataTransfer.setData('text/plain', item.dataset.id);
+    e.dataTransfer.setData(LINK_ID_TYPE, item.dataset.id);
     e.dataTransfer.setData('application/group', item.dataset.parent);
-  });
+  }
 
-  document.addEventListener('dragend', (e) => {
+  function onDragEnd(e) {
     const header = closest(e.target, '.pinned-group-header');
     if (header) {
       header.classList.remove('dragging-group-header');
@@ -279,16 +362,26 @@ export function bindDragDrop({
     const item = closest(e.target, '.link-item');
     item?.classList.remove('dragging');
     clearDragOver();
-  });
+  }
 
-  document.addEventListener('dragover', (e) => {
+  function onDragOver(e) {
     if (!isEditMode()) return;
+    if (!hasInternalDragType(e) && !!e.dataTransfer) {
+      // External drag (text, URL, files): do not advertise a drop onto our
+      // link items / grids.
+      const item = closest(e.target, '.link-item');
+      const grid = closest(e.target, '.links-grid');
+      if (item || grid) return;
+      const header0 = closest(e.target, '.pinned-group-header');
+      const tab0 = closest(e.target, '#group-tabs .tab');
+      if (header0 || tab0) return;
+    }
 
     // Check if dragging pinned group header
     const header = closest(e.target, '.pinned-group-header');
     if (header) {
       const draggingPinned = /** @type {any} */ (
-        document.querySelector('.pinned-group-header.dragging-group-header')
+        document.querySelector?.('.pinned-group-header.dragging-group-header')
       );
       if (draggingPinned) {
         e.preventDefault();
@@ -305,7 +398,7 @@ export function bindDragDrop({
     const tab = closest(e.target, '#group-tabs .tab');
     if (tab && !tab.classList.contains('tab-add-group')) {
       const draggingGroup = /** @type {any} */ (
-        document.querySelector('#group-tabs .tab.dragging-group')
+        document.querySelector?.('#group-tabs .tab.dragging-group')
       );
       if (draggingGroup) {
         e.preventDefault();
@@ -323,22 +416,22 @@ export function bindDragDrop({
     const grid = closest(e.target, '.links-grid');
     if (!item && !grid) return;
 
-    const draggingGroup = document.querySelector('#group-tabs .tab.dragging-group');
-    const draggingPinned = document.querySelector('.pinned-group-header.dragging-group-header');
+    const draggingGroup = document.querySelector?.('#group-tabs .tab.dragging-group');
+    const draggingPinned = document.querySelector?.('.pinned-group-header.dragging-group-header');
     if (draggingGroup || draggingPinned) return; // Prevent group dragging on links
 
     e.preventDefault();
     if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
     clearDragOver();
     if (item) {
-      const dragging = /** @type {any} */ (document.querySelector('.link-item.dragging'));
+      const dragging = /** @type {any} */ (document.querySelector?.('.link-item.dragging'));
       if (dragging && dragging.dataset.id !== item.dataset.id) {
         item.classList.add('drag-over');
       }
     }
-  });
+  }
 
-  document.addEventListener('dragleave', (e) => {
+  function onDragLeave(e) {
     const related = e.relatedTarget;
     const header = closest(e.target, '.pinned-group-header');
     if (header) {
@@ -352,15 +445,28 @@ export function bindDragDrop({
     }
     const item = closest(e.target, '.link-item');
     if (item && (!related || !item.contains?.(related))) item.classList.remove('drag-over');
-  });
+  }
 
-  document.addEventListener('drop', (e) => {
+  function getTransferData(event, type) {
+    try {
+      return event.dataTransfer.getData(type) || '';
+    } catch {
+      return '';
+    }
+  }
+
+  function onDrop(e) {
     if (!isEditMode() || !e.dataTransfer) return;
+    const types = dataTransferTypes(e);
+    const typesKnown = !!(types && types.length);
+    const hasLinkType = !typesKnown || types.includes(LINK_ID_TYPE);
+    const hasGroupType = !typesKnown || types.includes(GROUP_TYPE);
+    const hasPinnedType = !typesKnown || types.includes(PINNED_GROUP_TYPE);
 
     // Handle dropped pinned group header
     const header = closest(e.target, '.pinned-group-header');
-    if (header) {
-      const draggedPinnedName = e.dataTransfer.getData('text/pinned-group-name');
+    if (header && hasPinnedType) {
+      const draggedPinnedName = getTransferData(e, PINNED_GROUP_TYPE);
       if (draggedPinnedName && draggedPinnedName !== header.dataset.groupName) {
         e.preventDefault();
         clearDragOver();
@@ -371,8 +477,8 @@ export function bindDragDrop({
 
     // Handle dropped group tab
     const tab = closest(e.target, '#group-tabs .tab');
-    if (tab && !tab.classList.contains('tab-add-group')) {
-      const draggedGroupName = e.dataTransfer.getData('text/group-name');
+    if (tab && !tab.classList.contains('tab-add-group') && hasGroupType) {
+      const draggedGroupName = getTransferData(e, GROUP_TYPE);
       if (draggedGroupName && draggedGroupName !== tab.dataset.groupName) {
         e.preventDefault();
         clearDragOver();
@@ -381,19 +487,23 @@ export function bindDragDrop({
       }
     }
 
-    // Handle dropped links
+    // Internal group/pinned drags are not link drops. Only consult the
+    // group/pinned payloads when the transfer actually advertises those
+    // types; with no `types` list a lazy getData double would otherwise
+    // answer every type with the link id.
+    if (!hasLinkType) return;
+    if (typesKnown && hasGroupType && getTransferData(e, GROUP_TYPE)) return;
+    if (typesKnown && hasPinnedType && getTransferData(e, PINNED_GROUP_TYPE)) return;
+
+    // Handle dropped links (internal drags only)
     const item = closest(e.target, '.link-item');
     const grid = closest(e.target, '.links-grid');
     if (!item && !grid) return;
 
-    const draggedGroupName = e.dataTransfer.getData('text/group-name');
-    const draggedPinnedName = e.dataTransfer.getData('text/pinned-group-name');
-    if (draggedGroupName || draggedPinnedName) return;
-
+    const draggedId = getTransferData(e, LINK_ID_TYPE);
+    if (!draggedId) return;
     e.preventDefault();
     clearDragOver();
-    const draggedId = e.dataTransfer.getData('text/plain');
-    if (!draggedId) return;
 
     if (item) {
       if (draggedId !== item.dataset.id) {
@@ -405,5 +515,19 @@ export function bindDragDrop({
     if (grid && grid.dataset.group) {
       moveLinkToGroup(draggedId, grid.dataset.group);
     }
-  });
+  }
+
+  on(document, 'touchstart', onTouchStart, { passive: true });
+  on(document, 'touchmove', onTouchMove, { passive: false });
+  on(document, 'touchend', onTouchEnd, { passive: false });
+  on(document, 'touchcancel', onTouchCancel, { passive: true });
+  on(document, 'dragstart', onDragStart);
+  on(document, 'dragend', onDragEnd);
+  on(document, 'dragover', onDragOver);
+  on(document, 'dragleave', onDragLeave);
+  on(document, 'drop', onDrop);
+
+  return teardown;
 }
+
+export { LINK_ID_TYPE };

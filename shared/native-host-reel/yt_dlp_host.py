@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-import os
 import sys
 
+import job_manager
 from cli_status import check_cli_status
 from cookie_jar import export_cookies, remove_cookie_file
-from download_dispatcher import run_download
+from download_dispatcher import open_save_folder, run_download
 from mpv_player import play_url
 from runtime import (
     DOWNLOADERS,
@@ -12,33 +12,70 @@ from runtime import (
     read_message,
     send_response,
 )
-from terminal_commands import stop_download_processes
 from url_tools import (
     normalize_optional_url,
     normalize_single_watch_url,
+    validate_gopeed_source,
     validate_url,
 )
 from video_info import get_video_info
 
-# Tools that read a cookie file. aria2c and subliminal get none.
-COOKIE_DOWNLOADERS = {"ytdlp", "gallery-dl", "spotdl"}
-# spotdl takes Spotify links or search text and finds the audio on YouTube Music.
-SPOTDL_COOKIE_URLS = ["https://open.spotify.com/", "https://music.youtube.com/"]
+# Tools that read a Netscape cookie file. gopeed and N_m3u8DL-RE get none.
+COOKIE_DOWNLOADERS = {"ytdlp", "gallery-dl", "cyberdrop-dl"}
 
 
 def main():
+    try:
+        _dispatch()
+    except SystemExit:
+        raise
+    except Exception:
+        # Always emit a framed error response; never leak raw exception
+        # text (paths, credentials) to the UI or stdout diagnostics.
+        respond({"status": "error", "message": "Invalid request"})
+
+
+def _dispatch():
     message = read_message()
+    if not isinstance(message, dict):
+        return respond({"status": "error", "message": "Invalid request"})
     action = message.get("action")
+    if not isinstance(action, str):
+        return respond({"status": "error", "message": "Unsupported action"})
     downloader = normalize_downloader(message.get("downloader", "ytdlp"))
-    url = normalize_source(message.get("url"), action, downloader)
     fallback_url = normalize_optional_url(message.get("fallback_url", ""))
 
     if action == "check_tools":
         return respond(check_cli_status())
+    if action == "list_jobs":
+        return respond(job_manager.list_jobs())
+    if action == "stop_job":
+        job_id = message.get("job_id", "")
+        if not isinstance(job_id, str):
+            return respond({"status": "error", "message": "Invalid job_id"})
+        return respond(job_manager.stop_job(job_id, pause=True))
+    if action == "remove_job":
+        job_id = message.get("job_id", "")
+        if not isinstance(job_id, str):
+            return respond({"status": "error", "message": "Invalid job_id"})
+        return respond(job_manager.remove_job(job_id))
+    if action == "clear_finished_jobs":
+        return respond(job_manager.clear_finished_jobs())
+    if action == "open_folder":
+        save_dir = message.get("save_dir", "Downloads")
+        if save_dir is None:
+            save_dir = "Downloads"
+        if not isinstance(save_dir, str):
+            return respond({"status": "error", "message": "Invalid save_dir"})
+        return respond(open_save_folder(save_dir))
     if action == "stop_downloads":
-        return respond({"status": "success", "stopped": stop_download_processes()})
+        return respond({"status": "success", "stopped": job_manager.stop_all_jobs()})
+    if action in ("retry_job", "resume_job"):
+        return respond(handle_retry_job(message))
     if action not in ("play", "get_formats", "download"):
         return respond({"status": "error", "message": f"Unsupported action: {action}"})
+
+    url = normalize_source(message.get("url"), action, downloader)
     if isinstance(url, dict):
         return respond(url)
 
@@ -61,57 +98,89 @@ def main():
             remove_cookie_file(cookie_file)
         info_res["cookies_refreshed"] = cookies_refreshed
         return respond(info_res)
-    # The download job removes the file when it ends.
+    # The background worker removes the cookie file when it ends.
     return respond(run_download(message, url, downloader, cookie_file))
+
+
+def handle_retry_job(message):
+    if not isinstance(message, dict):
+        return {"status": "error", "message": "Invalid job_id"}
+    raw_job_id = message.get("job_id", "")
+    if not isinstance(raw_job_id, str):
+        return {"status": "error", "message": "Invalid job_id"}
+    job_id = job_manager.validate_job_id(raw_job_id)
+    if not job_id:
+        return {"status": "error", "message": "Invalid job_id"}
+    state = job_manager.read_job_state(job_id)
+    if not state or not isinstance(state, dict):
+        return {"status": "error", "message": "Job not found"}
+    raw_override = message.get("downloader")
+    override = raw_override.strip() if isinstance(raw_override, str) else ""
+    switching = bool(override)
+    downloader = normalize_downloader(override or state.get("requested_engine") or state.get("engine") or "ytdlp")
+    url = normalize_source(state.get("url"), "download", downloader)
+    if isinstance(url, dict):
+        return url
+    if switching and state.get("status") in job_manager.ACTIVE_STATUSES:
+        job_manager.stop_job(job_id, pause=True)
+    retry_message = {
+        "save_dir": state.get("save_dir_label", "Downloads"),
+        "format_value": "best" if switching and downloader != "ytdlp" else state.get("format_val", "best"),
+        "output_template": "" if switching else state.get("output_template", ""),
+        "page_title": state.get("title", ""),
+        "item_limit": state.get("item_limit", 0),
+        "thread_count": state.get("thread_count", 8),
+        "auto_fallback": 0 if switching else message.get("auto_fallback", 0),
+        "page_url": state.get("page_url") or url,
+    }
+    cookie_file = export_cookies(cookie_urls(retry_message, "download", downloader, url, ""))
+    # Resume or switch engine directly on the same job card.
+    return run_download(
+        retry_message,
+        url,
+        downloader,
+        cookie_file,
+        existing_job_id=job_id,
+        reset_progress=switching,
+    )
 
 
 def cookie_urls(message, action, downloader, url, fallback_url):
     """The pages whose sites' cookies a request may use."""
-    if action == "download" and downloader not in COOKIE_DOWNLOADERS:
+    safe_downloader = normalize_downloader(downloader)
+    if action == "download" and safe_downloader not in COOKIE_DOWNLOADERS:
         return []
-    if action == "download" and downloader == "spotdl":
-        return SPOTDL_COOKIE_URLS
-    page_url = normalize_optional_url(message.get("page_url", ""))
-    return [item for item in (url, fallback_url, page_url) if item]
+    page_url = normalize_optional_url(message.get("page_url", "")) if isinstance(message, dict) else ""
+    return [
+        item for item in (url, fallback_url, page_url)
+        if isinstance(item, str) and item
+    ]
 
 
 def normalize_downloader(value):
+    if not isinstance(value, str):
+        return "ytdlp"
     return value if value in DOWNLOADERS else "ytdlp"
 
 
 def normalize_source(value, action, downloader):
-    if not value:
+    if not isinstance(value, str) or not value.strip():
         return {"status": "error", "message": "No URL or source provided"}
-
-    source = str(value).strip()
-    if action in ("play", "get_formats") or (action == "download" and downloader in URL_DOWNLOADERS):
+    safe_downloader = normalize_downloader(downloader)
+    source = value.strip()
+    if action in ("play", "get_formats") or (action == "download" and safe_downloader in URL_DOWNLOADERS):
         try:
             return normalize_single_watch_url(validate_url(source))
-        except ValueError as error:
+        except (ValueError, TypeError) as error:
             return {"status": "error", "message": str(error)}
-    if action == "download" and downloader == "subliminal":
-        return normalize_local_path(source)
-    if action == "download" and downloader == "spotdl":
-        return normalize_spotdl_source(source)
-    return source
-
-
-def normalize_local_path(source):
-    path = os.path.realpath(os.path.expanduser(source))
-    if not os.path.isabs(path) or not os.path.exists(path):
-        return {"status": "error", "message": "subliminal needs an existing local file or folder path"}
-    return path
-
-
-def normalize_spotdl_source(source):
-    if source.startswith("-") or any(ord(char) < 32 or 127 <= ord(char) < 160 for char in source):
-        return {"status": "error", "message": "Invalid spotdl source"}
-    if "://" in source:
+    if action == "download" and safe_downloader == "gopeed":
         try:
-            return validate_url(source)
-        except ValueError as error:
+            # Use the unstripped value: trailing controls/whitespace in a
+            # magnet/source must be rejected, not silently trimmed away.
+            return validate_gopeed_source(value)
+        except (ValueError, TypeError) as error:
             return {"status": "error", "message": str(error)}
-    return source[:500]
+    return source
 
 
 def respond(payload):

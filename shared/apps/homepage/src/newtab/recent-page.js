@@ -11,17 +11,40 @@ import { isHttpUrl } from '../shared/utils/link-utils.js';
 export async function resolveRecentPage({ queryTabs = (info) => chrome.tabs.query(info) } = {}) {
   try {
     const tabs = (await queryTabs({ currentWindow: true })) || [];
-    const activeTab = tabs.find((tab) => tab.active);
+    if (!Array.isArray(tabs) || tabs.length === 0) return null;
+    const activeIndex = tabs.findIndex((tab) => tab.active);
+    const activeTab = activeIndex >= 0 ? tabs[activeIndex] : undefined;
 
-    const best = tabs
-      .filter((tab) => tab.id !== activeTab?.id && isHttpUrl(tab.url))
-      .sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0))[0];
+    const candidates = tabs
+      .map((tab, index) => ({ tab, index }))
+      .filter(({ tab }) => tab.id !== activeTab?.id && isHttpUrl(tab.url));
+    if (candidates.length === 0) return null;
 
-    if (best && isHttpUrl(best.url)) {
-      return { url: best.url, title: best.title || '' };
+    // Some platforms omit lastAccessed entirely; treat a missing/invalid
+    // value as 0 instead of letting it poison the comparison with NaN.
+    const accessedAt = (tab) => {
+      const value = Number(tab?.lastAccessed);
+      return Number.isFinite(value) && value > 0 ? value : 0;
+    };
+
+    let best;
+    if (candidates.some(({ tab }) => accessedAt(tab) > 0)) {
+      // Stable sort: equal timestamps keep tab order.
+      best = [...candidates].sort((a, b) => accessedAt(b.tab) - accessedAt(a.tab))[0];
+    } else {
+      // No timestamps at all: fall back to tab order — the candidate just
+      // before the active tab is the likeliest page the user came from,
+      // otherwise the last candidate.
+      const beforeActive = candidates.filter(({ index }) => index < activeIndex);
+      best = beforeActive.length ? beforeActive.at(-1) : candidates.at(-1);
     }
-  } catch {
-    // Best-effort only, never surface errors.
+
+    if (best && isHttpUrl(best.tab.url)) {
+      return { url: best.tab.url, title: best.tab.title || '' };
+    }
+  } catch (err) {
+    // Best-effort feature, but a broken tabs API should not fail silently.
+    console.warn('Homepage: could not resolve the recent page', err);
   }
   return null;
 }

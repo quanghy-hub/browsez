@@ -45,19 +45,55 @@ test('native requests: only allow-listed actions and fields reach the host', () 
 });
 
 test('native requests: web pages may only pass http(s) URLs', () => {
+  const magnet = 'magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567';
   const fromPage = buildNativeRequest(
-    { action: 'download', downloader: 'subliminal', url: '~/Movies' },
+    { action: 'download', downloader: 'gopeed', url: magnet },
     CONTENT_SENDER,
     SELF,
   );
   assert.ok(fromPage.error);
 
   const fromPopup = buildNativeRequest(
-    { action: 'download', downloader: 'subliminal', url: '~/Movies' },
+    { action: 'download', downloader: 'gopeed', url: magnet, subtitle_languages: 'vi,en' },
     POPUP_SENDER,
     SELF,
   );
-  assert.equal(fromPopup.request.url, '~/Movies');
+  assert.equal(fromPopup.request.url, magnet);
+  assert.equal('subtitle_languages' in fromPopup.request, false);
+});
+
+test('native requests: job management actions require extension pages', () => {
+  const downloadsWindowSender = {
+    id: 'reel-id',
+    tab: { id: 9, url: 'chrome-extension://reel-id/downloads.html' },
+    frameId: 0,
+    url: 'chrome-extension://reel-id/downloads.html',
+  };
+  const iframeSpoofSender = {
+    id: 'reel-id',
+    tab: { id: 7, url: 'https://evil.example/' },
+    frameId: 1,
+    url: 'chrome-extension://reel-id/downloads.html',
+  };
+  const missingTabUrlSpoof = {
+    id: 'reel-id',
+    tab: { id: 7 },
+    frameId: 0,
+    url: 'chrome-extension://reel-id/downloads.html',
+  };
+
+  for (const action of ['list_jobs', 'stop_job', 'resume_job', 'retry_job', 'remove_job', 'clear_finished_jobs', 'open_folder']) {
+    const blocked = buildNativeRequest({ action, job_id: 'job-a-1', save_dir: 'Downloads' }, CONTENT_SENDER, SELF);
+    assert.ok(blocked.error, `${action} must be blocked from content scripts`);
+    const blockedIframe = buildNativeRequest({ action, job_id: 'job-a-1' }, iframeSpoofSender, SELF);
+    assert.ok(blockedIframe.error, `${action} must be blocked from non-top-level/web-tab iframes`);
+    const blockedMissingTab = buildNativeRequest({ action, job_id: 'job-a-1' }, missingTabUrlSpoof, SELF);
+    assert.ok(blockedMissingTab.error, `${action} must be blocked when sender.tab.url is absent`);
+    const allowedPopup = buildNativeRequest({ action, job_id: 'job-a-1', save_dir: 'Downloads' }, POPUP_SENDER, SELF);
+    assert.equal(allowedPopup.request.action, action);
+    const allowedWindow = buildNativeRequest({ action, job_id: 'job-a-1', save_dir: 'Downloads' }, downloadsWindowSender, SELF);
+    assert.equal(allowedWindow.request.action, action);
+  }
 });
 
 test('media detection: DASH needs a real .mpd path, kinds are re-derived', () => {
@@ -122,7 +158,6 @@ test('download modal: rendered in a closed shadow root as a native dialog', () =
     grid: {},
     itemLimitInput: {},
     threadCountInput: {},
-    subtitleLanguageInput: {},
   });
   Reel.createModalButtons = () => ({});
   Reel.createElement = (tag) =>

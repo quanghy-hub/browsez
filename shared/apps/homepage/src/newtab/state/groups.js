@@ -1,14 +1,52 @@
 import { isGroupAlive } from '../sync-api.js';
 
+const UNSAFE_GROUP_NAMES = new Set(['__proto__', 'constructor', 'prototype']);
+
+function isSafeGroupName(groupName) {
+  return typeof groupName === 'string' && !!groupName && !UNSAFE_GROUP_NAMES.has(groupName);
+}
+
+function mapValue(map, key) {
+  return map && Object.prototype.hasOwnProperty.call(map, key) ? map[key] : 0;
+}
+
 /** Group bookkeeping: selection fallback, name tombstones and pinning. */
 export const groupMethods = {
   getFallbackSelected(pinned = this.groups.pinned) {
-    return this.groups.list.find((g) => !pinned.includes(g)) || this.groups.list[0] || '';
+    const safePinned = Array.isArray(pinned) ? pinned : [];
+    const list = Array.isArray(this.groups.list) ? this.groups.list : [];
+    return list.find((g) => !safePinned.includes(g)) || list[0] || '';
   },
 
   setSelectedGroup(groupName) {
     this.selectedGroup = groupName;
     this.groups.selected = groupName;
+  },
+
+  /** Bumps the group-order clock whenever groups.list changes (create/rename/delete/reorder). */
+  stampGroupOrder() {
+    this.groups.orderUpdatedAt = Math.max(Date.now(), (this.groups.orderUpdatedAt || 0) + 1);
+  },
+
+  /** Keeps selectedGroup and the active profile valid after groups.list is pruned/merged. */
+  normalizeSelectedGroup() {
+    const list = Array.isArray(this.groups.list) ? this.groups.list : [];
+    const pinned = Array.isArray(this.groups.pinned)
+      ? this.groups.pinned.filter((g) => list.includes(g))
+      : [];
+    this.groups.pinned = pinned;
+    if (!list.includes(this.selectedGroup)) {
+      this.selectedGroup = this.getFallbackSelected(pinned);
+    }
+    this.groups.selected = this.selectedGroup;
+    if (this.profiles && this.profiles[this.profileId]) {
+      this.profiles[this.profileId] = {
+        ...this.profiles[this.profileId],
+        pinned: [...pinned],
+        selected: this.selectedGroup
+      };
+    }
+    return this.selectedGroup;
   },
 
   /**
@@ -17,9 +55,12 @@ export const groupMethods = {
    */
   recordDeletedGroups(...groupNames) {
     const now = Date.now();
-    groupNames.filter(Boolean).forEach((groupName) => {
+    groupNames.filter(isSafeGroupName).forEach((groupName) => {
+      if (!this.deletedGroupsMap || typeof this.deletedGroupsMap !== 'object') {
+        this.deletedGroupsMap = {};
+      }
       // Always newer than the name's last creation, even with clock skew.
-      this.deletedGroupsMap[groupName] = Math.max(now, (this.groupsCreatedMap[groupName] || 0) + 1);
+      this.deletedGroupsMap[groupName] = Math.max(now, mapValue(this.groupsCreatedMap, groupName) + 1);
     });
   },
 
@@ -29,8 +70,11 @@ export const groupMethods = {
    */
   recordCreatedGroups(...groupNames) {
     const now = Date.now();
-    groupNames.filter(Boolean).forEach((groupName) => {
-      this.groupsCreatedMap[groupName] = Math.max(now, (this.deletedGroupsMap[groupName] || 0) + 1);
+    groupNames.filter(isSafeGroupName).forEach((groupName) => {
+      if (!this.groupsCreatedMap || typeof this.groupsCreatedMap !== 'object') {
+        this.groupsCreatedMap = {};
+      }
+      this.groupsCreatedMap[groupName] = Math.max(now, mapValue(this.deletedGroupsMap, groupName) + 1);
     });
   },
 

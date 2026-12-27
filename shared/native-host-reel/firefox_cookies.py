@@ -1,8 +1,15 @@
 import glob
 import os
+import re
 import shutil
 import sqlite3
 import tempfile
+
+_CONTROL_RE = re.compile(r"[\r\n\t\x00]")
+
+
+def _clean_field(value):
+    return _CONTROL_RE.sub("", str(value or ""))
 
 from runtime import (
     CACHE_DIR,
@@ -34,13 +41,21 @@ def find_firefox_cookie_dbs():
 
 
 def format_netscape_cookie(host, path, is_secure, name, value, expiry):
+    host = _clean_field(host)
+    path = _clean_field(path)
+    name = _clean_field(name)
+    value = _clean_field(value)
     secure_str = "TRUE" if is_secure else "FALSE"
     include_subdomains = "TRUE" if host.startswith(".") else "FALSE"
 
-    if expiry and expiry > 100000000000:
-        expiry_sec = int(expiry // 1000)
+    try:
+        expiry_num = float(expiry or 0)
+    except (TypeError, ValueError):
+        expiry_num = 0
+    if expiry_num > 100000000000:
+        expiry_sec = int(expiry_num // 1000)
     else:
-        expiry_sec = int(expiry) if expiry and expiry > 0 else 0
+        expiry_sec = int(expiry_num) if expiry_num > 0 else 0
 
     return (
         f"{host}\t{include_subdomains}\t{path}\t"
@@ -60,24 +75,38 @@ def read_cookie_lines():
     fd, temp_db_path = tempfile.mkstemp(suffix=".sqlite", dir=CACHE_DIR)
     os.close(fd)
     rows = []
+    seen = set()
     try:
+        # Merge across every profile: the first profile may hold no cookie
+        # for the requested site while a later one does. Highest-priority
+        # profiles come first in `dbs`, so first occurrence wins on dupes.
         for db_path in dbs:
             try:
-                rows = _read_cookie_rows(db_path, temp_db_path)
+                profile_rows = _read_cookie_rows(db_path, temp_db_path)
             except Exception:
-                rows = []
+                profile_rows = []
             finally:
                 remove_sqlite_copy(temp_db_path)
-            if rows:
-                break
+            for row in profile_rows or []:
+                key = (row[0], row[1], row[3])
+                if key in seen:
+                    continue
+                seen.add(key)
+                rows.append(row)
     finally:
         remove_sqlite_copy(temp_db_path)
 
-    return [
-        (host, format_netscape_cookie(host, path, is_secure, name, value or "", expiry))
-        for host, path, is_secure, name, value, expiry in rows
-        if host and name
-    ]
+    lines = []
+    for host, path, is_secure, name, value, expiry in rows:
+        clean_host = _clean_field(host)
+        clean_name = _clean_field(name)
+        if not clean_host or not clean_name:
+            continue
+        lines.append((
+            clean_host,
+            format_netscape_cookie(host, path, is_secure, name, value or "", expiry),
+        ))
+    return lines
 
 
 def _read_cookie_rows(db_path, temp_db_path):
@@ -85,10 +114,16 @@ def _read_cookie_rows(db_path, temp_db_path):
     to a private temp path and reads it there; Firefox keeps the original locked."""
     shutil.copyfile(db_path, temp_db_path)
     os.chmod(temp_db_path, 0o600)
-    wal_path = f"{db_path}-wal"
-    if os.path.exists(wal_path):
-        shutil.copyfile(wal_path, f"{temp_db_path}-wal")
-        os.chmod(f"{temp_db_path}-wal", 0o600)
+    # Best-effort WAL/SHM sidecars so the snapshot is consistent with a
+    # live Firefox (recent logins may exist only in the WAL).
+    for suffix in ("-wal", "-shm"):
+        sidecar = f"{db_path}{suffix}"
+        if os.path.exists(sidecar):
+            try:
+                shutil.copyfile(sidecar, f"{temp_db_path}{suffix}")
+                os.chmod(f"{temp_db_path}{suffix}", 0o600)
+            except OSError:
+                continue
     conn = sqlite3.connect(temp_db_path)
     try:
         return conn.execute("SELECT host, path, isSecure, name, value, expiry FROM moz_cookies").fetchall()

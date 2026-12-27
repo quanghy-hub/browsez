@@ -2,10 +2,25 @@
 const rootHasClass = (name) =>
   typeof document !== 'undefined' && !!document.documentElement?.classList?.contains(name);
 
+function userAgent() {
+  return typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+}
+
 export function isFirefox() {
-  return rootHasClass('is-firefox');
+  if (rootHasClass('is-firefox')) return true;
+  if (
+    typeof browser !== 'undefined' &&
+    typeof browser.runtime?.getBrowserInfo === 'function'
+  ) {
+    return true;
+  }
+  return /\b(?:Firefox|FxiOS)\//.test(userAgent());
 }
 
 export function isAndroid() {
-  return rootHasClass('is-android');
+  if (rootHasClass('is-android')) return true;
+  if (/Android/i.test(userAgent())) return true;
+  return (
+    typeof navigator !== 'undefined' && navigator.userAgentData?.platform === 'Android'
+  );
 }

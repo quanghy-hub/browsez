@@ -15,7 +15,7 @@
   function sanitizeHeaderValue(value) {
     if (!value) return '';
     let cleaned = String(value)
-      .replace(/[\u200B-\u200D\uFEFF\u2060\u200E\u200F]/g, '')
+      .replace(/[\u200B-\u200D\uFEFF\u2060\u200E\u200F\u0000-\u001F\u007F]/g, '')
       .trim();
 
     if (/[^\x00-\xFF]/.test(cleaned)) {

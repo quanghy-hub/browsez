@@ -1,6 +1,6 @@
 export default [
   {
-    files: ["Reel/background/**/*.js", "Reel/popup/**/*.js"],
+    files: ["background/**/*.js", "popup/**/*.js", "downloads/**/*.js"],
     languageOptions: {
       ecmaVersion: "latest",
       sourceType: "module",
@@ -19,6 +19,7 @@ export default [
         URLSearchParams: "readonly",
         HTMLElement: "readonly",
         CustomEvent: "readonly",
+        AbortController: "readonly",
         navigator: "readonly",
         location: "readonly",
         self: "readonly",
@@ -39,7 +40,7 @@ export default [
     },
   },
   {
-    files: ["Reel/content/**/*.js"],
+    files: ["content/**/*.js"],
     languageOptions: {
       ecmaVersion: "latest",
       sourceType: "script",

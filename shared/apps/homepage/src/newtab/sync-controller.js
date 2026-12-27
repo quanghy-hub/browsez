@@ -1,4 +1,5 @@
 import {
+  getSyncSettings,
   loadSavedSyncCredentials,
   loadSavedSyncRevision,
   loadSavedSyncStatuses,
@@ -33,8 +34,18 @@ export function createSyncController({
   const state = {
     autoSyncTimer: null,
     autoRestoreTimer: null,
+    activePushPromise: null,
+    retryTimer: null,
+    retryAttempts: 0,
+    activeBootstrapPromise: null,
+    onlineListenerAttached: false,
+    onlineHandler: null,
+    onlineTarget: null,
+    configEpoch: 0,
+    disposed: false,
     isPushing: false,
     isRestoring: false,
+    isBackupRestoring: false,
     isBootstrapping: false,
     syncReady: false,
     // Mirror of the persisted syncPending flag: set by saveData on every edit,
@@ -82,6 +93,38 @@ export function createSyncController({
     }
   }
 
+  function syncConfigKey() {
+    try {
+      const config = getSyncSettings(dom);
+      let profileId = '';
+      try {
+        profileId = getState()?.profileId || '';
+      } catch {
+        profileId = '';
+      }
+      return `${config.workerUrl}\u0000${config.apiCode}\u0000${profileId}`;
+    } catch {
+      return '';
+    }
+  }
+
+  function captureSyncEpoch() {
+    return {
+      configEpoch: state.configEpoch,
+      configKey: syncConfigKey(),
+      pendingEpoch: state.pendingEpoch
+    };
+  }
+
+  function isStaleSyncEpoch(cap) {
+    if (!cap) return false;
+    if (cap.configEpoch !== state.configEpoch) return true;
+    // A '' key means the config could not be read at capture time; only the
+    // epoch bump (profile/config change handlers) invalidates then.
+    if (cap.configKey && cap.configKey !== syncConfigKey()) return true;
+    return false;
+  }
+
   function describeSyncResult(updated) {
     if (updated?.syncMerged) return 'B synced with newer cloud data';
     if (updated?.syncConflict) return 'B was busy; merged cloud data, retrying push';
@@ -90,11 +133,13 @@ export function createSyncController({
 
   const ctx = {
     applyRemoteState,
+    captureSyncEpoch,
     describeSyncResult,
     dom,
     formatSyncStamp,
     getRevision,
     getState,
+    isStaleSyncEpoch,
     persistCurrentProfile,
     refreshSettingsControls,
     render,
@@ -115,8 +160,39 @@ export function createSyncController({
     createBindOps(ctx)
   );
 
+  function dispose() {
+    state.disposed = true;
+    clearTimeout(state.autoSyncTimer);
+    state.autoSyncTimer = null;
+    clearTimeout(state.retryTimer);
+    state.retryTimer = null;
+    clearInterval(state.autoRestoreTimer);
+    state.autoRestoreTimer = null;
+    try {
+      ctx.disposeBindListeners?.();
+    } catch {
+      /* best effort */
+    }
+    try {
+      ctx.disposePullListeners?.();
+    } catch {
+      /* best effort */
+    }
+    try {
+      ctx.disposePushListeners?.();
+    } catch {
+      /* best effort */
+    }
+    try {
+      ctx.disarmRestore?.();
+    } catch {
+      /* best effort */
+    }
+  }
+
   return {
     bind: ctx.bind,
+    dispose,
     loadSavedCredentials: () => loadSavedSyncCredentials(dom),
     loadSavedReady: async () => {
       state.syncReady = await loadSyncReady();

@@ -1,12 +1,17 @@
+window.Reel = window.Reel || {};
+
 (function () {
   "use strict";
+
+  if (window.__reelContentInitialized) return;
+  window.__reelContentInitialized = true;
 
   // Initialize UI elements and style injection
   Reel.initUi();
 
   let rafId = null;
   function scheduleCheckHover() {
-    if (rafId) return;
+    if (rafId !== null) return;
     rafId = requestAnimationFrame(() => {
       rafId = null;
       Reel.checkHover();
@@ -36,36 +41,35 @@
     capture: true,
   });
 
-  function isOverButtons(clientX, clientY) {
-    if (Reel.container && Reel.container.style.display === "flex") {
-      const downloadRect = Reel.downloadBtn.getBoundingClientRect();
-      const mpvRect = Reel.mpvBtn.getBoundingClientRect();
+  function rectContains(rect, clientX, clientY) {
+    return (
+      rect &&
+      clientX >= rect.left &&
+      clientX <= rect.right &&
+      clientY >= rect.top &&
+      clientY <= rect.bottom
+    );
+  }
 
-      if (
-        clientX >= downloadRect.left &&
-        clientX <= downloadRect.right &&
-        clientY >= downloadRect.top &&
-        clientY <= downloadRect.bottom
-      ) {
-        return "download";
-      }
-      if (
-        clientX >= mpvRect.left &&
-        clientX <= mpvRect.right &&
-        clientY >= mpvRect.top &&
-        clientY <= mpvRect.bottom
-      ) {
-        return "mpv";
-      }
+  function isOverButtons(clientX, clientY) {
+    if (!Reel.container || Reel.container.style?.display !== "flex") return null;
+
+    if (Reel.downloadBtn?.getBoundingClientRect) {
+      const downloadRect = Reel.downloadBtn.getBoundingClientRect();
+      if (rectContains(downloadRect, clientX, clientY)) return "download";
+    }
+    if (Reel.mpvBtn?.getBoundingClientRect) {
+      const mpvRect = Reel.mpvBtn.getBoundingClientRect();
+      if (rectContains(mpvRect, clientX, clientY)) return "mpv";
     }
     return null;
   }
 
-  let lastTriggerTime = 0;
+  const lastTriggerByButton = { download: 0, mpv: 0 };
   function triggerAction(buttonType) {
     const now = Date.now();
-    if (now - lastTriggerTime < 150) return; // Prevent double triggering
-    lastTriggerTime = now;
+    if (now - (lastTriggerByButton[buttonType] || 0) < 300) return;
+    lastTriggerByButton[buttonType] = now;
     if (buttonType === "download") {
       Reel.triggerDownload();
     } else if (buttonType === "mpv") {
@@ -74,6 +78,8 @@
   }
 
   // Intercept all interactive mouse and pointer events to prevent "click-through" (penetration) on YouTube/etc.
+  // The action fires on pointerup/mouseup/click while still over the button,
+  // so dragging off the button after pressing cancels it.
   const interceptEvents = [
     "mousedown",
     "mouseup",
@@ -81,6 +87,7 @@
     "pointerdown",
     "pointerup",
   ];
+  const triggerEvents = new Set(["pointerup", "mouseup", "click"]);
   interceptEvents.forEach((eventType) => {
     window.addEventListener(
       eventType,
@@ -91,7 +98,7 @@
           e.preventDefault();
           e.stopPropagation();
 
-          if (eventType === "mousedown" || eventType === "pointerdown") {
+          if (triggerEvents.has(eventType)) {
             triggerAction(buttonType);
           }
         }
@@ -103,7 +110,7 @@
   window.addEventListener(
     "scroll",
     () => {
-      if (Reel.activeVideo && Reel.container.style.display === "flex") {
+      if (Reel.activeVideo && Reel.container?.style?.display === "flex") {
         Reel.updateBtnPos();
       }
     },
@@ -113,7 +120,7 @@
   window.addEventListener(
     "resize",
     () => {
-      if (Reel.activeVideo && Reel.container.style.display === "flex") {
+      if (Reel.activeVideo && Reel.container?.style?.display === "flex") {
         Reel.updateBtnPos();
       }
     },

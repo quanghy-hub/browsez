@@ -20,7 +20,9 @@
   display: flex;
   font: inherit;
   font-size: 12px;
-  height: 24px;
+  height: 32px;
+  min-height: 32px;
+  min-width: 32px;
   justify-content: center;
   padding: 0;
   pointer-events: none !important;
@@ -28,11 +30,33 @@
     background 0.2s,
     transform 0.15s,
     box-shadow 0.2s;
-  width: 24px;
+  width: 32px;
 }
 
-/* Keyboard focus must stay visible even though the buttons are click-through. */
-.tenzaa-action-btn:focus-visible {
+@media (pointer: coarse) {
+  .tenzaa-action-btn {
+    height: 40px;
+    min-height: 40px;
+    min-width: 40px;
+    width: 40px;
+  }
+
+  .tenzaa-action-btn svg {
+    height: 16px;
+    width: 16px;
+  }
+}
+
+.tenzaa-busy-indicator {
+  pointer-events: none;
+  line-height: 1;
+}
+
+/* Keyboard focus must stay visible even though the buttons are click-through.
+   The buttons are natively focusable <button>s (tabindex not needed), and
+   :focus-visible also covers programmatic focus via tabindex=-1 callers. */
+.tenzaa-action-btn:focus-visible,
+.tenzaa-action-btn:focus[tabindex] {
   outline: 2px solid #fff;
   outline-offset: 2px;
 }
@@ -57,8 +81,8 @@
 
 .tenzaa-action-btn svg {
   fill: currentColor;
-  height: 12px;
+  height: 14px;
   pointer-events: none;
-  width: 12px;
+  width: 14px;
 }
 

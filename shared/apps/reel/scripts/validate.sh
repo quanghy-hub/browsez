@@ -5,7 +5,9 @@ ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd -P)"
 cd "$ROOT_DIR"
 export PYTHONDONTWRITEBYTECODE=1
 
+REPO_ROOT="$(cd "$ROOT_DIR/../../.." && pwd -P)"
+
 ./scripts/lint.sh
-python3 -m unittest discover -s tests -p 'test_*.py'
+node "$REPO_ROOT/shared/scripts/test-apps.mjs" --app=reel
 
 echo "Reel validation passed."

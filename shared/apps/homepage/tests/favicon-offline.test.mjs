@@ -101,11 +101,24 @@ test('an image load error is remembered only briefly and retried after the short
   assert.equal(idleTasks.length, 1);
 });
 
-test('favicon cache uses one storage key per icon and migrates the legacy blob', async (t) => {
+test('favicon cache uses one storage key per icon and migrates only remote icons from the legacy blob', async (t) => {
   const { backing, setCalls, removeCalls } = mockChromeStorage(t, {
     faviconCache: {
-      'https://a.app': { dataUrl: 'data:image/png;base64,QQ==', updatedAt: 1 },
-      'https://gone.app': { dataUrl: 'data:image/png;base64,Rw==', updatedAt: 1 }
+      'https://a.app': {
+        dataUrl: 'data:image/png;base64,QQ==',
+        sourceUrl: 'https://www.google.com/s2/favicons?domain=a.app&sz=128',
+        updatedAt: 1
+      },
+      'https://blurry.app': {
+        dataUrl: 'data:image/png;base64,Rw==',
+        sourceUrl: '',
+        updatedAt: 1
+      },
+      'https://gone.app': {
+        dataUrl: 'data:image/png;base64,Rw==',
+        sourceUrl: 'https://www.google.com/s2/favicons?domain=gone.app&sz=128',
+        updatedAt: 1
+      }
     }
   });
   const store = new StateStore();
@@ -116,7 +129,8 @@ test('favicon cache uses one storage key per icon and migrates the legacy blob',
 
   assert.equal(store.faviconCache['https://a.app'].dataUrl, 'data:image/png;base64,QQ==');
   assert.deepEqual(removeCalls[0], ['faviconCache']);
-  assert.ok(backing['favicon:https://a.app'], 'live icon migrated to its own key');
+  assert.ok(backing['favicon:https://a.app'], 'live remote icon migrated to its own key');
+  assert.equal(backing['favicon:https://blurry.app'], undefined, 'local/legacy icons are dropped');
   assert.equal(backing['favicon:https://gone.app'], undefined, 'dead icons are dropped');
 
   // New icons are written in one small batch, never as the whole cache.

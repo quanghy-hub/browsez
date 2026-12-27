@@ -1,23 +1,38 @@
 window.Reel = window.Reel || {};
 
-const host = window.location.hostname;
+const host = String(window.location.hostname || "").toLowerCase();
+const isHost = (domain) => host === domain || host.endsWith(`.${domain}`);
 let platform = "html5";
-if (host.includes("youtube.com")) platform = "youtube";
-if (host.includes("x.com") || host.includes("twitter.com"))
-  platform = "twitter";
-if (host.includes("tiktok.com")) platform = "tiktok";
-if (host.includes("instagram.com")) platform = "instagram";
-if (host.includes("facebook.com")) platform = "facebook";
+if (isHost("youtube.com")) platform = "youtube";
+else if (isHost("x.com") || isHost("twitter.com")) platform = "twitter";
+else if (isHost("tiktok.com")) platform = "tiktok";
+else if (isHost("instagram.com")) platform = "instagram";
+else if (isHost("facebook.com")) platform = "facebook";
 Reel.platform = platform;
 
 // Classification and scoring come from popup/media-detector (BrowsezMedia,
 // loaded before this file by the manifest) so all contexts agree.
+Reel.__missingDepsWarned = Reel.__missingDepsWarned || {};
+Reel.warnMissingDependencyOnce = function (name) {
+  if (Reel.__missingDepsWarned[name]) return;
+  Reel.__missingDepsWarned[name] = true;
+  console.warn(`[Reel] ${name} is missing; related Reel features are degraded.`);
+};
+
 Reel.getMediaKind = function (url = "") {
-  return globalThis.BrowsezMedia?.getMediaKind?.(url) || "";
+  if (!globalThis.BrowsezMedia?.getMediaKind) {
+    Reel.warnMissingDependencyOnce("BrowsezMedia");
+    return "";
+  }
+  return globalThis.BrowsezMedia.getMediaKind(url) || "";
 };
 
 Reel.scoreMediaCandidate = function (candidate) {
-  return globalThis.BrowsezMedia?.scoreMediaCandidate?.(candidate) ?? 0;
+  if (!globalThis.BrowsezMedia?.scoreMediaCandidate) {
+    Reel.warnMissingDependencyOnce("BrowsezMedia");
+    return 0;
+  }
+  return globalThis.BrowsezMedia.scoreMediaCandidate(candidate) ?? 0;
 };
 
 Reel.clampNumber = function (value, fallback, min, max) {
@@ -31,12 +46,14 @@ Reel.clampNumber = function (value, fallback, min, max) {
 
 Reel.cleanTitle = function (value) {
   if (globalThis.BrowsezFoundation?.cleanTitle) {
-    return globalThis.BrowsezFoundation.cleanTitle(value);
+    return String(globalThis.BrowsezFoundation.cleanTitle(value) || "")
+      .replace(/^[\s.]+|[\s.]+$/g, "");
   }
   return (value || "")
     .replace(/[\\/:*?"<>|\r\n\t]+/g, " ")
     .replace(/\s+/g, " ")
-    .trim();
+    .trim()
+    .replace(/^[\s.]+|[\s.]+$/g, "");
 };
 
 Reel.getPageVideoTitle = function (videoElement, extractedTitle) {
@@ -46,14 +63,14 @@ Reel.getPageVideoTitle = function (videoElement, extractedTitle) {
   const candidates = [
     videoElement?.getAttribute?.("title"),
     videoElement?.getAttribute?.("aria-label"),
+    extractedTitle,
     metaTitle,
     document.title,
-    extractedTitle,
   ];
 
   for (const candidate of candidates) {
     const cleaned = Reel.cleanTitle(candidate);
-    if (cleaned) return cleaned.slice(0, 160);
+    if (cleaned) return Array.from(cleaned).slice(0, 160).join("");
   }
 
   return "";

@@ -6,6 +6,7 @@ export const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, PUT, OPTIONS',
   'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+  'Access-Control-Expose-Headers': 'X-Favicon-Source, X-Favicon-Score, X-Favicon-Cache, X-Favicon-Version',
   'Access-Control-Max-Age': '86400',
 };
 

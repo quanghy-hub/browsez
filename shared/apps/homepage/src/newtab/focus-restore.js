@@ -24,9 +24,23 @@ const FOCUS_TARGETS = [
   }
 ];
 
+const MAX_MODAL_DEFERRALS = 20;
+
 /** Escapes a value for use inside a double-quoted attribute selector. */
 function escapeAttrValue(value) {
-  return String(value).replace(/["\\]/g, '\\$&');
+  let out = '';
+  for (const ch of String(value)) {
+    const code = ch.codePointAt(0);
+    if (ch === '"') out += '\\"';
+    else if (ch === '\\') out += '\\\\';
+    else if (code < 0x20 || code === 0x7f)
+      // Control characters (including newlines) are written as CSS hex
+      // escapes terminated by a space, e.g. a newline becomes a backslash,
+      // "a", space. A literal newline would terminate the string.
+      out += `\\${code.toString(16)} `;
+    else out += ch;
+  }
+  return out;
 }
 
 /**
@@ -36,16 +50,35 @@ function escapeAttrValue(value) {
 export function describeFocus(element) {
   if (!element || typeof element.closest !== 'function') return null;
   for (const target of FOCUS_TARGETS) {
-    const match = element.closest(target.match);
+    let match;
+    try {
+      match = element.closest(target.match);
+    } catch {
+      return null;
+    }
     const value = match ? target.value(match) : '';
     if (value) return { selector: target.selector(value) };
   }
   return null;
 }
 
+function safeQuerySelector(scope, selector) {
+  try {
+    return typeof scope?.querySelector === 'function' ? scope.querySelector(selector) : null;
+  } catch {
+    // A selector that still cannot be parsed (SyntaxError) must never throw
+    // out of a render path; treat it like a missing element.
+    return null;
+  }
+}
+
 /**
  * Focuses the replacement described by describeFocus once the DOM is updated.
  * Silent when the target is gone (the item was deleted, the group removed).
+ *
+ * While a modal dialog is open the restore is deferred (retried on the next
+ * scheduled frame, up to a bounded number of times) instead of stealing
+ * focus from the dialog or being dropped outright.
  *
  * @param {{ selector: string } | null | undefined} target
  * @param {{ root?: any, schedule?: (task: () => void) => void }} [options]
@@ -55,11 +88,41 @@ export function restoreFocus(
   { root, schedule = (task) => requestAnimationFrame(task) } = {}
 ) {
   if (!target?.selector) return;
-  schedule(() => {
-    const scope = root ?? document;
-    if (scope.querySelector?.('.modal-overlay:not(.hidden)')) return;
-    const el = scope.querySelector(target.selector);
-    if (!el || scope.activeElement === el) return;
-    el.focus();
-  });
+  const attempt = (deferralsLeft) => {
+    const scope = root ?? (typeof document !== 'undefined' ? document : null);
+    if (!scope) return;
+    if (safeQuerySelector(scope, '.modal-overlay:not(.hidden)')) {
+      if (deferralsLeft <= 0) return;
+      try {
+        schedule(() => attempt(deferralsLeft - 1));
+      } catch {
+        return;
+      }
+      return;
+    }
+    const el = safeQuerySelector(scope, target.selector);
+    if (!el) return;
+    let active;
+    try {
+      active = scope.activeElement ?? null;
+    } catch {
+      active = null;
+    }
+    if (active === el) return;
+    if (typeof el.focus !== 'function') return;
+    try {
+      el.focus({ preventScroll: true });
+    } catch {
+      try {
+        el.focus();
+      } catch {
+        // Element vanished between lookup and focus.
+      }
+    }
+  };
+  try {
+    schedule(() => attempt(MAX_MODAL_DEFERRALS));
+  } catch {
+    return;
+  }
 }

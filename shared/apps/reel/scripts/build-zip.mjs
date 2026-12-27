@@ -6,7 +6,7 @@ import { packZip } from '../../../../shared/scripts/pack-zip.mjs';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REEL_ROOT = path.resolve(__dirname, '..');
-const EXTENSION_DIR = path.join(REEL_ROOT, 'Reel');
+const EXTENSION_DIR = REEL_ROOT;
 const DIST_DIR = path.join(REEL_ROOT, 'dist');
 const ZIP_PATH = path.join(DIST_DIR, 'reel.zip');
 
@@ -14,6 +14,9 @@ const includes = [
   'manifest.json',
   'background',
   'content',
+  'downloads',
+  'downloads.html',
+  'downloads.css',
   'popup',
   'popup.html',
   'popup.css',
@@ -30,7 +33,7 @@ async function main() {
     rootDir: EXTENSION_DIR,
     zipPath: ZIP_PATH,
     includes,
-    excludes: new Set(['.DS_Store', 'Thumbs.db', 'cookies.txt', '__pycache__', '.py', '.sh', '.md', 'tests', 'node_modules'])
+    excludes: new Set(['.DS_Store', 'Thumbs.db', 'cookies.txt', '__pycache__', '.pyc', '.py', '.sh', '.md', 'tests', 'node_modules'])
   });
 
   console.log(`\x1b[32m✔ Successfully created reel.zip package at ${ZIP_PATH} (${result.entryCount} entries, ${(result.byteSize / 1024).toFixed(1)} KB)\x1b[0m`);

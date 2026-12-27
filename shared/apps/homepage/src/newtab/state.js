@@ -25,6 +25,10 @@ export class StateStore {
     this.groupsCreatedMap = {};
     // Identifies this tab's own app-data writes in chrome.storage.onChanged.
     this.writerId = createWriterId();
+    // Set when the initial storage read fails: saves stay read-only so
+    // placeholder/starter data can never overwrite the real stored data.
+    this.storageReadFailed = false;
+    this.storageError = '';
     this.isEditMode = false;
     this.syncRevision = null;
     this.dirtyFaviconKeys = new Set();

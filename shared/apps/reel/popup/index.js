@@ -1,6 +1,7 @@
 import {
+  normalizeDownloadSource,
   normalizePlayableUrl,
-  requiresUrl,
+  isMagnetUrl,
   clampNumber,
   sendToBackground,
 } from "./utils.js";
@@ -12,8 +13,14 @@ import {
   hideInfo,
   renderInfo,
 } from "./dom.js";
-import { getToolConfig } from "./toolConfig.js";
-import { availableToolLabels, refreshToolStatus, verifyTool } from "./toolStatus.js";
+import { getToolConfig, TOOL_LABELS } from "./toolConfig.js";
+import {
+  availableToolLabels,
+  getToolStatusMap,
+  refreshToolStatus,
+  verifyTool,
+} from "./toolStatus.js";
+import { isAmbiguousSocialUrl, recommendEngine } from "./engineRouter.js";
 import {
   getCurrentTabPlayableUrl,
   getPopupPageContext,
@@ -25,17 +32,98 @@ let loadedSourceUrl = "";
 let loadedFallbackUrl = "";
 let loadedPageUrl = "";
 let loadedPageTitle = "";
+let lastRoute = { engine: "ytdlp", reason: "", confidence: "low" };
+const headerProbeCache = new Map();
+const HEADER_PROBE_CACHE_LIMIT = 50;
+let loadRequestId = 0;
+let lastAppliedTool = "";
+
+function cacheHeaderProbe(source, headers) {
+  headerProbeCache.delete(source);
+  headerProbeCache.set(source, headers);
+  while (headerProbeCache.size > HEADER_PROBE_CACHE_LIMIT) {
+    headerProbeCache.delete(headerProbeCache.keys().next().value);
+  }
+}
 
 function selectedTool() {
   return dom.toolSelect.value;
 }
 
-function selectedToolConfig() {
-  return getToolConfig(selectedTool());
+function getSourceInput() {
+  return (dom.urlInput.value || "").trim();
 }
 
-function selectedToolNote() {
-  return selectedToolConfig().note;
+function getDownloadSource(tool = resolveEffectiveToolSync()) {
+  return normalizeDownloadSource(getSourceInput(), tool);
+}
+
+function computeAutoRoute(hasVideoStream = null, headers = null) {
+  const source = getSourceInput();
+  return recommendEngine({
+    url: source,
+    hasVideoStream,
+    contentType: headers?.contentType || "",
+    contentDisposition: headers?.contentDisposition || "",
+    availableTools: getToolStatusMap(),
+  });
+}
+
+function resolveEffectiveToolSync() {
+  if (selectedTool() !== "auto") return selectedTool();
+  const source = getSourceInput();
+  lastRoute = computeAutoRoute(null, headerProbeCache.get(source) || null);
+  return lastRoute.engine;
+}
+
+async function probeHeadersIfNeeded(source) {
+  if (!/^https?:\/\//i.test(source)) return null;
+  if (headerProbeCache.has(source)) {
+    const cached = headerProbeCache.get(source);
+    if (cached) return cached;
+  }
+  const initial = recommendEngine({
+    url: source,
+    availableTools: getToolStatusMap(),
+  });
+  if (initial.confidence !== "low") return null;
+  const response = await sendToBackground({
+    action: "probe_url_headers",
+    url: source,
+  });
+  if (!response?.success) {
+    // Never cache failures: a transient probe error must not pin this URL
+    // to a header-less route for the life of the popup.
+    return null;
+  }
+  const headers = {
+    contentType: response.contentType || "",
+    contentDisposition: response.contentDisposition || "",
+  };
+  cacheHeaderProbe(source, headers);
+  return headers;
+}
+
+async function resolveEffectiveToolAsync() {
+  if (selectedTool() !== "auto") return selectedTool();
+  const source = getSourceInput();
+  let hasVideoStream = null;
+  if (isAmbiguousSocialUrl(source)) {
+    const context = await getPopupPageContext(normalizePlayableUrl(source));
+    hasVideoStream = Boolean(context.fallbackUrl);
+  }
+  const headers =
+    hasVideoStream === null ? await probeHeadersIfNeeded(source) : null;
+  lastRoute = computeAutoRoute(hasVideoStream, headers);
+  applyToolControls(lastRoute.engine);
+  return lastRoute.engine;
+}
+
+function activeToolNote(tool) {
+  if (selectedTool() === "auto" && getSourceInput() && lastRoute.reason) {
+    return `Auto → ${TOOL_LABELS[tool] || tool} (${lastRoute.reason}).`;
+  }
+  return getToolConfig(tool).note;
 }
 
 function resetLoadedInfo() {
@@ -47,46 +135,39 @@ function resetLoadedInfo() {
   hideInfo();
 }
 
-function applyToolControls() {
-  const config = selectedToolConfig();
-  const isYtdlp = selectedTool() === "ytdlp";
+function applyToolControls(effectiveTool = resolveEffectiveToolSync(), { resetValue = false } = {}) {
+  const toolChanged = effectiveTool !== lastAppliedTool;
+  const shouldReset = resetValue || toolChanged;
+  lastAppliedTool = effectiveTool;
+  const config = getToolConfig(effectiveTool);
+  const isYtdlp = effectiveTool === "ytdlp";
 
-  dom.sourceLabel.textContent = config.sourceLabel;
-  dom.urlInput.placeholder = config.sourcePlaceholder;
+  dom.sourceLabel.textContent =
+    selectedTool() === "auto" ? "URL / magnet link" : config.sourceLabel;
+  dom.urlInput.placeholder =
+    selectedTool() === "auto"
+      ? "https://... or magnet:?xt=urn:btih:..."
+      : config.sourcePlaceholder;
   dom.loadBtn.textContent = config.loadLabel;
 
   setFieldVisible(dom.fileNameLabel, dom.fileNameInput, config.fileName);
   setFieldVisible(dom.itemLimitLabel, dom.itemLimitInput, !!config.itemLimit);
   setFieldVisible(dom.threadCountLabel, dom.threadCountInput, !!config.threads);
-  setFieldVisible(
-    dom.subtitleLanguageLabel,
-    dom.subtitleLanguageInput,
-    config.subtitles,
-  );
 
   if (config.itemLimit) {
     dom.itemLimitLabel.textContent = config.itemLimit.label;
-    configureNumberInput(dom.itemLimitInput, config.itemLimit);
+    configureNumberInput(dom.itemLimitInput, config.itemLimit, { resetValue: shouldReset });
   }
   if (config.threads) {
     dom.threadCountLabel.textContent = config.threads.label;
-    configureNumberInput(dom.threadCountInput, config.threads);
+    configureNumberInput(dom.threadCountInput, config.threads, { resetValue: shouldReset });
   }
 
   dom.formatWrapper.style.display = isYtdlp && loadedInfo ? "block" : "none";
 }
 
-function getSourceInput() {
-  return (dom.urlInput.value || "").trim();
-}
-
-function getDownloadSource() {
-  const source = getSourceInput();
-  return requiresUrl(selectedTool()) ? normalizePlayableUrl(source) : source;
-}
-
-function getItemLimit() {
-  const config = selectedToolConfig();
+function getItemLimit(tool = resolveEffectiveToolSync()) {
+  const config = getToolConfig(tool);
   if (!config.itemLimit) return 0;
   return clampNumber(
     dom.itemLimitInput.value,
@@ -96,8 +177,8 @@ function getItemLimit() {
   );
 }
 
-function getThreadCount() {
-  const config = selectedToolConfig();
+function getThreadCount(tool = resolveEffectiveToolSync()) {
+  const config = getToolConfig(tool);
   if (!config.threads) return 1;
   return clampNumber(
     dom.threadCountInput.value,
@@ -115,10 +196,11 @@ function getLoadedContext(url) {
   };
 }
 
-async function refreshSelectedToolStatus(force = false) {
+async function refreshActiveToolStatus(force = false) {
+  const tool = await resolveEffectiveToolAsync();
   const ready = await refreshToolStatus(
-    selectedTool(),
-    selectedToolNote(),
+    tool,
+    activeToolNote(tool),
     setStatus,
     force,
   );
@@ -126,8 +208,8 @@ async function refreshSelectedToolStatus(force = false) {
   return ready;
 }
 
-async function verifySelectedTool(force = true) {
-  const ready = await verifyTool(selectedTool(), selectedToolNote(), setStatus, force);
+async function verifyActiveTool(tool, force = true) {
+  const ready = await verifyTool(tool, activeToolNote(tool), setStatus, force);
   renderActiveHosts();
   return ready;
 }
@@ -135,8 +217,9 @@ async function verifySelectedTool(force = true) {
 function renderActiveHosts() {
   const labels = availableToolLabels();
   dom.activeHostDisplay.textContent = labels.length
-    ? labels.join(" · ")
+    ? `${labels.length} engines ready`
     : "No CLI tools detected";
+  dom.activeHostDisplay.title = labels.join(" · ");
 }
 
 async function fillCurrentTabUrl() {
@@ -145,8 +228,11 @@ async function fillCurrentTabUrl() {
     setStatus("");
     return;
   }
+  // The user may have typed/pasted while we awaited the tab lookup.
+  if ((dom.urlInput.value || "").trim()) return;
   dom.urlInput.value = tabUrl;
   resetLoadedInfo();
+  applyToolControls();
   setStatus("");
 }
 
@@ -154,54 +240,78 @@ async function pasteFromClipboard() {
   try {
     const text = await navigator.clipboard.readText();
     if (text) {
+      loadRequestId += 1;
       dom.urlInput.value = text.trim();
       resetLoadedInfo();
+      applyToolControls();
+      await refreshActiveToolStatus(false);
+    } else {
+      setStatus("");
     }
-    setStatus("");
   } catch (error) {
     setStatus(`Could not read clipboard: ${error.message}`);
   }
 }
 
 async function loadFormats() {
-  const isYtdlp = selectedTool() === "ytdlp";
-  const source = getSourceInput();
-  const url = normalizePlayableUrl(source);
-  if (!isYtdlp) {
-    await checkNonYtdlpSource(source);
-    return;
-  }
-  if (!url) {
-    setStatus("Enter or paste a valid video URL.");
-    return;
-  }
+  // Guard synchronously, before any await: a second click/Enter while the
+  // route resolution below is in flight must not start a parallel load.
+  if (dom.loadBtn?.disabled) return;
+  if (dom.loadBtn) dom.loadBtn.disabled = true;
+  const requestId = ++loadRequestId;
+  try {
+    const tool = await resolveEffectiveToolAsync();
+    const isYtdlp = tool === "ytdlp";
+    const source = getSourceInput();
+    if (!isYtdlp) {
+      await checkNonYtdlpSource(source, tool);
+      return;
+    }
+    const url = normalizePlayableUrl(source);
+    if (!url) {
+      setStatus("Enter or paste a valid video URL.");
+      return;
+    }
 
-  dom.loadBtn.disabled = true;
-  setStatus("Loading formats...");
-  resetLoadedInfo();
-  loadedPageUrl = url;
+    setStatus("Loading formats...");
+    resetLoadedInfo();
+    loadedPageUrl = url;
 
-  if (!(await verifySelectedTool())) {
-    dom.loadBtn.disabled = false;
-    return;
+    if (!(await verifyActiveTool(tool))) {
+      return;
+    }
+
+    await loadYtdlpFormats(url, requestId);
+  } finally {
+    if (dom.loadBtn) dom.loadBtn.disabled = false;
   }
-
-  await loadYtdlpFormats(url);
-  dom.loadBtn.disabled = false;
 }
 
-async function checkNonYtdlpSource(source) {
+async function checkNonYtdlpSource(source, tool) {
   if (!source) {
     setStatus("Enter a source first.");
     return;
   }
+  if (tool === "gopeed") {
+    if (!isMagnetUrl(source) && !normalizePlayableUrl(source)) {
+      setStatus("Enter or paste a valid URL or magnet link.");
+      return;
+    }
+  } else if (!normalizePlayableUrl(source)) {
+    // gallery-dl / cyberdrop-dl / n-m3u8dl-re need a real http(s) URL;
+    // a magnet or free-text source would only fail inside the CLI.
+    setStatus("Enter or paste a valid URL.");
+    return;
+  }
   resetLoadedInfo();
-  await refreshSelectedToolStatus(true);
+  await verifyActiveTool(tool, true);
 }
 
-async function loadYtdlpFormats(url) {
+async function loadYtdlpFormats(url, requestId = loadRequestId) {
+  const isStale = () => requestId !== loadRequestId;
   setStatus("Loading formats...");
   const context = await getPopupPageContext(url);
+  if (isStale()) return;
   loadedFallbackUrl = context.fallbackUrl;
   loadedPageUrl = context.pageUrl;
   loadedPageTitle = context.pageTitle;
@@ -213,6 +323,7 @@ async function loadYtdlpFormats(url) {
     page_url: loadedPageUrl,
     page_title: loadedPageTitle,
   });
+  if (isStale()) return;
 
   if (!response || !response.success) {
     setStatus(`Native Host error: ${response?.error || "No response"}`);
@@ -224,7 +335,7 @@ async function loadYtdlpFormats(url) {
   }
 
   loadedInfo = response.data;
-  renderInfo(response.data, selectedTool() === "ytdlp");
+  renderInfo(response.data, true);
   loadedSourceUrl = url;
   setStatus(response.data.cookies_refreshed ? "Cookies updated." : "");
 }
@@ -233,11 +344,11 @@ const downloads = createDownloadController({
   dom,
   setStatus,
   selectedTool,
-  selectedToolConfig,
+  resolveEffectiveToolAsync,
   getDownloadSource,
   getItemLimit,
   getThreadCount,
-  verifySelectedTool,
+  verifyTool: verifyActiveTool,
   getPopupPageContext,
   getLoadedInfo: () => loadedInfo,
   getLoadedSourceUrl: () => loadedSourceUrl,
@@ -245,22 +356,31 @@ const downloads = createDownloadController({
 });
 
 dom.pasteBtn.addEventListener("click", pasteFromClipboard);
+dom.downloadsBtn?.addEventListener("click", () => {
+  sendToBackground({ action: "open_downloads_window" }).catch((error) => {
+    console.warn("open_downloads_window failed", error);
+  });
+});
 dom.loadBtn.addEventListener("click", loadFormats);
 dom.downloadBtn.addEventListener("click", downloads.startDownload);
 dom.stopBtn.addEventListener("click", downloads.stopDownloads);
 dom.urlInput.addEventListener("input", () => {
+  loadRequestId += 1;
   resetLoadedInfo();
-  setStatus("");
+  const tool = resolveEffectiveToolSync();
+  applyToolControls(tool);
+  setStatus(selectedTool() === "auto" && getSourceInput() ? activeToolNote(tool) : "");
 });
 dom.urlInput.addEventListener("keydown", (event) => {
   if (event.key === "Enter") loadFormats();
 });
 dom.toolSelect.addEventListener("change", () => {
-  applyToolControls();
-  refreshSelectedToolStatus();
+  loadRequestId += 1;
+  applyToolControls(resolveEffectiveToolSync(), { resetValue: true });
+  refreshActiveToolStatus();
 });
 
 applyToolControls();
 fillCurrentTabUrl().finally(() => {
-  refreshSelectedToolStatus();
+  refreshActiveToolStatus();
 });

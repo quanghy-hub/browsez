@@ -19,4 +19,11 @@ Reel.showToast = function (message, type = "info", duration = 4000) {
       position: "bottom-right"
     });
   }
+  if (Reel.warnMissingDependencyOnce) {
+    Reel.warnMissingDependencyOnce("BrowsezToast");
+  } else if (!Reel.__missingDepsWarned?.BrowsezToast) {
+    Reel.__missingDepsWarned = Reel.__missingDepsWarned || {};
+    Reel.__missingDepsWarned.BrowsezToast = true;
+    console.warn("[Reel] BrowsezToast is missing; toasts are unavailable.");
+  }
 };

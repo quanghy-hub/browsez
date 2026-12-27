@@ -36,13 +36,26 @@ export async function getCurrentTabPlayableUrl() {
   return isUsableTabUrl(tabUrl) ? tabUrl : "";
 }
 
+function isYoutubeWatchUrl(parsed) {
+  return (
+    /(?:^|\.)youtube\.com$/i.test(parsed.hostname) &&
+    parsed.pathname === "/watch"
+  );
+}
+
 function samePageUrl(left, right) {
   try {
     const a = new URL(left);
     const b = new URL(right);
-    a.hash = "";
-    b.hash = "";
-    return a.href === b.href;
+    if (a.origin !== b.origin || a.pathname !== b.pathname) return false;
+    // YouTube watch pages are only the same page for the same video id;
+    // other query params (t=, list=, tracking) do not change the page.
+    if (isYoutubeWatchUrl(a) || isYoutubeWatchUrl(b)) {
+      const videoA = a.searchParams.get("v");
+      const videoB = b.searchParams.get("v");
+      return Boolean(videoA) && videoA === videoB;
+    }
+    return true;
   } catch {
     return false;
   }

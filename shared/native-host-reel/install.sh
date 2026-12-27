@@ -35,6 +35,7 @@ source_path, host_path, destination_path = sys.argv[1:]
 with open(source_path, encoding="utf-8") as source:
     manifest = json.load(source)
 manifest["path"] = host_path
+manifest.pop("allowed_origins", None)
 if "allowed_extensions" not in manifest:
     manifest["allowed_extensions"] = ["reel@quanghy.hub"]
 with open(destination_path, "w", encoding="utf-8") as destination:
@@ -58,9 +59,10 @@ source_path, host_path, destination_path = sys.argv[1:]
 with open(source_path, encoding="utf-8") as source:
     manifest = json.load(source)
 manifest["path"] = host_path
+manifest.pop("allowed_extensions", None)
 if "allowed_origins" not in manifest:
     manifest["allowed_origins"] = [
-        "chrome-extension://kjflcebmfcnimefmhngocimookdgklon/",
+        "chrome-extension://ojalilenaddmamljnefpdinakhgiddkl/",
         "chrome-extension://hdbkncbjgfkpjccngadabnphkdmndkgo/"
     ]
 with open(destination_path, "w", encoding="utf-8") as destination:

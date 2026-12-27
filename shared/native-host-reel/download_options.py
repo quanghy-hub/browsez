@@ -1,3 +1,4 @@
+import math
 import os
 import re
 
@@ -9,39 +10,54 @@ CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 FORMAT_PRESETS = {"best", "audio_mp3", "ba/b"}
 HEIGHT_FORMAT_RE = re.compile(r"bv\*\[height<=(\d{3,4})\]\+ba/b\[height<=\1\]")
 
+MAX_FILENAME_BYTES = 200
+
+
+def _truncate_utf8_bytes(value, max_bytes=MAX_FILENAME_BYTES):
+    """Truncates to at most max_bytes UTF-8 bytes without splitting a character."""
+    if not isinstance(value, str):
+        value = str(value or "")
+    encoded = value.encode("utf-8", errors="ignore")
+    if len(encoded) <= max_bytes:
+        return value
+    return encoded[:max_bytes].decode("utf-8", errors="ignore")
+
+
+def truncate_utf8_bytes(value, max_bytes=MAX_FILENAME_BYTES):
+    return _truncate_utf8_bytes(value, max_bytes)
+
 
 def parse_int_option(value, default, minimum, maximum):
+    if isinstance(value, bool):
+        return default
+    if isinstance(value, float) and not math.isfinite(value):
+        return default
     try:
         number = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return default
     return max(minimum, min(maximum, number))
 
 
-def parse_languages(value):
-    raw = str(value or "vi,en")
-    languages = []
-    for item in re.split(r"[,\s]+", raw):
-        item = item.strip()
-        if re.fullmatch(r"[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})?", item):
-            languages.append(item)
-    return languages or ["vi", "en"]
-
-
 def strip_control_chars(value):
+    if isinstance(value, (list, dict, set, tuple)):
+        return ""
     return CONTROL_CHARS_RE.sub(" ", str(value or ""))
 
 
 def sanitize_filename(name):
-    if not name:
+    if not name or isinstance(name, (list, dict, set, tuple)):
         return ""
     name = strip_control_chars(name)
     name = re.sub(r'[\\/:*?"<>|]+', " ", name)
     name = re.sub(r"\s+", " ", name).strip(" .")
-    return name[:160]
+    name = _truncate_utf8_bytes(name, MAX_FILENAME_BYTES).strip(" .")
+    return name
 
 
 def strip_media_extension(name):
+    if not isinstance(name, str):
+        return ""
     return re.sub(
         r"\.(mp4|m4v|mov|webm|mkv|mp3|m4a|aac|opus|flac|wav)$",
         "",
@@ -56,19 +72,27 @@ def output_exists(save_dir, basename):
 
 
 def unique_output_basename(save_dir, basename):
-    basename = basename or "Video"
+    if not isinstance(basename, str) or not basename:
+        basename = "Video"
+    basename = _truncate_utf8_bytes(basename, MAX_FILENAME_BYTES).strip(" .") or "Video"
     if not output_exists(save_dir, basename):
         return basename
     for index in range(2, 10000):
-        candidate = f"{basename} {index}"
+        suffix = f" {index}"
+        room = MAX_FILENAME_BYTES - len(suffix.encode("utf-8"))
+        candidate = (_truncate_utf8_bytes(basename, room).rstrip(" .") + suffix).strip(" .")
         if not output_exists(save_dir, candidate):
             return candidate
-    return f"{basename} {os.getpid()}"
+    suffix = f" {os.getpid()}"
+    room = MAX_FILENAME_BYTES - len(suffix.encode("utf-8"))
+    return _truncate_utf8_bytes(basename, room).rstrip(" .") + suffix
 
 
 def resolve_save_dir(label):
     """Maps a fixed UI label to a directory. Arbitrary paths are never accepted:
     a page that can drive the download UI must not choose where files land."""
+    if not isinstance(label, str) or label not in SAVE_DIRS:
+        label = DEFAULT_SAVE_DIR_LABEL
     save_dir = SAVE_DIRS.get(label) or SAVE_DIRS[DEFAULT_SAVE_DIR_LABEL]
     os.makedirs(save_dir, exist_ok=True)
     return save_dir
@@ -76,7 +100,9 @@ def resolve_save_dir(label):
 
 def normalize_format_value(value):
     """Accepts only the format selectors the UI itself produces."""
-    value = str(value or "best")
+    if not isinstance(value, str):
+        return "best"
+    value = value or "best"
     if value in FORMAT_PRESETS or HEIGHT_FORMAT_RE.fullmatch(value):
         return value
     return "best"

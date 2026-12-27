@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { createFaviconController, FAVICON_CACHE_TTL } from '../src/newtab/favicon-controller.js';
+import {
+  createFaviconController,
+  FAVICON_CACHE_TTL,
+  FAVICON_RETRY_TTL
+} from '../src/newtab/favicon-controller.js';
 import { FAVICON_SOURCES, getDefaultFaviconUrl } from '../src/shared/utils/link-utils.js';
 import { restoreGlobalsAfter } from './test-globals.mjs';
 
@@ -274,4 +278,289 @@ test('handles Chrome source directly without fetching or caching', (t) => {
   );
   assert.equal(appendedImg, img);
   assert.equal(idleTaskScheduled, false);
+});
+
+test('falls back to Chromium _favicon when Google S2 responds without an icon', async (t) => {
+  restoreGlobalsAfter(t, ['chrome', 'document', 'fetch']);
+  globalThis.chrome = { runtime: { id: 'extension-id' } };
+  globalThis.fetch = async () => ({ ok: false, status: 404 });
+  globalThis.document = { querySelectorAll: () => [] };
+
+  const cache = {};
+  const persisted = [];
+  let idleTask;
+  const controller = createFaviconController({
+    getFaviconCache: () => cache,
+    persistFaviconCache: (key) => persisted.push(key),
+    queueIdleTask: (task) => {
+      idleTask = task;
+    }
+  });
+  const img = { dataset: {}, isConnected: false, style: {} };
+  const iconWrap = { appendChild() {}, textContent: '' };
+
+  controller.attach({
+    element: { classList: { add() {}, remove() {} } },
+    iconWrap,
+    img,
+    link: {
+      faviconSource: FAVICON_SOURCES.google,
+      title: 'Example',
+      url: 'https://example.com/'
+    }
+  });
+  idleTask();
+  await flush();
+
+  assert.equal(
+    img.src,
+    'chrome-extension://extension-id/_favicon/?pageUrl=https%3A%2F%2Fexample.com%2F&size=1024'
+  );
+  assert.equal(img.dataset.chromeFallbackTried, '1');
+  assert.equal(cache['https://example.com'].chromeFallback, true);
+  assert.deepEqual(persisted, ['https://example.com']);
+
+  // A subsequent render reuses the cached chromeFallback without re-fetching Google.
+  const img2 = { dataset: {}, isConnected: false, style: {} };
+  controller.attach({
+    element: { classList: { add() {}, remove() {} } },
+    iconWrap: { appendChild() {}, textContent: '' },
+    img: img2,
+    link: {
+      faviconSource: FAVICON_SOURCES.google,
+      title: 'Example',
+      url: 'https://example.com/'
+    }
+  });
+  assert.equal(
+    img2.src,
+    'chrome-extension://extension-id/_favicon/?pageUrl=https%3A%2F%2Fexample.com%2F&size=1024'
+  );
+  // A low-resolution local `_favicon/` icon must not loop back into Google S2.
+  img2.naturalWidth = 16;
+  img2.naturalHeight = 16;
+  img2.onload();
+  assert.equal(cache['https://example.com'].lowResCheckedAt, undefined);
+});
+
+test('falls back to Chromium _favicon once when direct Google S2 image fails to load', (t) => {
+  restoreGlobalsAfter(t, ['chrome', 'document']);
+  globalThis.chrome = { runtime: { id: 'extension-id' } };
+  globalThis.document = { querySelectorAll: () => [] };
+
+  const cache = {};
+  const controller = createFaviconController({
+    getFaviconCache: () => cache,
+    persistFaviconCache: () => {},
+    queueIdleTask: () => {}
+  });
+  const img = { dataset: {}, style: {} };
+  const iconWrap = { appendChild() {}, textContent: '' };
+
+  controller.attach({
+    element: { classList: { add() {}, remove() {} } },
+    iconWrap,
+    img,
+    link: {
+      faviconSource: FAVICON_SOURCES.google,
+      title: 'Example',
+      url: 'https://example.com/'
+    }
+  });
+
+  img.onerror();
+  assert.equal(
+    img.src,
+    'chrome-extension://extension-id/_favicon/?pageUrl=https%3A%2F%2Fexample.com%2F&size=1024'
+  );
+  assert.equal(cache['https://example.com'], undefined);
+
+  // If `_favicon/` also fails, fall back to the letter tile.
+  img.onerror();
+  assert.equal(iconWrap.textContent, 'E');
+  assert.equal(cache['https://example.com'].fallback, true);
+});
+
+test('falls back to Chromium _favicon temporarily on a 16x16 Google S2 placeholder globe after trying icon.horse', async (t) => {
+  restoreGlobalsAfter(t, ['chrome', 'document', 'fetch']);
+  globalThis.chrome = { runtime: { id: 'extension-id' } };
+  globalThis.document = { querySelectorAll: () => [] };
+  const fetched = [];
+  globalThis.fetch = async (url) => {
+    fetched.push(url);
+    return { ok: false, status: 404 };
+  };
+
+  const cache = {};
+  const controller = createFaviconController({
+    getFaviconCache: () => cache,
+    persistFaviconCache: () => {},
+    queueIdleTask: () => {}
+  });
+  const img = { dataset: {}, isConnected: false, style: {} };
+
+  controller.attach({
+    element: { classList: { add() {}, remove() {} } },
+    iconWrap: { appendChild() {}, textContent: '' },
+    img,
+    link: {
+      faviconSource: FAVICON_SOURCES.google,
+      title: 'Example',
+      url: 'https://example.com/'
+    }
+  });
+
+  img.src = getDefaultFaviconUrl('https://example.com/');
+  img.naturalWidth = 16;
+  img.naturalHeight = 16;
+  img.onload();
+  await flush();
+
+  assert.deepEqual(fetched, ['https://icon.horse/icon/example.com?fallback=404']);
+  assert.equal(
+    img.src,
+    'chrome-extension://extension-id/_favicon/?pageUrl=https%3A%2F%2Fexample.com%2F&size=1024'
+  );
+  assert.equal(cache['https://example.com'].chromeFallback, true);
+  assert.equal(cache['https://example.com'].ttl, FAVICON_RETRY_TTL);
+});
+
+test('upgrades a low-resolution Google icon via icon.horse only when sharper', async (t) => {
+  restoreGlobalsAfter(t, ['chrome', 'FileReader', 'Image', 'document', 'fetch']);
+  globalThis.chrome = { runtime: { id: 'extension-id' } };
+  const fetchedUrls = [];
+  globalThis.fetch = async (url) => {
+    fetchedUrls.push(url);
+    return { ok: true, status: 200, blob: async () => ({ size: 128 }) };
+  };
+  globalThis.FileReader = class {
+    readAsDataURL() {
+      this.result = 'data:image/png;base64,aGlnaA==';
+      this.onloadend?.();
+    }
+  };
+  let nextProbeSize = 256;
+  globalThis.Image = class {
+    set src(_value) {
+      this.naturalWidth = nextProbeSize;
+      this.naturalHeight = nextProbeSize;
+      queueMicrotask(() => this.onload?.());
+    }
+  };
+  globalThis.document = { querySelectorAll: () => [] };
+
+  const cache = {
+    'https://github.com': {
+      dataUrl: 'data:image/png;base64,bG93',
+      sourceUrl: getDefaultFaviconUrl('https://github.com/'),
+      updatedAt: Date.now()
+    }
+  };
+  const controller = createFaviconController({
+    getFaviconCache: () => cache,
+    persistFaviconCache: () => {},
+    queueIdleTask: () => {}
+  });
+  const img = { dataset: {}, isConnected: false, style: {} };
+
+  controller.attach({
+    element: { classList: { add() {}, remove() {} } },
+    iconWrap: { appendChild() {}, textContent: '' },
+    img,
+    link: { faviconSource: FAVICON_SOURCES.google, title: 'GitHub', url: 'https://github.com/' }
+  });
+  img.naturalWidth = 32;
+  img.naturalHeight = 32;
+  img.onload();
+  await flush();
+
+  assert.deepEqual(fetchedUrls, ['https://icon.horse/icon/github.com?fallback=404']);
+  assert.equal(img.src, 'data:image/png;base64,aGlnaA==');
+  assert.equal(cache['https://github.com'].sourceUrl, 'https://icon.horse/icon/github.com?fallback=404');
+
+  // When icon.horse is not sharper than the current icon, keep the current icon.
+  nextProbeSize = 16;
+  const cacheSmall = {
+    'https://example.org': {
+      dataUrl: 'data:image/png;base64,MzJweA==',
+      sourceUrl: getDefaultFaviconUrl('https://example.org/'),
+      updatedAt: Date.now()
+    }
+  };
+  const controllerSmall = createFaviconController({
+    getFaviconCache: () => cacheSmall,
+    persistFaviconCache: () => {},
+    queueIdleTask: () => {}
+  });
+  const imgSmall = { dataset: {}, isConnected: false, style: {} };
+  controllerSmall.attach({
+    element: { classList: { add() {}, remove() {} } },
+    iconWrap: { appendChild() {}, textContent: '' },
+    img: imgSmall,
+    link: {
+      faviconSource: FAVICON_SOURCES.google,
+      title: 'Example',
+      url: 'https://example.org/'
+    }
+  });
+  imgSmall.naturalWidth = 32;
+  imgSmall.naturalHeight = 32;
+  imgSmall.onload();
+  await flush();
+
+  assert.equal(imgSmall.src, 'data:image/png;base64,MzJweA==');
+  assert.equal(cacheSmall['https://example.org'].dataUrl, 'data:image/png;base64,MzJweA==');
+});
+
+test('a new Google link refreshes a low-res icon cached from local _favicon', async (t) => {
+  restoreGlobalsAfter(t, ['FileReader', 'document', 'fetch']);
+  const pageUrl = 'https://example.com/new-page';
+  const googleUrl = getDefaultFaviconUrl(pageUrl);
+  // Both URLs share the cache key 'https://example.com/new-page'.
+  const cacheKey = 'https://example.com/new-page';
+  const cache = {
+    [cacheKey]: {
+      dataUrl: 'data:image/png;base64,bG9jYWw=',
+      sourceUrl: 'chrome-extension://extension-id/_favicon/?pageUrl=https%3A%2F%2Fexample.com%2F',
+      faviconSource: FAVICON_SOURCES.chrome,
+      updatedAt: Date.now()
+    }
+  };
+  const fetchedUrls = [];
+  globalThis.fetch = async (url) => {
+    fetchedUrls.push(url);
+    return { ok: true, status: 200, blob: async () => ({ size: 128 }) };
+  };
+  globalThis.FileReader = class {
+    readAsDataURL() {
+      this.result = 'data:image/png;base64,c2hhcnA=';
+      this.onloadend?.();
+    }
+  };
+  globalThis.document = { querySelectorAll: () => [] };
+  let idleTask;
+  const controller = createFaviconController({
+    getFaviconCache: () => cache,
+    persistFaviconCache: () => {},
+    queueIdleTask: (task) => {
+      idleTask = task;
+    }
+  });
+  const img = { dataset: {}, isConnected: false, style: {} };
+
+  controller.attach({
+    element: { classList: { add() {}, remove() {} } },
+    iconWrap: { appendChild() {}, textContent: '' },
+    img,
+    link: { faviconSource: FAVICON_SOURCES.google, title: 'Example', url: pageUrl }
+  });
+
+  assert.equal(typeof idleTask, 'function', 'stale local cache must trigger a Google refresh');
+  idleTask();
+  await flush();
+
+  assert.deepEqual(fetchedUrls, [googleUrl]);
+  assert.equal(img.src, 'data:image/png;base64,c2hhcnA=');
+  assert.equal(cache[cacheKey].sourceUrl, googleUrl);
+  assert.equal(cache[cacheKey].faviconSource, FAVICON_SOURCES.google);
 });

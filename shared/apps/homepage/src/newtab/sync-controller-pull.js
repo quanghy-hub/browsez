@@ -28,8 +28,36 @@ export function createPullOps(ctx) {
   } = ctx;
   const state = ctx.state;
 
+  function captureEpoch() {
+    if (typeof ctx.captureSyncEpoch === 'function') return ctx.captureSyncEpoch();
+    return { pendingEpoch: state.pendingEpoch, configEpoch: state.configEpoch || 0, configKey: '' };
+  }
+
+  function epochStale(cap) {
+    return typeof ctx.isStaleSyncEpoch === 'function' ? ctx.isStaleSyncEpoch(cap) : false;
+  }
+
+  function hasUnpushed() {
+    return typeof ctx.hasUnpushedChanges === 'function'
+      ? ctx.hasUnpushedChanges()
+      : Boolean(state.autoSyncTimer) || state.hasPendingLocalChanges;
+  }
+
+  // New edits landed while a pull was in flight: never overwrite them with
+  // the remote snapshot — push them instead.
+  async function flushAfterSkippedPull() {
+    try {
+      await ctx.flushPendingPush();
+    } catch (err) {
+      if (typeof ctx.isTransientSyncError === 'function' && ctx.isTransientSyncError(err)) {
+        ctx.scheduleRetry?.();
+      }
+      throw err;
+    }
+  }
+
   async function restoreLatestFromB(_showStatus = false) {
-    if (state.isPushing || state.isRestoring) return false;
+    if (state.isPushing || state.isRestoring || state.disposed) return false;
 
     state.isRestoring = true;
     try {
@@ -37,8 +65,29 @@ export function createPullOps(ctx) {
       // yet — merge them into the cloud first.
       await ctx.flushPendingPush();
 
+      const cap = captureEpoch();
       const config = getSyncSettings(dom);
       const remote = await pullCloudflareState(config.workerUrl, config.apiCode);
+
+      if (epochStale(cap) || state.disposed) return false;
+      if (cap.pendingEpoch !== state.pendingEpoch || hasUnpushed()) {
+        await flushAfterSkippedPull();
+        return false;
+      }
+
+      const remoteRevision = Number.isSafeInteger(remote?.revision) ? remote.revision : 0;
+      const localRevision = Number.isSafeInteger(getRevision()) ? getRevision() : 0;
+
+      if (remoteRevision <= localRevision) {
+        saveSyncLastPullAt();
+        if (state.autoRestoreErrorVisible) {
+          state.autoRestoreErrorVisible = false;
+          setSyncStatus('');
+        }
+        return false;
+      }
+
+      applyRemoteState(remote);
 
       // A previous auto-restore error is now stale — clear it.
       if (state.autoRestoreErrorVisible) {
@@ -46,18 +95,13 @@ export function createPullOps(ctx) {
         setSyncStatus('');
       }
 
-      const remoteRevision = Number.isSafeInteger(remote?.revision) ? remote.revision : 0;
-      const localRevision = Number.isSafeInteger(getRevision()) ? getRevision() : 0;
-
-      saveSyncLastPullAt();
-      if (remoteRevision <= localRevision) return false;
-
-      applyRemoteState(remote);
       state.syncReady = true;
       saveSyncReady(true);
       saveData({ skipAutoSync: true });
       render();
       refreshSettingsControls();
+      // Only record the pull time once the remote state applied cleanly.
+      saveSyncLastPullAt();
 
       const msg = `B restored · ${revisionText(remoteRevision)} · ${formatSyncStamp()}`;
       setSyncStatus('✓ ' + msg, 'ok');
@@ -68,69 +112,94 @@ export function createPullOps(ctx) {
   }
 
   async function bootstrapCloud(options = {}) {
+    // Join an in-flight bootstrap instead of returning a stale false.
+    if (state.activeBootstrapPromise) return state.activeBootstrapPromise;
     const force = options?.force === true;
-    if ((!force && state.syncReady) || state.isBootstrapping) return state.syncReady;
+    if (!force && state.syncReady) return state.syncReady;
 
     const config = getSyncSettings(dom);
     if (!config.workerUrl || !config.apiCode) {
       return false;
     }
-    if (options?.startup === true && state.syncReady && !ctx.hasUnpushedChanges()) {
+    if (options?.startup === true && state.syncReady && !hasUnpushed()) {
       const lastPullAt = await loadSyncLastPullAt();
       if (Date.now() - lastPullAt < STARTUP_PULL_MIN_MS) return true;
+      // The await above may have joined a bootstrap started meanwhile.
+      if (state.activeBootstrapPromise) return state.activeBootstrapPromise;
     }
 
-    state.isBootstrapping = true;
-    try {
-      // Flush un-pushed local edits first so the revision comparison below
-      // cannot clobber them with an older remote snapshot.
-      await ctx.flushPendingPush();
+    let run;
+    run = (async () => {
+      state.isBootstrapping = true;
+      try {
+        // Flush un-pushed local edits first so the revision comparison below
+        // cannot clobber them with an older remote snapshot.
+        await ctx.flushPendingPush();
 
-      const remote = await pullCloudflareState(config.workerUrl, config.apiCode);
-      saveSyncLastPullAt();
-      const remoteRevision = Number.isSafeInteger(remote?.revision) ? remote.revision : 0;
-      const localRevision = Number.isSafeInteger(getRevision()) ? getRevision() : 0;
+        const cap = captureEpoch();
+        const remote = await pullCloudflareState(config.workerUrl, config.apiCode);
 
-      if (remoteRevision > 0 && remoteRevision > localRevision) {
-        applyRemoteState(remote);
-        saveData({ skipAutoSync: true });
-        render();
-        refreshSettingsControls();
-        setSyncStatus(
-          `✓ B restored · ${revisionText(remoteRevision)} · ${formatSyncStamp()}`,
-          'ok'
-        );
+        if (epochStale(cap) || state.disposed) return false;
+
+        if (cap.pendingEpoch !== state.pendingEpoch || hasUnpushed()) {
+          // Edits arrived during the pull: keep local state, push it, and
+          // do not record a pull time for a snapshot we did not apply.
+          state.syncReady = true;
+          saveSyncReady(true);
+          await flushAfterSkippedPull();
+          return true;
+        }
+
+        const remoteRevision = Number.isSafeInteger(remote?.revision) ? remote.revision : 0;
+        const localRevision = Number.isSafeInteger(getRevision()) ? getRevision() : 0;
+
+        if (remoteRevision > 0 && remoteRevision > localRevision) {
+          applyRemoteState(remote);
+          saveData({ skipAutoSync: true });
+          render();
+          refreshSettingsControls();
+          setSyncStatus(
+            `✓ B restored · ${revisionText(remoteRevision)} · ${formatSyncStamp()}`,
+            'ok'
+          );
+        }
+        // When the cloud is at or behind the local revision, keep the local one:
+        // adopting a smaller remote revision (e.g. after a worker/bucket reset)
+        // would let stale cloud data overwrite newer local state later.
+        saveSyncLastPullAt();
+
+        state.syncReady = true;
+        saveSyncReady(true);
+        return true;
+      } catch (err) {
+        const message = err?.message ?? String(err);
+        if (message === 'Failed to fetch') {
+          setSyncStatus('✗ Cloud check failed (network/worker offline)', 'err');
+        } else {
+          setSyncStatus('✗ Cloud check error: ' + message, 'err');
+        }
+        return false;
+      } finally {
+        state.isBootstrapping = false;
+        if (state.activeBootstrapPromise === run) state.activeBootstrapPromise = null;
       }
-      // When the cloud is at or behind the local revision, keep the local one:
-      // adopting a smaller remote revision (e.g. after a worker/bucket reset)
-      // would let stale cloud data overwrite newer local state later.
-
-      state.syncReady = true;
-      saveSyncReady(true);
-      return true;
-    } catch (err) {
-      if (err.message === 'Failed to fetch') {
-        setSyncStatus('✗ Cloud check failed (network/worker offline)', 'err');
-      } else {
-        setSyncStatus('✗ Cloud check error: ' + err.message, 'err');
-      }
-      return false;
-    } finally {
-      state.isBootstrapping = false;
-    }
+    })();
+    state.activeBootstrapPromise = run;
+    return run;
   }
 
   function autoRestoreFailure(err) {
+    const message = err?.message ?? String(err);
     if (
       err?.code === 'SYNC_TIMEOUT' ||
       err?.transientError ||
-      err?.message === 'Failed to fetch' ||
-      String(err?.message || '').toLowerCase().includes('network')
+      message === 'Failed to fetch' ||
+      message.toLowerCase().includes('network')
     ) {
       return; // Transient network/timeout issues stay silent.
     }
     state.autoRestoreErrorVisible = true;
-    setSyncStatus('✗ Auto restore error: ' + err.message, 'err');
+    setSyncStatus('✗ Auto restore error: ' + message, 'err');
   }
 
   function maybeAutoRestore(minIntervalMs = VISIBLE_PULL_MIN_MS) {
@@ -155,6 +224,14 @@ export function createPullOps(ctx) {
     ctx.flushPendingPush().catch(() => {});
   }
 
+  function disposePullListeners() {
+    if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    }
+    clearInterval(state.autoRestoreTimer);
+    state.autoRestoreTimer = null;
+  }
+
   function startAutoRestore() {
     const config = getSyncSettings(dom);
     if (!config.workerUrl || !config.apiCode) return;
@@ -172,5 +249,5 @@ export function createPullOps(ctx) {
     }, AUTO_RESTORE_INTERVAL_MS);
   }
 
-  return { bootstrapCloud, restoreLatestFromB, startAutoRestore };
+  return { bootstrapCloud, disposePullListeners, restoreLatestFromB, startAutoRestore };
 }

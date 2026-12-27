@@ -44,7 +44,7 @@ export function createSettingsController({
   }
 
   const dialogFocus = createDialogFocus(settingsOverlay);
-  const permissionsApi = () => (typeof browser !== 'undefined' ? browser : chrome)?.permissions;
+  const permissionsApi = () => (globalThis.browser || globalThis.chrome)?.permissions;
 
   function showFaviconPermissionPrompt(visible) {
     grantFaviconPermsBtn?.classList.toggle('hidden', !visible);
@@ -54,9 +54,17 @@ export function createSettingsController({
   function checkFaviconPermissions() {
     const api = permissionsApi();
     if (!isFirefox() || !grantFaviconPermsBtn || !api?.contains) return;
-    Promise.resolve(api.contains({ origins: FAVICON_ORIGINS }))
-      .then((granted) => showFaviconPermissionPrompt(!granted))
-      .catch(() => {});
+    const fail = (err) => {
+      console.warn('Failed to check favicon permissions.', err);
+      showFaviconPermissionPrompt(true);
+    };
+    try {
+      Promise.resolve(api.contains({ origins: FAVICON_ORIGINS }))
+        .then((granted) => showFaviconPermissionPrompt(!granted))
+        .catch(fail);
+    } catch (err) {
+      fail(err);
+    }
   }
 
   function isOpen() {
@@ -107,29 +115,45 @@ export function createSettingsController({
   });
 
   let cleanupResetTimer = null;
-  cleanupFaviconsBtn.addEventListener('click', () => {
-    clearFaviconCache();
+  const cleanupOriginalTitle = cleanupFaviconsBtn.title;
+  cleanupFaviconsBtn.addEventListener('click', async () => {
+    try {
+      await clearFaviconCache();
+    } catch (err) {
+      console.warn('Failed to clear favicon cache.', err);
+    }
     render();
-    const originalTitle = cleanupFaviconsBtn.title;
     cleanupFaviconsBtn.title = 'Favicon cache cleared';
     clearTimeout(cleanupResetTimer);
     cleanupResetTimer = setTimeout(() => {
-      cleanupFaviconsBtn.title = originalTitle;
+      cleanupFaviconsBtn.title = cleanupOriginalTitle;
     }, 1500);
   });
 
   grantFaviconPermsBtn?.addEventListener('click', () => {
     const api = permissionsApi();
     if (!api?.request) return;
+    const fail = (err) => {
+      console.warn('Failed to request favicon permissions.', err);
+      showFaviconPermissionPrompt(true);
+    };
     // Must run straight from the click (user gesture) for Firefox to show the prompt.
-    Promise.resolve(api.request({ origins: FAVICON_ORIGINS }))
-      .then((granted) => {
-        if (!granted) return;
-        showFaviconPermissionPrompt(false);
-        clearFaviconCache();
-        render();
-      })
-      .catch(() => {});
+    try {
+      return Promise.resolve(api.request({ origins: FAVICON_ORIGINS }))
+        .then(async (granted) => {
+          if (!granted) return;
+          showFaviconPermissionPrompt(false);
+          try {
+            await clearFaviconCache();
+          } catch (err) {
+            console.warn('Failed to clear favicon cache.', err);
+          }
+          render();
+        })
+        .catch(fail);
+    } catch (err) {
+      fail(err);
+    }
   });
 
   return { close, isOpen, refreshControls };

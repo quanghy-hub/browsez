@@ -1,6 +1,13 @@
 import os
+import re
 import sqlite3
 import shutil
+
+_CONTROL_RE = re.compile(r"[\r\n\t\x00]")
+
+
+def _clean_field(value):
+    return _CONTROL_RE.sub("", str(value or ""))
 import hashlib
 import ctypes
 import ctypes.util
@@ -82,7 +89,7 @@ def get_keychain_password():
         "-a",
         HELIUM_KEYCHAIN_ACCOUNT,
     ]
-    res = subprocess.run(cmd, capture_output=True, text=True, check=True)
+    res = subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=10)
     return res.stdout.strip().encode("utf-8")
 
 
@@ -118,13 +125,21 @@ def decrypt_value(libsystem, key, iv, encrypted_value, db_version):
 def format_netscape_cookie(
     host_key, path, is_secure, name, value, encrypted_value, expires_utc
 ):
+    host_key = _clean_field(host_key)
+    path = _clean_field(path)
+    name = _clean_field(name)
+    value = _clean_field(value)
     secure_str = "TRUE" if is_secure else "FALSE"
     include_subdomains = "TRUE" if host_key.startswith(".") else "FALSE"
 
-    if expires_utc > CHROME_EPOCH_OFFSET_US:
-        expiry = int((expires_utc - CHROME_EPOCH_OFFSET_US) / 1000000)
+    try:
+        expires_num = float(expires_utc or 0)
+    except (TypeError, ValueError):
+        expires_num = 0
+    if expires_num > CHROME_EPOCH_OFFSET_US:
+        expiry = int((expires_num - CHROME_EPOCH_OFFSET_US) / 1000000)
     else:
-        expiry = expires_utc if expires_utc > 0 else 0
+        expiry = int(expires_num) if expires_num > 0 else 0
 
     return (
         f"{host_key}\t{include_subdomains}\t{path}\t"
@@ -167,9 +182,15 @@ def read_cookie_lines():
                     value = decrypt_value(libsystem, key, HELIUM_IV, encrypted_value, db_version)
                 except Exception:
                     continue
+            elif value is None:
+                value = ""
+            clean_host = _clean_field(host_key)
+            clean_name = _clean_field(name)
+            if not clean_host or not clean_name:
+                continue
             lines.append((
-                host_key,
-                format_netscape_cookie(host_key, path, is_secure, name, value, encrypted_value, expires_utc),
+                clean_host,
+                format_netscape_cookie(host_key, path, is_secure, name, value or "", encrypted_value, expires_utc),
             ))
         return lines
     finally:
@@ -179,10 +200,15 @@ def read_cookie_lines():
 def _read_cookie_rows(temp_db_path):
     shutil.copyfile(HELIUM_COOKIES_DB_PATH, temp_db_path)
     os.chmod(temp_db_path, 0o600)
-    wal_path = f"{HELIUM_COOKIES_DB_PATH}-wal"
-    if os.path.exists(wal_path):
-        shutil.copyfile(wal_path, f"{temp_db_path}-wal")
-        os.chmod(f"{temp_db_path}-wal", 0o600)
+    # Best-effort WAL/SHM sidecars so the snapshot matches a live Helium.
+    for suffix in ("-wal", "-shm"):
+        sidecar = f"{HELIUM_COOKIES_DB_PATH}{suffix}"
+        if os.path.exists(sidecar):
+            try:
+                shutil.copyfile(sidecar, f"{temp_db_path}{suffix}")
+                os.chmod(f"{temp_db_path}{suffix}", 0o600)
+            except OSError:
+                continue
     conn = sqlite3.connect(temp_db_path)
     try:
         return read_cookies_from_db(conn.cursor()), get_db_version(conn)

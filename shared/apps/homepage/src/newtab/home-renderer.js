@@ -8,6 +8,7 @@ export function createHomeRenderer({
   getLinksForGroup,
   getSelectedGroup,
   getSettings,
+  getSyncConfig,
   isEditMode,
   onAddCurrent,
   onAddGroup,
@@ -16,6 +17,7 @@ export function createHomeRenderer({
 }) {
   const faviconController = createFaviconController({
     getFaviconCache,
+    getSyncConfig,
     persistFaviconCache,
     queueIdleTask
   });
@@ -29,7 +31,7 @@ export function createHomeRenderer({
     document.documentElement.style.setProperty('--icon-cell', cell + 'px');
   }
 
-  function createLinkEl(link) {
+  function createLinkEl(link, index = 0) {
     const el = document.createElement('a');
     el.className = 'link-item';
     el.href = isHttpUrl(link.url) ? link.url : '#';
@@ -42,8 +44,9 @@ export function createHomeRenderer({
     iconWrap.className = 'icon-wrap';
 
     const img = document.createElement('img');
+    img.alt = ''; // decorative: the adjacent label carries the link name
     img.referrerPolicy = 'no-referrer';
-    faviconController.attach({ element: el, iconWrap, img, link });
+    faviconController.attach({ element: el, iconWrap, img, link, index });
 
     const label = document.createElement('span');
     label.className = 'icon-label';
@@ -102,16 +105,21 @@ export function createHomeRenderer({
     const selectedGroup = getSelectedGroup();
     applySettings();
 
-    dom.pinnedGrid.innerHTML = '';
+    const editing = isEditMode();
+    let tileIndex = 0;
+    if (dom.pinnedGrid) dom.pinnedGrid.innerHTML = '';
     groups.pinned.forEach((groupName) => {
       const groupLinks = getLinksForGroup(groupName);
-      if (groupLinks.length === 0 && groupName !== groups.pinned[0]) return;
+      // Empty pinned groups render no header outside edit mode (except the
+      // first, kept as a landmark); in edit mode every header renders so an
+      // empty group can still be renamed, unpinned or deleted.
+      if (!editing && groupLinks.length === 0 && groupName !== groups.pinned[0]) return;
 
       const grid = document.createElement('div');
       grid.className = 'links-grid';
       grid.dataset.group = groupName;
       groupLinks.forEach((link) => {
-        grid.appendChild(createLinkEl(link));
+        grid.appendChild(createLinkEl(link, tileIndex++));
       });
 
       const header = document.createElement('div');
@@ -120,17 +128,18 @@ export function createHomeRenderer({
       header.dataset.groupName = groupName;
       header.classList.add('group-context-target');
       header.draggable = isEditMode();
-      if (isEditMode()) {
+      if (editing) {
         // Focusable in edit mode: Enter edits, Alt+Arrow keys reorder.
         header.tabIndex = 0;
         header.setAttribute('role', 'button');
+        header.setAttribute('aria-label', `Edit group ${groupName}`);
       }
 
-      dom.pinnedGrid.appendChild(grid);
+      dom.pinnedGrid?.appendChild(grid);
       // #quick-actions stays outside the rendered grids: a pinned grid is
       // cleared on every render, and moving the "+" button (with the save-error
       // line inside it) into it removed both when the last group was unpinned.
-      dom.pinnedGrid.appendChild(header);
+      dom.pinnedGrid?.appendChild(header);
     });
 
     dom.groupTabs.innerHTML = '';
@@ -162,7 +171,7 @@ export function createHomeRenderer({
     dom.selectedGrid.dataset.group = selectedGroup || '';
     const selectedLinks = getLinksForGroup(selectedGroup);
     selectedLinks.forEach((link) => {
-      dom.selectedGrid.appendChild(createLinkEl(link));
+      dom.selectedGrid.appendChild(createLinkEl(link, tileIndex++));
     });
 
     if (selectedLinks.length === 0) {

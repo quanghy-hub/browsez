@@ -16,11 +16,12 @@ export function normalizeFaviconSource(source) {
 }
 
 /**
- * Source of a link the user has not picked one for: the browser's own icon cache.
- * `getFaviconUrl` falls back to the site's `/favicon.ico` where the endpoint does
- * not exist, so a saved link never sends its host name to a third party.
+ * Default source for newly added links: Google S2 (128px) for sharp icons.
+ * When Google has no icon (or cannot be reached), the controller falls back to
+ * the browser's own `_favicon/` cache on Chromium, or the site's `/favicon.ico`
+ * and `icon.horse` where `_favicon/` does not exist.
  */
-const DEFAULT_FAVICON_SOURCE = FAVICON_SOURCES.chrome;
+const DEFAULT_FAVICON_SOURCE = FAVICON_SOURCES.google;
 
 export function getDefaultFaviconSource() {
   return DEFAULT_FAVICON_SOURCE;
@@ -37,12 +38,9 @@ function getSiteFaviconUrl(url) {
 }
 
 /**
- * Last-resort hosted lookup for browsers without the `_favicon/` endpoint.
- * icon.horse finds the icon the site declares (SVG, apple-touch, manifest) —
- * the cases a bare `/favicon.ico` fetch misses — and answers 404 (with
- * `?fallback=404`, or an `X-Icon-Fallback` header otherwise) when the site
- * has none. Only ever appended where the browser endpoint is unavailable, so
- * Chromium links never send their host name here.
+ * Last-resort hosted lookup for icons Google S2 misses or returns blurry
+ * (SVG, apple-touch, manifest). icon.horse answers 404 (with `?fallback=404`,
+ * or an `X-Icon-Fallback` header otherwise) when the site has none.
  */
 export function getIconHorseUrl(url) {
   if (!isHttpUrl(url)) return '';
@@ -67,10 +65,6 @@ export function supportsChromeFavicon() {
 /**
  * Google S2 favicon URL for a link. Only the host name is sent — never the
  * path or query, which can carry document ids or tokens.
- *
- * This is the icon of links whose source is `google`, i.e. the user picked it
- * (or a row saved before `chrome` became the default). Never use it as the
- * default: it would hand every saved host name to Google.
  */
 export function getDefaultFaviconUrl(url) {
   if (!isHttpUrl(url)) return '';
@@ -90,8 +84,48 @@ export function getFaviconUrl(url, source = getDefaultFaviconSource()) {
   // endpoint (Firefox) render the site's own icon instead of a broken image and
   // instead of asking Google for it.
   if (!supportsChromeFavicon()) return getSiteFaviconUrl(url);
-  const parsed = new URL(url);
-  return `chrome-extension://${chrome.runtime.id}/_favicon/?pageUrl=${encodeURIComponent(parsed.href)}&size=1024`;
+  try {
+    const parsed = new URL(url);
+    return `chrome-extension://${chrome.runtime.id}/_favicon/?pageUrl=${encodeURIComponent(parsed.href)}&size=1024`;
+  } catch {
+    return '';
+  }
+}
+
+const THESVG_BASE = 'https://cdn.jsdelivr.net/npm/@thesvg/static@latest/dist/svg';
+const DASHBOARD_ICONS_BASE = 'https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg';
+
+// Verified vector SVGs for login-walled Google apps (2026 gradient refresh
+// from @thesvg/static) and dark-mode invisible brands (GitHub light).
+export const CURATED_ICON_URLS = Object.freeze({
+  'drive.google.com': `${THESVG_BASE}/google-drive-2026/default.svg`,
+  'keep.google.com': `${THESVG_BASE}/google-keep-2026/default.svg`,
+  'docs.google.com': `${THESVG_BASE}/google-docs-2026/default.svg`,
+  'sheets.google.com': `${THESVG_BASE}/google-sheets-2026/default.svg`,
+  'slides.google.com': `${THESVG_BASE}/google-slides-2026/default.svg`,
+  'calendar.google.com': `${THESVG_BASE}/google-calendar-2026/default.svg`,
+  'meet.google.com': `${THESVG_BASE}/google-meet-2026/default.svg`,
+  'mail.google.com': `${THESVG_BASE}/gmail-2026/default.svg`,
+  'translate.google.com': `${THESVG_BASE}/google-translate-2026/default.svg`,
+  'forms.google.com': `${THESVG_BASE}/google-forms-2026/default.svg`,
+  'contacts.google.com': `${THESVG_BASE}/google-contacts-2026/default.svg`,
+  'photos.google.com': `${DASHBOARD_ICONS_BASE}/google-photos.svg`,
+  'maps.google.com': `${DASHBOARD_ICONS_BASE}/google-maps.svg`,
+  'colab.research.google.com': `${DASHBOARD_ICONS_BASE}/google-colab.svg`,
+  'github.com': `${DASHBOARD_ICONS_BASE}/github-light.svg`,
+  'www.github.com': `${DASHBOARD_ICONS_BASE}/github-light.svg`
+});
+
+export function getCuratedIconUrl(url) {
+  if (!isHttpUrl(url)) return '';
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return Object.prototype.hasOwnProperty.call(CURATED_ICON_URLS, host)
+      ? CURATED_ICON_URLS[host]
+      : '';
+  } catch {
+    return '';
+  }
 }
 
 export function getFaviconCandidates(url, source = FAVICON_SOURCES.google) {
@@ -100,17 +134,33 @@ export function getFaviconCandidates(url, source = FAVICON_SOURCES.google) {
     const parsed = new URL(url);
     const candidates = [];
 
-    if (parsed.hostname === 'mail.google.com') {
-      candidates.push('https://ssl.gstatic.com/ui/v1/icons/mail/rfr/gmail.ico');
+    const isGoogle = normalizeFaviconSource(source) === FAVICON_SOURCES.google;
+    if (isGoogle) {
+      const curated = getCuratedIconUrl(parsed.href);
+      if (curated) candidates.push(curated);
+      // The Gmail special case is a Google-source optimisation only: an
+      // explicit chrome choice must never be overridden by it.
+      if (parsed.hostname === 'mail.google.com') {
+        candidates.push('https://ssl.gstatic.com/ui/v1/icons/mail/rfr/gmail.ico');
+      }
     }
 
-    candidates.push(
-      normalizeFaviconSource(source) === FAVICON_SOURCES.google
-        ? getDefaultFaviconUrl(parsed.href)
-        : getSiteFaviconUrl(parsed.href)
-    );
+    if (!isGoogle && supportsChromeFavicon()) {
+      const chromeUrl = getFaviconUrl(parsed.href, FAVICON_SOURCES.chrome);
+      if (chromeUrl) candidates.push(chromeUrl);
+    } else {
+      candidates.push(
+        isGoogle ? getDefaultFaviconUrl(parsed.href) : getSiteFaviconUrl(parsed.href)
+      );
+    }
 
-    if (!supportsChromeFavicon()) {
+    if (!supportsChromeFavicon() && isGoogle) {
+      const siteIcon = getSiteFaviconUrl(parsed.href);
+      if (siteIcon) candidates.push(siteIcon);
+    }
+    // Always append icon.horse after Google S2 / site icon so Chromium also gets
+    // a high-res CORS-permitted fallback instead of locking into blurry `_favicon/`.
+    if (isGoogle || !supportsChromeFavicon()) {
       const fallback = getIconHorseUrl(parsed.href);
       if (fallback) candidates.push(fallback);
     }
@@ -122,6 +172,7 @@ export function getFaviconCandidates(url, source = FAVICON_SOURCES.google) {
 }
 
 export function getFaviconCacheKey(url) {
+  if (!isHttpUrl(url)) return '';
   try {
     const parsed = new URL(url);
     const firstPathSegment = parsed.pathname.split('/').filter(Boolean)[0] || '';

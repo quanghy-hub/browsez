@@ -1,6 +1,27 @@
 window.Reel = window.Reel || {};
 
+Reel.YOUTUBE_VIDEO_LINK_SELECTOR =
+  'a[href*="/watch?v="], a[href*="/shorts/"], a.ytp-videowall-still[href]';
+Reel.YOUTUBE_THUMBNAIL_SELECTOR = [
+  "a.ytp-videowall-still",
+  "a#thumbnail",
+  "a.yt-lockup-view-model-wiz__content-image",
+  "ytd-thumbnail",
+  "ytm-shorts-lockup-view-model",
+  "ytm-shorts-lockup-view-model-v2",
+  "ytd-compact-video-renderer",
+  "ytd-video-renderer",
+  "ytd-playlist-panel-video-renderer",
+  "ytd-reel-item-renderer",
+  "ytd-rich-item-renderer",
+  "ytd-grid-video-renderer",
+].join(", ");
+Reel.YOUTUBE_WRAPPER_SELECTOR =
+  "ytd-compact-video-renderer, ytd-video-renderer, ytd-rich-item-renderer, ytd-grid-video-renderer, ytd-reel-item-renderer, ytm-shorts-lockup-view-model, ytm-shorts-lockup-view-model-v2, ytd-playlist-panel-video-renderer, ytd-thumbnail";
+
 Reel.initUi = function () {
+  if (Reel.container) return;
+  Reel.__uiInitialized = true;
   Reel.container = document.createElement("div");
   Reel.container.id = "tenzaa-aio-container";
   Reel.downloadBtn = Reel.createActionButton(
@@ -22,7 +43,7 @@ Reel.initUi = function () {
   Reel.mpvIcon = Reel.mpvBtn.querySelector("svg");
   Reel.container.appendChild(Reel.downloadBtn);
   Reel.container.appendChild(Reel.mpvBtn);
-  document.body.appendChild(Reel.container);
+  (document.body || document.documentElement)?.appendChild(Reel.container);
 };
 
 Reel.createActionButton = function (title, pathData, className) {
@@ -42,14 +63,25 @@ Reel.createActionButton = function (title, pathData, className) {
 };
 
 Reel.updateBtnPos = function () {
-  if (!Reel.activeVideo || Reel.container.style.display === "none") return;
-  if (!Reel.activeVideo.isConnected) {
+  if (!Reel.activeVideo || !Reel.container || Reel.container.style?.display === "none") return;
+  if (Reel.activeVideo.isConnected === false) {
     Reel.hideActions();
     return;
   }
 
+  const anchor = Reel.getYoutubeThumbnailAnchor(Reel.activeVideo) || Reel.activeVideo;
+  if (!anchor || anchor.isConnected === false) {
+    Reel.hideActions();
+    return;
+  }
   const rect = Reel.getActionAnchorRect(Reel.activeVideo);
-  const containerWidth = Reel.container.offsetWidth || 56;
+  const rectWidth = rect?.width ?? (rect ? rect.right - rect.left : 0);
+  const rectHeight = rect?.height ?? (rect ? rect.bottom - rect.top : 0);
+  if (!rect || !(rectWidth > 0) || !(rectHeight > 0)) {
+    Reel.hideActions();
+    return;
+  }
+  const containerWidth = Reel.container.offsetWidth || 68;
 
   let top;
   let left;
@@ -71,22 +103,26 @@ Reel.updateBtnPos = function () {
 // put the buttons off-screen. Keep them inside the visible viewport, with an
 // 8px margin, in document coordinates.
 Reel.clampActionPosition = function (top, left) {
-  const width = Reel.container?.offsetWidth || 56;
-  const height = Reel.container?.offsetHeight || 24;
+  const width = Reel.container?.offsetWidth || 68;
+  const height = Reel.container?.offsetHeight || 32;
   const margin = 8;
   const scrollX = globalThis.scrollX || 0;
   const scrollY = globalThis.scrollY || 0;
   const viewportWidth = globalThis.innerWidth || 0;
   const viewportHeight = globalThis.innerHeight || 0;
+  const safeTop = Number.isFinite(top) ? top : scrollY + margin;
+  const safeLeft = Number.isFinite(left) ? left : scrollX + margin;
+  const maxTop = Math.max(scrollY + margin, scrollY + viewportHeight - height - margin);
+  const maxLeft = Math.max(scrollX + margin, scrollX + viewportWidth - width - margin);
 
   return {
-    top: Math.max(scrollY + margin, Math.min(top, scrollY + viewportHeight - height - margin)),
-    left: Math.max(scrollX + margin, Math.min(left, scrollX + viewportWidth - width - margin)),
+    top: Math.max(scrollY + margin, Math.min(safeTop, maxTop)),
+    left: Math.max(scrollX + margin, Math.min(safeLeft, maxLeft)),
   };
 };
 
 Reel.hideActions = function () {
-  Reel.container.style.display = "none";
+  if (Reel.container?.style) Reel.container.style.display = "none";
   Reel.activeVideo = null;
 };
 
@@ -97,7 +133,7 @@ Reel.checkHover = function () {
   const found = Reel.findHoveredMediaElement();
   if (found) {
     Reel.activeVideo = found;
-    Reel.container.style.display = "flex";
+    if (Reel.container?.style) Reel.container.style.display = "flex";
     Reel.updateBtnPos();
   } else {
     Reel.hideActions();
@@ -107,8 +143,8 @@ Reel.checkHover = function () {
 Reel.updateActionHoverState = function () {
   const hoveringDownload = Reel.isMouseInside(Reel.downloadBtn);
   const hoveringMpv = Reel.isMouseInside(Reel.mpvBtn);
-  Reel.downloadBtn.classList.toggle("tenzaa-hover-download", hoveringDownload);
-  Reel.mpvBtn.classList.toggle("tenzaa-hover-mpv", hoveringMpv);
+  Reel.downloadBtn?.classList?.toggle("tenzaa-hover-download", hoveringDownload);
+  Reel.mpvBtn?.classList?.toggle("tenzaa-hover-mpv", hoveringMpv);
   return hoveringDownload || hoveringMpv;
 };
 
@@ -128,20 +164,7 @@ Reel.findHoveredYoutubeThumbnail = function () {
   const pointTarget = Reel.findYoutubeThumbnailFromPoint();
   if (pointTarget) return pointTarget;
 
-  const selector = [
-    "a.ytp-videowall-still",
-    "a#thumbnail",
-    "a.yt-lockup-view-model-wiz__content-image",
-    "ytd-thumbnail",
-    "ytm-shorts-lockup-view-model",
-    "ytm-shorts-lockup-view-model-v2",
-    "ytd-compact-video-renderer",
-    "ytd-video-renderer",
-    "ytd-playlist-panel-video-renderer",
-    "ytd-reel-item-renderer",
-    "ytd-rich-item-renderer",
-    "ytd-grid-video-renderer",
-  ].join(", ");
+  const selector = Reel.YOUTUBE_THUMBNAIL_SELECTOR;
   // One hit test at the pointer instead of measuring every thumbnail on the
   // page each frame. elementsFromPoint also returns what lies under an
   // inline preview player covering the thumbnail.
@@ -158,26 +181,27 @@ Reel.findYoutubeThumbnailFromPoint = function () {
     document.elementFromPoint(Reel.mouseX, Reel.mouseY);
   if (!element) return null;
 
-  const link = element.closest?.(
-    'a[href*="/watch?v="], a[href*="/shorts/"], a.ytp-videowall-still[href]',
-  );
+  const link = element.closest?.(Reel.YOUTUBE_VIDEO_LINK_SELECTOR);
   if (!link || !Reel.isYoutubeVideoLink(link)) return null;
 
-  return (
-    link.closest(
-      "ytd-compact-video-renderer, ytd-video-renderer, ytd-rich-item-renderer, ytd-grid-video-renderer, ytd-reel-item-renderer, ytm-shorts-lockup-view-model, ytm-shorts-lockup-view-model-v2, ytd-playlist-panel-video-renderer, ytd-thumbnail",
-    ) || link
-  );
+  return link.closest?.(Reel.YOUTUBE_WRAPPER_SELECTOR) || link;
 };
 
 Reel.isYoutubeVideoLink = function (link) {
-  const href = link.getAttribute("href") || "";
+  if (!link) return false;
+  const href = link.getAttribute?.("href") || "";
   return href.includes("/watch?v=") || href.includes("/shorts/");
 };
 
 Reel.getActionAnchorRect = function (element) {
   const anchor = Reel.getYoutubeThumbnailAnchor(element) || element;
-  return anchor.getBoundingClientRect();
+  if (!anchor || anchor.isConnected === false) return null;
+  const rect = anchor.getBoundingClientRect?.();
+  if (!rect) return null;
+  const width = rect.width ?? rect.right - rect.left;
+  const height = rect.height ?? rect.bottom - rect.top;
+  if (!(width > 0) || !(height > 0)) return null;
+  return rect;
 };
 
 Reel.getYoutubeThumbnailAnchor = function (element) {
@@ -213,8 +237,9 @@ Reel.isVisibleMediaUnderMouse = function (element) {
 };
 
 Reel.isMouseInside = function (element) {
+  if (!element || typeof element.getBoundingClientRect !== "function") return false;
   return (
-    Reel.container.style.display === "flex" &&
+    Reel.container?.style?.display === "flex" &&
     Reel.isMouseInsideRect(element.getBoundingClientRect())
   );
 };

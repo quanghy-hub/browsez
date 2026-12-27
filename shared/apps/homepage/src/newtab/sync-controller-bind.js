@@ -5,17 +5,35 @@ export function createBindOps(ctx) {
   const { dom, formatSyncStamp, revisionText, setSyncStatus, setVerifyStatus, switchProfile } = ctx;
   const state = ctx.state;
 
-  function bind() {
+  function bumpConfigEpoch() {
+    state.configEpoch = (state.configEpoch || 0) + 1;
+  }
+
+  function onPageHide() {
     // Closing/reloading the page kills the debounced push — flush first.
     // Best effort: if the request cannot finish, the persisted pending flag
     // makes the next open push before pulling.
-    window.addEventListener('pagehide', () => {
-      ctx.flushPendingPush().catch(() => {});
-    });
+    ctx.flushPendingPush().catch(() => {});
+  }
+
+  function disposeBindListeners() {
+    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('pagehide', onPageHide);
+    }
+  }
+
+  function bind() {
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('pagehide', onPageHide);
+    }
 
     bindSyncCredentialInputs(dom, {
-      onProfileChange: switchProfile,
+      onProfileChange: (profileId) => {
+        bumpConfigEpoch();
+        switchProfile(profileId);
+      },
       onConfigChange: () => {
+        bumpConfigEpoch();
         state.syncReady = false;
         const raw = dom.syncWorkerUrlInput.value.trim();
         if (raw && !isValidWorkerUrl(raw)) {
@@ -26,7 +44,7 @@ export function createBindOps(ctx) {
           .bootstrapCloud()
           .then(() => ctx.startAutoRestore())
           .catch((err) => {
-            setSyncStatus('✗ Cloud check error: ' + err.message, 'err');
+            setSyncStatus('✗ Cloud check error: ' + (err?.message ?? String(err)), 'err');
           });
       },
       onDelayChange: () => {
@@ -38,7 +56,7 @@ export function createBindOps(ctx) {
       }
     });
 
-    dom.verifySyncBtn.addEventListener('click', async () => {
+    dom.verifySyncBtn?.addEventListener('click', async () => {
       try {
         dom.verifySyncBtn.disabled = true;
         setVerifyStatus('Testing connection...');
@@ -47,29 +65,32 @@ export function createBindOps(ctx) {
         const config = getSyncSettings(dom);
         const remote = await verifyCloudflareSync(config.workerUrl, config.apiCode);
         setVerifyStatus(
-          `✓ Connected to Worker successfully · ${revisionText(remote.revision || 0)} · ${formatSyncStamp()}`,
+          `✓ Connected to Worker successfully · ${revisionText(remote?.revision || 0)} · ${formatSyncStamp()}`,
           'ok'
         );
         ctx.startAutoRestore();
       } catch (err) {
-        setVerifyStatus('✗ Connection failed · ' + err.message, 'err');
+        setVerifyStatus('✗ Connection failed · ' + (err?.message ?? String(err)), 'err');
       } finally {
-        dom.verifySyncBtn.disabled = false;
+        if (dom.verifySyncBtn) dom.verifySyncBtn.disabled = false;
       }
     });
 
-    dom.syncPush.addEventListener('click', async () => {
-      dom.syncPush.disabled = true;
+    dom.syncPush?.addEventListener('click', async () => {
       try {
+        if (dom.syncPush) dom.syncPush.disabled = true;
         await ctx.pushBackupA();
       } catch (err) {
-        setSyncStatus('✗ Error: ' + err.message, 'err');
+        setSyncStatus('✗ Error: ' + (err?.message ?? String(err)), 'err');
       } finally {
-        dom.syncPush.disabled = false;
+        if (dom.syncPush) dom.syncPush.disabled = false;
       }
     });
 
-    if (dom.syncPush) dom.syncPush.title = 'Copy the current cloud data into backup A now';
+    if (dom.syncPush) {
+      dom.syncPush.title =
+        'Push local changes to the cloud now. Backup A is made daily on the server.';
+    }
     if (dom.syncRestoreA) dom.syncRestoreA.title = 'Daily backup (made around 01:00)';
     if (dom.syncRestoreB) {
       dom.syncRestoreB.title =
@@ -85,7 +106,10 @@ export function createBindOps(ctx) {
           await ctx.onRestoreClick(slot, button);
         } catch (err) {
           ctx.disarmRestore();
-          setSyncStatus(`✗ Restore ${slot.toUpperCase()} error: ` + err.message, 'err');
+          setSyncStatus(
+            `✗ Restore ${slot.toUpperCase()} error: ` + (err?.message ?? String(err)),
+            'err'
+          );
         } finally {
           button.disabled = false;
         }
@@ -93,5 +117,5 @@ export function createBindOps(ctx) {
     });
   }
 
-  return { bind };
+  return { bind, disposeBindListeners };
 }

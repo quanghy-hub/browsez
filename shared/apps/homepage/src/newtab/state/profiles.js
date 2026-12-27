@@ -1,7 +1,19 @@
 import { getProfileFromState, normalizeProfile } from '../storage.js';
 
+const UNSAFE_PROFILE_IDS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function isSafeProfileId(id) {
+  return typeof id === 'string' && !!id && !UNSAFE_PROFILE_IDS.has(id);
+}
+
+function mappedGroupNames(names, mapFn) {
+  return (Array.isArray(names) ? names : []).map(mapFn);
+}
+
 export const profileMethods = {
   persistCurrentProfile() {
+    if (!isSafeProfileId(this.profileId)) return;
+    if (!this.profiles || typeof this.profiles !== 'object') this.profiles = {};
     this.profiles[this.profileId] = getProfileFromState({
       groups: this.groups,
       settings: this.settings
@@ -22,7 +34,7 @@ export const profileMethods = {
   },
 
   switchProfile(nextProfileId) {
-    if (!nextProfileId || nextProfileId === this.profileId) return;
+    if (!isSafeProfileId(nextProfileId) || nextProfileId === this.profileId) return;
     this.persistCurrentProfile();
     this.profileId = nextProfileId;
 
@@ -39,30 +51,54 @@ export const profileMethods = {
   },
 
   renameGroupInProfiles(oldName, newName) {
-    Object.keys(this.profiles).forEach((id) => {
+    if (!oldName || !newName) return;
+    // Fallback groups with the rename already applied, so a profile without
+    // its own pinned list maps the active pinned list oldName -> newName
+    // instead of resurrecting the old name (or losing the pin).
+    const renamedGroups = {
+      ...this.groups,
+      list: Array.isArray(this.groups.list)
+        ? mappedGroupNames(this.groups.list, (groupName) => (groupName === oldName ? newName : groupName))
+        : this.groups.list,
+      pinned: Array.isArray(this.groups.pinned)
+        ? mappedGroupNames(this.groups.pinned, (groupName) => (groupName === oldName ? newName : groupName))
+        : this.groups.pinned
+    };
+    Object.keys(this.profiles || {}).forEach((id) => {
+      if (!isSafeProfileId(id)) return;
       const profile = this.profiles[id] || {};
       const pinned = Array.isArray(profile.pinned)
         ? profile.pinned.map((groupName) => (groupName === oldName ? newName : groupName))
-        : this.groups.pinned;
+        : renamedGroups.pinned;
       const selected = profile.selected === oldName ? newName : profile.selected;
       this.profiles[id] = normalizeProfile(
         { ...profile, pinned, selected },
-        this.groups,
+        renamedGroups,
         profile.settings || this.settings
       );
     });
   },
 
   removeGroupFromProfiles(groupName) {
-    Object.keys(this.profiles).forEach((id) => {
+    const remainingGroups = {
+      ...this.groups,
+      list: Array.isArray(this.groups.list)
+        ? this.groups.list.filter((name) => name !== groupName)
+        : this.groups.list,
+      pinned: Array.isArray(this.groups.pinned)
+        ? this.groups.pinned.filter((name) => name !== groupName)
+        : this.groups.pinned
+    };
+    Object.keys(this.profiles || {}).forEach((id) => {
+      if (!isSafeProfileId(id)) return;
       const profile = this.profiles[id] || {};
       const pinned = Array.isArray(profile.pinned)
         ? profile.pinned.filter((name) => name !== groupName)
-        : this.groups.pinned;
+        : remainingGroups.pinned;
       const selected = profile.selected === groupName ? '' : profile.selected;
       this.profiles[id] = normalizeProfile(
         { ...profile, pinned, selected },
-        this.groups,
+        remainingGroups,
         profile.settings || this.settings
       );
     });

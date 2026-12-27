@@ -1,6 +1,7 @@
 export const dom = {
   urlInput: document.getElementById("urlInput"),
   pasteBtn: document.getElementById("pasteBtn"),
+  downloadsBtn: document.getElementById("downloadsBtn"),
   loadBtn: document.getElementById("loadBtn"),
   downloadBtn: document.getElementById("downloadBtn"),
   stopBtn: document.getElementById("stopBtn"),
@@ -13,11 +14,9 @@ export const dom = {
   fileNameLabel: document.getElementById("fileNameLabel"),
   itemLimitLabel: document.getElementById("itemLimitLabel"),
   threadCountLabel: document.getElementById("threadCountLabel"),
-  subtitleLanguageLabel: document.getElementById("subtitleLanguageLabel"),
   itemLimitInput: document.getElementById("itemLimitInput"),
   threadCountInput: document.getElementById("threadCountInput"),
   fileNameInput: document.getElementById("fileNameInput"),
-  subtitleLanguageInput: document.getElementById("subtitleLanguageInput"),
   info: document.getElementById("info"),
   thumb: document.getElementById("thumb"),
   title: document.getElementById("title"),
@@ -26,39 +25,70 @@ export const dom = {
 };
 
 export function setStatus(message) {
-  dom.statusText.textContent = message || "";
+  if (dom.statusText) dom.statusText.textContent = message || "";
 }
 
 export function setFieldVisible(label, control, visible) {
-  label.style.display = visible ? "" : "none";
-  control.style.display = visible ? "" : "none";
-  control.disabled = !visible;
+  if (label) label.style.display = visible ? "" : "none";
+  if (control) {
+    control.style.display = visible ? "" : "none";
+    control.disabled = !visible;
+  }
 }
 
-export function configureNumberInput(input, option) {
-  if (!option) return;
+export function configureNumberInput(input, option, { resetValue = false } = {}) {
+  if (!input || !option) return;
+  const boundsChanged =
+    input.min !== String(option.min) || input.max !== String(option.max);
   input.min = String(option.min);
   input.max = String(option.max);
-  input.value = String(option.defaultValue);
+  // Never wipe a value the user typed: only reset on demand, when the
+  // input is empty, or when the tool/bounds actually changed.
+  if (resetValue || boundsChanged || !input.value) {
+    input.value = String(option.defaultValue);
+  }
 }
 
 export function hideInfo() {
-  dom.info.hidden = true;
-  dom.formatWrapper.style.display = "none";
+  if (dom.info) dom.info.hidden = true;
+  if (dom.formatWrapper) dom.formatWrapper.style.display = "none";
+}
+
+function safeThumbnailUrl(value) {
+  if (!value) return "";
+  try {
+    const parsed = new URL(String(value));
+    return parsed.protocol === "http:" || parsed.protocol === "https:"
+      ? parsed.href
+      : "";
+  } catch {
+    return "";
+  }
 }
 
 export function renderInfo(data, showFormats) {
-  dom.title.textContent = data.title || "Unknown video";
-  dom.title.title = data.title || "";
-  dom.duration.textContent = data.duration ? `Duration: ${data.duration}` : "";
-  dom.thumb.src = data.thumbnail || "";
-  dom.thumb.hidden = !data.thumbnail;
-  renderResolutionOptions(data.resolutions || []);
-  dom.info.hidden = false;
-  dom.formatWrapper.style.display = showFormats ? "block" : "none";
+  const info = data || {};
+  if (dom.title) {
+    dom.title.textContent = info.title || "Unknown video";
+    dom.title.title = info.title || "";
+  }
+  if (dom.duration) {
+    dom.duration.textContent = info.duration ? `Duration: ${info.duration}` : "";
+  }
+  if (dom.thumb) {
+    const thumbUrl = safeThumbnailUrl(info.thumbnail);
+    dom.thumb.src = thumbUrl;
+    dom.thumb.hidden = !thumbUrl;
+  }
+  renderResolutionOptions(info.resolutions || []);
+  if (dom.info) dom.info.hidden = false;
+  if (dom.formatWrapper) {
+    dom.formatWrapper.style.display = showFormats ? "block" : "none";
+  }
 }
 
 function renderResolutionOptions(resolutions) {
+  if (!dom.formatSelect) return;
   dom.formatSelect.textContent = "";
   for (const resolution of resolutions) {
     const option = document.createElement("option");

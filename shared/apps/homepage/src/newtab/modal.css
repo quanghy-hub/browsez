@@ -83,7 +83,13 @@
   cursor: pointer;
 }
 
-.favicon-source-option:has(input:checked) {
+/* Class-based fallback alongside :has(): older Android WebViews without
+ * :has() support cannot match the :has() rules below, so the same visuals
+ * are also exposed via .is-checked / .is-focused (toggled alongside checked
+ * state by select controllers). */
+.favicon-source-option:has(input:checked),
+.favicon-source-option.is-checked,
+.favicon-source-option--checked {
   border-color: var(--accent);
   background: rgba(31, 111, 235, 0.12);
 }
@@ -95,7 +101,9 @@
 }
 
 /* The radio itself is invisible, so the ring has to be drawn on its label. */
-.favicon-source-option:has(input:focus-visible) {
+.favicon-source-option:has(input:focus-visible),
+.favicon-source-option.is-focused,
+.favicon-source-option--focused {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -273,5 +281,22 @@ html.is-android .modal {
 @media (max-width: 420px) {
   .modal-actions button {
     padding: 8px 12px;
+  }
+}
+
+@media (pointer: coarse) {
+  .modal input[type='range'] {
+    min-height: 44px;
+    height: 44px;
+  }
+
+  .modal input[type='range']::-webkit-slider-thumb {
+    width: 28px;
+    height: 28px;
+  }
+
+  .modal input[type='range']::-moz-range-thumb {
+    width: 28px;
+    height: 28px;
   }
 }

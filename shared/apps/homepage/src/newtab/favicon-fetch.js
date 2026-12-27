@@ -1,3 +1,5 @@
+import { getSyncHeaders, getValidWorkerBase } from './sync-api-endpoints.js';
+
 /**
  * Fetches favicon bytes directly from the extension page and converts them to
  * a data: URL. This replaces the background service worker message handler so
@@ -36,12 +38,58 @@ function isPlaceholderGlobe(dataUrl, sourceUrl) {
   return isGoogleFaviconUrl(sourceUrl) && GOOGLE_PLACEHOLDER_GLOBES.has(dataUrl);
 }
 
+function logFaviconFetchIssue(message, err) {
+  try {
+    const detail = err?.message || err?.name || '';
+    if (typeof console !== 'undefined' && typeof console.debug === 'function') {
+      console.debug(`[favicon-fetch] ${message}${detail ? `: ${detail}` : ''}`);
+    }
+  } catch {
+    // Logging must never break a favicon lookup.
+  }
+}
+
+function isAllowedFaviconUrl(url) {
+  if (typeof url !== 'string' || !url) return false;
+  if (url.startsWith('data:image/')) return true;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function definitiveError(message) {
+  const error = new Error(message);
+  error.definitive = true;
+  return error;
+}
+
+function isTransientFetchError(err) {
+  if (!err || err.definitive) return false;
+  const name = String(err.name || '');
+  const message = String(err.message || err || '');
+  if (name === 'AbortError') return true;
+  if (/abort|timed?\s?out|network|failed to fetch|load failed|fetch failed/i.test(message)) return true;
+  // Any other rejection while reading the response body (reader.read(),
+  // res.blob(), FileReader) is a body/network error, not a definitive miss.
+  if (err instanceof TypeError) return true;
+  return true;
+}
+
 async function readBlobWithLimit(res, maxBytes) {
+  // Check the declared size upfront: without a streaming reader, res.blob()
+  // would otherwise load an arbitrarily large body into memory first.
+  const declaredSize = Number(res.headers?.get?.('content-length'));
+  if (Number.isFinite(declaredSize) && declaredSize > maxBytes) {
+    throw definitiveError('Favicon response too large');
+  }
   const reader = res.body?.getReader?.();
   if (!reader) {
     const blob = await res.blob();
     if (typeof blob?.size === 'number' && blob.size > maxBytes) {
-      throw new Error('Favicon response too large');
+      throw definitiveError('Favicon response too large');
     }
     return blob;
   }
@@ -52,8 +100,8 @@ async function readBlobWithLimit(res, maxBytes) {
     if (done) break;
     total += value.byteLength;
     if (total > maxBytes) {
-      await reader.cancel?.().catch(() => {});
-      throw new Error('Favicon response too large');
+      await reader.cancel?.().catch((err) => logFaviconFetchIssue('cancel failed', err));
+      throw definitiveError('Favicon response too large');
     }
     chunks.push(value);
   }
@@ -83,12 +131,17 @@ export async function fetchFaviconDataUrl(
   let sawResponse = false;
   let sawTransientError = false;
   for (const url of (urls || []).filter(Boolean)) {
+    if (!isAllowedFaviconUrl(url)) {
+      logFaviconFetchIssue(`skipping unsupported favicon URL scheme: ${url}`);
+      continue;
+    }
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const timer =
       controller && timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : null;
     try {
       const res = await fetch(url, {
         cache: force ? 'reload' : 'default',
+        referrerPolicy: 'no-referrer',
         signal: controller?.signal,
         headers: {
           Accept: 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8'
@@ -97,34 +150,51 @@ export async function fetchFaviconDataUrl(
       sawResponse = true;
       if (!res.ok) {
         if (res.status >= 500 || res.status === 429) sawTransientError = true;
-        throw new Error(`HTTP ${res.status}`);
+        throw definitiveError(`HTTP ${res.status}`);
       }
       // icon.horse answers 200 with a generated letter tile when the site has
       // no icon (`X-Icon-Fallback: true`); that is a miss, not the site icon.
       if (res.headers?.get?.('x-icon-fallback') === 'true') {
-        throw new Error('Icon service returned a generated fallback');
+        throw definitiveError('Icon service returned a generated fallback');
       }
       const contentType = String(res.headers?.get?.('content-type') || '')
         .toLowerCase()
         .split(';')[0]
         .trim();
       if (contentType && !contentType.startsWith('image/')) {
-        throw new Error(`Unexpected favicon content-type: ${contentType}`);
+        throw definitiveError(`Unexpected favicon content-type: ${contentType}`);
       }
       const declaredSize = Number(res.headers?.get?.('content-length'));
       if (Number.isFinite(declaredSize) && declaredSize > maxBytes) {
-        throw new Error('Favicon response too large');
+        throw definitiveError('Favicon response too large');
       }
       const blob = await readBlobWithLimit(res, maxBytes);
       if (typeof blob?.size === 'number' && blob.size === 0) {
-        throw new Error('Empty favicon response');
+        throw definitiveError('Empty favicon response');
       }
       const dataUrl = await blobToDataUrl(blob);
-      if (dataUrl?.startsWith('data:image/') && !isPlaceholderGlobe(dataUrl, url)) {
+      if (dataUrl?.startsWith('data:image/') && isPlaceholderGlobe(dataUrl, url)) {
+        // Google's generic globe: a temporary miss, not proof the site can
+        // never have an icon — do not let callers cache it for 14 days.
+        sawTransientError = true;
+        logFaviconFetchIssue('placeholder globe from icon service', url);
+        continue;
+      }
+      if (dataUrl?.startsWith('data:image/')) {
         return { dataUrl, sourceUrl: url };
       }
-    } catch {
-      // Try the next candidate.
+    } catch (err) {
+      // Try the next candidate, but remember transient failures accurately:
+      // a timeout/network/body error after an earlier 404 is still transient.
+      if (isTransientFetchError(err)) {
+        sawTransientError = true;
+        if (!sawResponse) {
+          // sawResponse stays false only when no candidate ever answered.
+        }
+        logFaviconFetchIssue('transient favicon fetch failure', err);
+      } else {
+        logFaviconFetchIssue('favicon candidate missed', err);
+      }
     } finally {
       if (timer) clearTimeout(timer);
     }
@@ -135,4 +205,79 @@ export async function fetchFaviconDataUrl(
   error.networkError = !sawResponse;
   error.transientError = !sawResponse || sawTransientError;
   throw error;
+}
+
+/**
+ * Queries the user's authenticated Cloudflare Worker `/favicon` edge resolver.
+ * The Authorization header is sent strictly to the validated Worker origin and
+ * never to third-party icon hosts or target websites.
+ *
+ * @returns {Promise<{ dataUrl: string, sourceUrl: string, edgeSource: string }>}
+ */
+export async function fetchWorkerFaviconDataUrl(
+  workerUrl,
+  apiCode,
+  pageUrl,
+  { timeoutMs = FAVICON_FETCH_TIMEOUT_MS, maxBytes = FAVICON_MAX_BYTES, force = false } = {}
+) {
+  const base = getValidWorkerBase(workerUrl);
+  const headers = getSyncHeaders(apiCode);
+  if (!base || !headers) {
+    throw definitiveError('Worker favicon resolver not configured');
+  }
+  let domain;
+  try {
+    const parsed = new URL(pageUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw definitiveError('Unsupported URL scheme');
+    }
+    domain = parsed.hostname;
+  } catch (err) {
+    throw err?.definitive ? err : definitiveError('Invalid page URL');
+  }
+  const cacheUrl = `${base}/favicon?domain=${encodeURIComponent(domain)}`;
+  const endpoint = force ? `${cacheUrl}&refresh=1` : cacheUrl;
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer =
+    controller && timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  try {
+    const res = await fetch(endpoint, {
+      cache: force ? 'reload' : 'default',
+      referrerPolicy: 'no-referrer',
+      signal: controller?.signal,
+      headers: {
+        Authorization: headers.Authorization,
+        Accept: 'image/svg+xml,image/avif,image/webp,image/png,image/*,*/*;q=0.8'
+      }
+    });
+    if (!res.ok) {
+      const err = new Error(`Worker favicon HTTP ${res.status}`);
+      err.status = res.status;
+      err.definitive = res.status >= 400 && res.status < 500 && res.status !== 429;
+      throw err;
+    }
+    const contentType = String(res.headers?.get?.('content-type') || '')
+      .toLowerCase()
+      .split(';')[0]
+      .trim();
+    if (contentType && !contentType.startsWith('image/')) {
+      throw definitiveError(`Unexpected worker favicon content-type: ${contentType}`);
+    }
+    const blob = await readBlobWithLimit(res, maxBytes);
+    if (typeof blob?.size === 'number' && blob.size === 0) {
+      throw definitiveError('Empty worker favicon response');
+    }
+    const dataUrl = await blobToDataUrl(blob);
+    if (!dataUrl?.startsWith('data:image/')) {
+      throw definitiveError('Invalid worker favicon data URL');
+    }
+    return {
+      dataUrl,
+      sourceUrl: cacheUrl,
+      edgeSource: res.headers?.get?.('x-favicon-source') || 'worker',
+      edgeVersion: Number(res.headers?.get?.('x-favicon-version')) || 0
+    };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }

@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Video Downloader</title>
+    <title>Reel</title>
     <link rel="stylesheet" href="popup/popup-kit/popup-base.css" />
     <!-- shared/ui-kit, copied to popup/ui-kit by build-platform.mjs (tokens first) -->
     <link rel="stylesheet" href="popup/ui-kit/tokens.css" />
@@ -17,30 +17,44 @@
   <body>
     <main class="popup">
       <header class="header">
-        <div>
-          <h1>Video Downloader</h1>
-          <p id="activeHostDisplay"></p>
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 4v11" />
+              <path d="m7.5 10.5 4.5 4.5 4.5-4.5" />
+              <path d="M5 19h14" />
+            </svg>
+          </div>
+          <div class="brand-text">
+            <h1>Reel</h1>
+            <p id="activeHostDisplay"></p>
+          </div>
         </div>
+        <button id="downloadsBtn" type="button" class="header-btn">
+          Downloads
+        </button>
       </header>
 
       <section class="field" data-surface>
-        <label id="sourceLabel" for="urlInput">Source URL / file path</label>
+        <label id="sourceLabel" for="urlInput">URL / magnet link</label>
         <div class="url-row">
           <input
             id="urlInput"
             type="text"
-            placeholder="https://... or /path/video.mkv"
+            inputmode="url"
+            spellcheck="false"
+            autocapitalize="off"
+            placeholder="https://... or magnet:?xt=urn:btih:..."
             autocomplete="off"
           />
           <button id="pasteBtn" type="button">Paste</button>
         </div>
+        <button id="loadBtn" type="button" class="load-btn">
+          Get formats
+        </button>
       </section>
 
-      <button id="loadBtn" data-variant="primary" type="button">
-        Get formats
-      </button>
-
-      <section id="info" class="info" hidden>
+      <section id="info" class="info" data-surface hidden>
         <img id="thumb" alt="" />
         <div class="meta">
           <strong id="title"></strong>
@@ -49,75 +63,77 @@
       </section>
 
       <section id="options" class="options" data-surface>
-        <label for="toolSelect">Downloader</label>
-        <select id="toolSelect">
-          <option value="ytdlp" selected>yt-dlp (Default)</option>
-          <option value="gallery-dl">
-            gallery-dl (Social/media galleries)
-          </option>
-          <option value="aria2c">aria2c (Direct files/CDN)</option>
-          <option value="spotdl">spotdl (Spotify)</option>
-          <option value="subliminal">subliminal (Subtitles)</option>
-        </select>
+        <div class="select-grid">
+          <div class="control-group">
+            <label for="toolSelect">Engine</label>
+            <select id="toolSelect">
+              <option value="auto" selected>Auto (Smart)</option>
+              <option value="ytdlp">yt-dlp (Video)</option>
+              <option value="gallery-dl">gallery-dl (Gallery)</option>
+              <option value="cyberdrop-dl">cyberdrop-dl (Albums)</option>
+              <option value="gopeed">Gopeed (Direct/Torrent)</option>
+              <option value="n-m3u8dl-re">N_m3u8DL-RE (HLS)</option>
+            </select>
+          </div>
 
-        <div id="formatWrapper" style="display: none">
+          <div class="control-group">
+            <label for="saveSelect">Save to</label>
+            <select id="saveSelect">
+              <option value="Downloads">Downloads</option>
+              <option value="Desktop">Desktop</option>
+              <option value="Reel">Movies/Reel</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="formatWrapper" class="control-group" style="display: none">
           <label for="formatSelect">Quality</label>
           <select id="formatSelect"></select>
         </div>
 
-        <label for="saveSelect">Save folder</label>
-        <select id="saveSelect">
-          <option value="Downloads">Downloads</option>
-          <option value="Desktop">Desktop</option>
-          <option value="Reel">Movies/Reel</option>
-        </select>
+        <details class="advanced">
+          <summary>Advanced options</summary>
+          <div class="advanced-body">
+            <div class="control-group">
+              <label id="fileNameLabel" for="fileNameInput">File name</label>
+              <input
+                id="fileNameInput"
+                type="text"
+                placeholder="Auto: title + video ID"
+              />
+            </div>
 
-        <label id="fileNameLabel" for="fileNameInput">File name</label>
-        <input
-          id="fileNameInput"
-          type="text"
-          placeholder="Auto: title + video ID"
-        />
+            <div class="settings-grid">
+              <label id="itemLimitLabel" for="itemLimitInput">Item limit</label>
+              <input
+                id="itemLimitInput"
+                type="number"
+                min="0"
+                max="9999"
+                step="1"
+                value="20"
+              />
 
-        <div class="settings-grid">
-          <label id="itemLimitLabel" for="itemLimitInput">Item limit</label>
-          <input
-            id="itemLimitInput"
-            type="number"
-            min="0"
-            max="9999"
-            step="1"
-            value="20"
-          />
-
-          <label id="threadCountLabel" for="threadCountInput">Threads</label>
-          <input
-            id="threadCountInput"
-            type="number"
-            min="1"
-            max="64"
-            step="1"
-            value="8"
-          />
-
-          <label id="subtitleLanguageLabel" for="subtitleLanguageInput"
-            >Subtitle languages</label
-          >
-          <input
-            id="subtitleLanguageInput"
-            type="text"
-            value="vi,en"
-            placeholder="vi,en"
-          />
-        </div>
-
-        <div class="button-row">
-          <button id="downloadBtn" data-variant="primary" type="button">
-            Download
-          </button>
-          <button id="stopBtn" type="button">Stop</button>
-        </div>
+              <label id="threadCountLabel" for="threadCountInput">Threads</label>
+              <input
+                id="threadCountInput"
+                type="number"
+                min="1"
+                max="64"
+                step="1"
+                value="8"
+              />
+            </div>
+          </div>
+        </details>
       </section>
+
+      <div class="button-row">
+        <button id="downloadBtn" data-variant="primary" type="button">
+          Download
+        </button>
+        <button id="stopBtn" type="button">Stop all</button>
+      </div>
 
       <p id="status" class="status" role="status" aria-live="polite"></p>
     </main>

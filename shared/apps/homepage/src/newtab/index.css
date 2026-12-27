@@ -14,7 +14,7 @@
  * keeps owning light/dark.
  */
 :root {
-  color-scheme: dark;
+  color-scheme: light dark;
   --app-surface: #0d1117;
   --app-surface-raised: #161b22;
   --app-surface-hover: rgba(255, 255, 255, 0.08);
@@ -22,7 +22,6 @@
   --app-border-strong: #484f58;
   --app-text: #e6edf3;
   --app-text-muted: #8b949e;
-  --app-text-faint: #8b949e;
   --app-accent: #58a6ff;
   --app-accent-strong: #1f6feb;
   --app-success: #3fb950;
@@ -43,6 +42,14 @@ body {
   color: var(--text);
   user-select: none;
   -webkit-user-select: none;
+}
+
+/* The page chrome is not selectable, but text the user typed/pasted into a
+ * field must stay selectable (copy/edit) even under the global opt-out. */
+input,
+textarea {
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 /* One scroller only: the page. Body must not open a second scrollbox.
@@ -297,7 +304,8 @@ body.edit-mode .pinned-group-header {
   color: var(--accent);
 }
 
-.link-item:hover .icon-wrap {
+.link-item:hover .icon-wrap,
+.link-item:focus-visible .icon-wrap {
   transform: scale(1.06);
 }
 
@@ -663,4 +671,21 @@ html.is-android #settings-btn {
 /* Firefox has no `_favicon/` endpoint, so the Chrome icon source is not offered. */
 html.is-firefox .favicon-source-option-chrome {
   display: none;
+}
+
+/* Coarse pointers: raise the smaller tap targets towards 44px without
+ * changing the compact mouse layout above. */
+@media (pointer: coarse) {
+  #group-tabs .tab {
+    min-height: 44px;
+  }
+
+  .link-edit-badge {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .tab-add-group {
+    min-height: 44px;
+  }
 }

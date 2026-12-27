@@ -35,15 +35,11 @@ def format_python_code(content: str) -> str:
 
 def main():
     target_dirs = [pathlib.Path("host"), pathlib.Path("tests"), pathlib.Path("scripts")]
-    single_files = [pathlib.Path("extract_helium_cookies.py")]
 
     files = []
     for d in target_dirs:
         if d.exists() and d.is_dir():
             files.extend(sorted(d.glob("*.py")))
-    for sf in single_files:
-        if sf.exists() and sf.is_file():
-            files.append(sf)
 
     formatted_count = 0
     for file_path in files:

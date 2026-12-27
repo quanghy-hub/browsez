@@ -6,6 +6,8 @@ exported every browser cookie into one long-lived file; those are removed.
 """
 import glob
 import os
+import re
+import stat
 import time
 import urllib.parse
 import uuid
@@ -17,6 +19,24 @@ from runtime import CACHE_DIR, CALLER, ensure_private_dir, write_private_file
 COOKIE_DIR = os.path.join(CACHE_DIR, "cookies")
 # A job that crashed before its cleanup ran leaves its file behind.
 STALE_COOKIE_FILE_SECONDS = 24 * 60 * 60
+
+COOKIE_FILE_RE = re.compile(r"^cookies-.*\.txt$")
+_CONTROL_CHARS = ("\r", "\n", "\t", "\x00")
+
+
+def _cookie_line_is_safe(line):
+    """A Netscape row is exactly 7 tab-separated fields with no CR/LF/
+    NUL/control characters inside any field (tabs only as separators)."""
+    text = str(line or "")
+    if any(char in text for char in ("\r", "\n", "\x00")):
+        return False
+    parts = text.split("\t")
+    if len(parts) != 7:
+        return False
+    if any(any(char in part for char in _CONTROL_CHARS) for part in parts):
+        return False
+    return bool(parts[0]) and bool(parts[5])
+
 
 COOKIE_FILE_HEADER = (
     "# Netscape HTTP Cookie File\n"
@@ -46,8 +66,6 @@ RELATED_SITES = {
     "x.com": ("twitter.com",),
     "twitter.com": ("x.com",),
     "fb.watch": ("facebook.com",),
-    # spotdl finds the audio on YouTube Music.
-    "spotify.com": ("youtube.com", "google.com"),
 }
 
 
@@ -110,7 +128,10 @@ def export_cookies(urls, caller=CALLER):
             lines = read() or []
         except Exception:
             continue
-        kept = [line for host, line in lines if cookie_matches(host, roots)]
+        kept = [
+            line for host, line in lines
+            if cookie_matches(host, roots) and _cookie_line_is_safe(line)
+        ]
         if not kept:
             continue
         path = new_cookie_path()
@@ -132,8 +153,19 @@ def copy_cookie_file(path):
     """
     if not path or not os.path.exists(path):
         return ""
-    with open(path, "rb") as source:
-        data = source.read()
+    try:
+        source_fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    except OSError:
+        # Symlinks (ELOOP under O_NOFOLLOW), vanished or unreadable sources
+        # are refused rather than followed.
+        return ""
+    try:
+        with os.fdopen(source_fd, "rb") as source:
+            if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+                return ""
+            data = source.read()
+    except OSError:
+        return ""
 
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
     for _ in range(5):
@@ -157,16 +189,41 @@ def remove_cookie_file(path):
     if not path:
         return
     try:
-        os.unlink(path)
+        resolved_dir = os.path.realpath(COOKIE_DIR)
+        resolved_path = os.path.realpath(path)
+    except (OSError, ValueError):
+        return
+    if os.path.dirname(resolved_path) != resolved_dir:
+        return
+    if not COOKIE_FILE_RE.match(os.path.basename(resolved_path)):
+        return
+    try:
+        info = os.lstat(path)
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+            return
+        os.unlink(resolved_path)
     except OSError:
         pass
 
 
 def cleanup_cookie_files(now=None):
     now = time.time() if now is None else now
-    # All-site exports written by older builds.
+    # All-site exports written by older builds directly under CACHE_DIR.
+    # The glob pins them to that directory with the cookies-*.txt shape;
+    # unlink here directly because remove_cookie_file only governs
+    # COOKIE_DIR itself.
+    cache_dir = os.path.realpath(CACHE_DIR)
     for path in glob.glob(os.path.join(CACHE_DIR, "cookies-*.txt")):
-        remove_cookie_file(path)
+        try:
+            if os.path.dirname(os.path.realpath(path)) != cache_dir:
+                continue
+            if not COOKIE_FILE_RE.match(os.path.basename(path)):
+                continue
+            os.unlink(path)
+        except OSError:
+            pass
+    # Per-request files: only stale (>24h) ones go; recently active cookie
+    # files belonging to in-flight downloads/tools are left alone.
     for path in glob.glob(os.path.join(COOKIE_DIR, "cookies-*.txt")):
         try:
             if now - os.lstat(path).st_mtime > STALE_COOKIE_FILE_SECONDS:

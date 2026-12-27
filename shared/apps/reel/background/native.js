@@ -1,33 +1,85 @@
+const LONG_TIMEOUT_ACTIONS = new Set(["check_tools", "get_formats", "play"]);
+const DEFAULT_TIMEOUT_MS = 30000;
+const LONG_TIMEOUT_MS = 60000;
+
 export function sendToNativeHost(message, callback) {
+  let finished = false;
+  let timer = null;
+  const finish = (response) => {
+    if (finished) return;
+    finished = true;
+    if (timer != null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (typeof callback === "function") {
+      try {
+        callback(response);
+      } catch (error) {
+        console.error("Native Messaging Error: callback failed:", error?.message || error);
+      }
+    }
+  };
+
+  const action = message?.action;
+  const timeoutMs = LONG_TIMEOUT_ACTIONS.has(action)
+    ? LONG_TIMEOUT_MS
+    : DEFAULT_TIMEOUT_MS;
+  timer = setTimeout(() => {
+    finish({
+      success: false,
+      error: `Native host timed out after ${timeoutMs}ms waiting for ${String(action || "request")}`,
+    });
+  }, timeoutMs);
+  // Do not keep a Node/test process alive solely for this timer.
+  if (timer && typeof timer.unref === "function") timer.unref();
+
   const browserApi = typeof globalThis.browser !== "undefined" ? globalThis.browser : null;
   const chromeApi = typeof globalThis.chrome !== "undefined" ? globalThis.chrome : null;
 
-  if (browserApi?.runtime?.sendNativeMessage) {
-    browserApi.runtime
-      .sendNativeMessage("com.best.ytdlp", message)
-      .then((response) => {
-        callback({ success: true, data: response });
-      })
-      .catch((error) => {
-        const errorMsg = error?.message || String(error);
-        console.error("Native Messaging Error:", errorMsg);
-        callback({ success: false, error: errorMsg });
+  const fail = (error) => {
+    const errorMsg = error?.message || String(error);
+    console.error("Native Messaging Error:", errorMsg);
+    finish({ success: false, error: errorMsg });
+  };
+
+  try {
+    if (browserApi?.runtime?.sendNativeMessage) {
+      const maybePromise = browserApi.runtime.sendNativeMessage("com.best.ytdlp", message);
+      if (maybePromise && typeof maybePromise.then === "function") {
+        maybePromise
+          .then((response) => {
+            finish({ success: true, data: response });
+          })
+          .catch(fail);
+      } else {
+        finish({ success: true, data: maybePromise });
+      }
+      return;
+    }
+
+    if (chromeApi?.runtime?.sendNativeMessage) {
+      chromeApi.runtime.sendNativeMessage("com.best.ytdlp", message, (response) => {
+        let lastError = null;
+        try {
+          lastError = chromeApi.runtime.lastError;
+        } catch (error) {
+          fail(error);
+          return;
+        }
+        if (lastError) {
+          console.error("Native Messaging Error:", lastError.message);
+          finish({ success: false, error: lastError.message });
+        } else {
+          finish({ success: true, data: response });
+        }
       });
+      return;
+    }
+  } catch (error) {
+    fail(error);
     return;
   }
 
-  if (chromeApi?.runtime?.sendNativeMessage) {
-    chromeApi.runtime.sendNativeMessage("com.best.ytdlp", message, (response) => {
-      if (chromeApi.runtime.lastError) {
-        console.error(
-          "Native Messaging Error:",
-          chromeApi.runtime.lastError.message,
-        );
-        callback({ success: false, error: chromeApi.runtime.lastError.message });
-      } else {
-        callback({ success: true, data: response });
-      }
-    });
-  }
+  finish({ success: false, error: "Native messaging unavailable" });
 }
-

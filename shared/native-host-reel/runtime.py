@@ -7,6 +7,11 @@ import sys
 import tempfile
 import time
 
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - non-POSIX fallback
+    fcntl = None
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 # Private, per-user state lives outside the extension tree so it can never be
@@ -32,6 +37,16 @@ def detect_caller(argv=None):
 
 CALLER = detect_caller()
 
+
+def is_trusted_caller(argv=None, caller=None):
+    """True only for the known Chromium/Firefox native-messaging callers.
+
+    Kept advisory: unit tests import this module directly with a test
+    harness argv, so nothing here may reject the process at import time.
+    """
+    resolved = caller if isinstance(caller, str) and caller else detect_caller(argv)
+    return resolved in ("chromium", "firefox")
+
 SAVE_DIRS = {
     "Downloads": os.path.expanduser("~/Downloads"),
     "Desktop": os.path.expanduser("~/Desktop"),
@@ -40,10 +55,10 @@ SAVE_DIRS = {
 DEFAULT_SAVE_DIR_LABEL = "Downloads"
 
 YTDLP_BIN = "/opt/homebrew/bin/yt-dlp"
-GALLERYDL_BIN = "/opt/homebrew/bin/gallery-dl"
-ARIA2C_BIN = "/opt/homebrew/bin/aria2c"
-SPOTDL_BIN = os.path.expanduser("~/.local/bin/spotdl")
-SUBLIMINAL_BIN = os.path.expanduser("~/.local/bin/subliminal")
+GALLERYDL_BIN = os.path.expanduser("~/.local/bin/gallery-dl")
+CYBERDROPDL_BIN = os.path.expanduser("~/.local/bin/cyberdrop-dl")
+GOPEED_BIN = "/opt/homebrew/bin/gopeed"
+NM3U8DL_BIN = os.path.expanduser("~/.local/bin/N_m3u8DL-RE")
 MPV_BIN = "/opt/homebrew/bin/mpv"
 
 NATIVE_HOST_PATH = os.pathsep.join([
@@ -62,14 +77,14 @@ YTDLP_COMMON_ARGS = ["--retries", "10", "--fragment-retries", "10", "--retry-sle
 CLI_SPECS = {
     "ytdlp": (YTDLP_BIN, ["--version"]),
     "gallery-dl": (GALLERYDL_BIN, ["--version"]),
-    "aria2c": (ARIA2C_BIN, ["--version"]),
-    "spotdl": (SPOTDL_BIN, ["--version"]),
-    "subliminal": (SUBLIMINAL_BIN, ["--version"]),
+    "cyberdrop-dl": (CYBERDROPDL_BIN, ["--version"]),
+    "gopeed": (GOPEED_BIN, ["-h"]),
+    "n-m3u8dl-re": (NM3U8DL_BIN, ["--version"]),
     "mpv": (MPV_BIN, ["--version"]),
 }
 
-URL_DOWNLOADERS = {"ytdlp", "gallery-dl", "aria2c"}
-DOWNLOADERS = URL_DOWNLOADERS | {"spotdl", "subliminal"}
+URL_DOWNLOADERS = {"ytdlp", "gallery-dl", "cyberdrop-dl", "n-m3u8dl-re"}
+DOWNLOADERS = URL_DOWNLOADERS | {"gopeed"}
 
 
 def native_env():
@@ -84,14 +99,60 @@ def resolve_executable(path):
     return shutil.which(os.path.basename(path), path=NATIVE_HOST_PATH) or ""
 
 
+def _check_owner(info, path):
+    if hasattr(os, "getuid") and info.st_uid != os.getuid():
+        raise OSError(f"Refusing to use directory not owned by current user: {path}")
+
+
 def ensure_private_dir(path):
     os.makedirs(path, mode=0o700, exist_ok=True)
     info = os.lstat(path)
     if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
         raise OSError(f"Refusing to use non-directory path: {path}")
-    if stat.S_IMODE(info.st_mode) != 0o700:
+    _check_owner(info, path)
+    # fstat the opened directory (O_NOFOLLOW) to close the lstat->use race.
+    fd = None
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0))
+    except OSError:
+        if os.path.islink(path):
+            raise OSError(f"Refusing to use symlink path: {path}") from None
+        fd = None
+    if fd is not None:
+        try:
+            fd_info = os.fstat(fd)
+            if stat.S_ISLNK(fd_info.st_mode) or not stat.S_ISDIR(fd_info.st_mode):
+                raise OSError(f"Refusing to use non-directory path: {path}")
+            _check_owner(fd_info, path)
+            if stat.S_IMODE(fd_info.st_mode) != 0o700:
+                if hasattr(os, "fchmod"):
+                    os.fchmod(fd, 0o700)
+                else:
+                    os.chmod(path, 0o700)
+        finally:
+            os.close(fd)
+    elif stat.S_IMODE(info.st_mode) != 0o700:
         os.chmod(path, 0o700)
     return path
+
+
+def _write_stderr(context, error=None):
+    """Reports an error on stderr only. Native messaging owns stdout, so
+    diagnostics must never be written there."""
+    try:
+        detail = f" ({type(error).__name__})" if error is not None else ""
+        sys.stderr.write(f"reel native host: {context} failed{detail}\n")
+        sys.stderr.flush()
+    except Exception:
+        pass
+
+
+def _report_error(context, error=None):
+    try:
+        suffix = f": {type(error).__name__}" if error is not None else ""
+        log_event(f"{context} failed{suffix}")
+    except Exception as report_error:
+        _write_stderr(context, report_error)
 
 
 def write_private_file(path, text):
@@ -144,19 +205,41 @@ def cleanup_stale_temp_files(directory=CACHE_DIR, max_age_seconds=600):
 
 
 def log_event(message):
+    fd = None
     try:
         ensure_private_dir(LOG_DIR)
         flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0)
-        try:
-            if os.lstat(LOG_FILE).st_size > LOG_MAX_BYTES:
-                flags |= os.O_TRUNC
-        except FileNotFoundError:
-            pass
+        text = str(message).rstrip()
+        encoded = (text + "\n").encode("utf-8", errors="ignore")
+        if len(encoded) > LOG_MAX_BYTES:
+            encoded = encoded[:LOG_MAX_BYTES].decode("utf-8", errors="ignore").encode("utf-8", errors="ignore")
         fd = os.open(LOG_FILE, flags, 0o600)
-        with os.fdopen(fd, "a", encoding="utf-8") as file:
-            file.write(message.rstrip() + "\n")
-    except Exception:
-        pass
+        # Best-effort exclusive lock so rotation cannot race another writer;
+        # proceed unlocked if fcntl/flock is unavailable or contended.
+        if fcntl is not None:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except (OSError, BlockingIOError):
+                pass
+        try:
+            info = os.fstat(fd)
+            if info.st_size + len(encoded) > LOG_MAX_BYTES:
+                os.ftruncate(fd, 0)
+            os.write(fd, encoded)
+        finally:
+            if fcntl is not None:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                except OSError:
+                    pass
+    except Exception as error:
+        _write_stderr("log_event", error)
+    finally:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
 
 
 def read_message():
@@ -174,7 +257,10 @@ def read_message():
             raise ValueError("Incomplete native message payload")
         message = json.loads(payload.decode("utf-8"))
         return message if isinstance(message, dict) else {}
-    except Exception:
+    except SystemExit:
+        raise
+    except Exception as error:
+        _report_error("read_message", error)
         sys.exit(0)
 
 
@@ -184,5 +270,6 @@ def send_response(response_dict):
         sys.stdout.buffer.write(struct.pack("@I", len(response_json)))
         sys.stdout.buffer.write(response_json)
         sys.stdout.buffer.flush()
-    except Exception:
-        pass
+    except Exception as error:
+        # Never write diagnostics to stdout: it carries framed JSON only.
+        _report_error("send_response", error)

@@ -39,16 +39,17 @@ export function mergeDeletedMaps(...maps) {
  * its newest (re-)creation, so deleting or renaming a group away does not
  * block creating that name again later.
  */
+function safeTimestamp(map, key) {
+  if (!map || typeof map !== 'object' || Array.isArray(map)) return 0;
+  if (!Object.hasOwn(map, key)) return 0;
+  const value = map[key];
+  return Number.isFinite(value) ? value : 0;
+}
+
 export function isGroupAlive(groupName, deletedGroupsMap = {}, groupsCreatedMap = {}) {
   if (!isSafeKey(groupName)) return false;
-  const deletedAt =
-    deletedGroupsMap && Object.hasOwn(deletedGroupsMap, groupName)
-      ? deletedGroupsMap[groupName]
-      : 0;
+  const deletedAt = safeTimestamp(deletedGroupsMap, groupName);
   if (!deletedAt) return true;
-  const createdAt =
-    groupsCreatedMap && Object.hasOwn(groupsCreatedMap, groupName)
-      ? groupsCreatedMap[groupName] || 0
-      : 0;
+  const createdAt = safeTimestamp(groupsCreatedMap, groupName);
   return !(deletedAt >= createdAt);
 }

@@ -265,3 +265,23 @@ html.is-android .settings-modal {
   margin-top: 6px;
   line-height: 1.4;
 }
+
+/* Coarse pointers: raise small slider/button targets towards 44px. */
+@media (pointer: coarse) {
+  .btn-sync {
+    min-height: 44px;
+  }
+
+  .segmented-control {
+    min-height: 44px;
+  }
+
+  .segment-option span {
+    min-height: 44px;
+  }
+
+  .modal input[type='range'] {
+    min-height: 44px;
+    height: 44px;
+  }
+}

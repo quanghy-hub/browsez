@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Reel Downloads</title>
+    <link rel="stylesheet" href="popup/ui-kit/tokens.css" />
+    <link rel="stylesheet" href="popup/ui-kit/base.css" />
+    <link rel="stylesheet" href="popup/ui-kit/button.css" />
+    <link rel="stylesheet" href="popup/ui-kit/surface.css" />
+    <link rel="stylesheet" href="popup/ui-kit/feedback.css" />
+    <link rel="stylesheet" href="downloads.css" />
+  </head>
+  <body>
+    <div class="dl-shell">
+      <header class="dl-header">
+        <div class="dl-brand">
+          <div class="dl-brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 4v11" />
+              <path d="m7.5 10.5 4.5 4.5 4.5-4.5" />
+              <path d="M5 19h14" />
+            </svg>
+          </div>
+          <div>
+            <h1>Downloads</h1>
+            <p id="summaryText" class="dl-summary" role="status" aria-live="polite">Đang kết nối…</p>
+          </div>
+        </div>
+        <div class="dl-header-actions">
+          <button id="openFolderBtn" type="button" data-variant="icon" title="Mở thư mục Downloads" aria-label="Mở thư mục Downloads">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
+            </svg>
+          </button>
+          <button id="clearFinishedBtn" type="button" class="dl-clear-btn">Xóa đã xong</button>
+        </div>
+      </header>
+
+      <nav class="dl-tabs" aria-label="Lọc tiến trình">
+        <button type="button" class="dl-tab is-active" data-filter="all" aria-pressed="true">Tất cả <span class="dl-tab-count" data-count="all">0</span></button>
+        <button type="button" class="dl-tab" data-filter="active" aria-pressed="false">Đang tải <span class="dl-tab-count" data-count="active">0</span></button>
+        <button type="button" class="dl-tab" data-filter="done" aria-pressed="false">Xong <span class="dl-tab-count" data-count="done">0</span></button>
+        <button type="button" class="dl-tab" data-filter="failed" aria-pressed="false">Lỗi <span class="dl-tab-count" data-count="failed">0</span></button>
+      </nav>
+
+      <p id="errorBanner" class="dl-error" role="alert" hidden></p>
+
+      <main class="dl-main">
+        <section id="emptyState" class="dl-empty" hidden>
+          <div class="dl-empty-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 4v10" />
+              <path d="m8 10 4 4 4-4" />
+              <rect x="4" y="16" width="16" height="4" rx="1.5" />
+            </svg>
+          </div>
+          <strong id="emptyTitle">Chưa có tiến trình tải nào</strong>
+          <p id="emptyBody">Gửi link từ popup Reel hoặc nút tải trên video — mọi thứ chạy nền gọn gàng tại đây.</p>
+        </section>
+
+        <section id="jobList" class="dl-list"></section>
+      </main>
+    </div>
+
+    <script type="module" src="downloads/index.js"></script>
+  </body>
+</html>

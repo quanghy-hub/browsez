@@ -2,12 +2,17 @@ import { STORAGE_KEYS } from '../../shared/constants/storage-keys.js';
 import {
   loadAppData,
   mergeLinkLists,
+  normalizeGroups,
   normalizeLinks,
+  normalizeProfile,
   normalizeSettings,
   saveAppData
 } from '../storage.js';
-import { mergeDeletedMaps } from '../sync-api.js';
+import { isRemoteFaviconEntry } from './favicon-cache.js';
+import { isGroupAlive, mergeDeletedMaps } from '../sync-api.js';
 import { saveSyncPending } from '../cloudflare-sync.js';
+
+const UNSAFE_EXTERNAL_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 /** Loading, saving and reacting to app-data written by other tabs. */
 export const lifecycleMethods = {
@@ -18,22 +23,41 @@ export const lifecycleMethods = {
       settings: this.settings,
       profiles: this.profiles,
       profileId: this.profileId,
-      selectedGroup: this.selectedGroup
+      selectedGroup: this.selectedGroup,
+      storageReadFailed: this.storageReadFailed,
+      storageError: this.storageError
     };
-    return loadAppData(state).then(() => {
-      this.links = state.links;
-      this.groups = state.groups;
-      this.settings = state.settings;
-      this.profiles = state.profiles;
-      this.profileId = state.profileId;
-      this.selectedGroup = state.selectedGroup;
-      this.deletedMap = state.deletedMap || {};
-      this.deletedGroupsMap = state.deletedGroupsMap || {};
-      this.groupsCreatedMap = state.groupsCreatedMap || {};
-    });
+    return loadAppData(state)
+      .then(() => {
+        this.links = state.links;
+        this.groups = state.groups;
+        this.settings = state.settings;
+        this.profiles = state.profiles;
+        this.profileId = state.profileId;
+        this.selectedGroup = state.selectedGroup;
+        this.deletedMap = state.deletedMap || {};
+        this.deletedGroupsMap = state.deletedGroupsMap || {};
+        this.groupsCreatedMap = state.groupsCreatedMap || {};
+        // Propagate a failed initial read: saveData checks this flag and
+        // refuses to overwrite storage with placeholder data.
+        this.storageReadFailed = !!state.storageReadFailed;
+        this.storageError = state.storageError || '';
+        if (this.storageReadFailed) this.onSaveError(this.storageError || 'storage read failed');
+      })
+      .catch((error) => {
+        this.storageReadFailed = true;
+        this.storageError = error?.message || String(error || 'storage read failed');
+        this.onSaveError(this.storageError);
+      });
   },
 
   saveData(options = {}) {
+    if (this.storageReadFailed) {
+      // Read-only until a reload succeeds: neither local storage nor the
+      // cloud sync may be overwritten with placeholder state.
+      this.onSaveError(this.storageError || 'storage read failed');
+      return;
+    }
     const write = () =>
       saveAppData(
         {
@@ -42,6 +66,8 @@ export const lifecycleMethods = {
           settings: this.settings,
           profiles: this.profiles,
           profileId: this.profileId,
+          storageReadFailed: this.storageReadFailed,
+          storageError: this.storageError,
           deletedMap: this.deletedMap,
           deletedGroupsMap: this.deletedGroupsMap,
           groupsCreatedMap: this.groupsCreatedMap
@@ -98,8 +124,11 @@ export const lifecycleMethods = {
     Object.keys(changes).forEach((key) => {
       if (!key.startsWith(STORAGE_KEYS.faviconEntryPrefix)) return;
       const cacheKey = key.slice(STORAGE_KEYS.faviconEntryPrefix.length);
+      if (UNSAFE_EXTERNAL_KEYS.has(cacheKey) || !cacheKey) return;
       const entry = valueOf(key);
-      if (entry) this.faviconCache[cacheKey] = entry;
+      // Validate with the same rules as the local cache load: never accept
+      // arbitrary oversized, svg, or non-image entries from another tab.
+      if (isRemoteFaviconEntry(entry)) this.faviconCache[cacheKey] = entry;
       else delete this.faviconCache[cacheKey];
     });
 
@@ -115,7 +144,40 @@ export const lifecycleMethods = {
       changed = true;
     }
     if (changes[STORAGE_KEYS.groups]) {
-      this.groups = Object.assign({}, this.groups, valueOf(STORAGE_KEYS.groups) || {});
+      // Union with local groups like saveAppData: another tab may have added a
+      // group this tab has not pushed yet.
+      const incomingGroups = valueOf(STORAGE_KEYS.groups) || {};
+      const deletedGroupsMap = mergeDeletedMaps(
+        this.deletedGroupsMap,
+        valueOf(STORAGE_KEYS.deletedGroupsMap)
+      );
+      const groupsCreatedMap = mergeDeletedMaps(
+        this.groupsCreatedMap,
+        valueOf(STORAGE_KEYS.groupsCreatedMap)
+      );
+      const localOrderAt = this.groups.orderUpdatedAt || 0;
+      const incomingOrderAt = incomingGroups.orderUpdatedAt || 0;
+      const [primaryList, secondaryList] =
+        localOrderAt > incomingOrderAt
+          ? [this.groups.list || [], incomingGroups.list || []]
+          : [incomingGroups.list || [], this.groups.list || []];
+      const groupList = [];
+      [...primaryList, ...secondaryList].forEach((name) => {
+        if (typeof name !== 'string' || groupList.includes(name)) return;
+        if (!isGroupAlive(name, deletedGroupsMap, groupsCreatedMap)) return;
+        groupList.push(name);
+      });
+      this.deletedGroupsMap = deletedGroupsMap;
+      this.groupsCreatedMap = groupsCreatedMap;
+      this.groups = normalizeGroups(
+        {
+          ...this.groups,
+          ...incomingGroups,
+          list: groupList,
+          orderUpdatedAt: Math.max(localOrderAt, incomingOrderAt)
+        },
+        this.groups
+      );
       shouldApplyActiveProfile = true;
     }
     if (changes[STORAGE_KEYS.settings]) {
@@ -123,11 +185,22 @@ export const lifecycleMethods = {
       changed = true;
     }
     if (changes[STORAGE_KEYS.profiles]) {
-      this.profiles = valueOf(STORAGE_KEYS.profiles) || this.profiles;
+      const incomingProfiles = valueOf(STORAGE_KEYS.profiles);
+      const mergedProfiles = { ...(this.profiles || {}) };
+      if (incomingProfiles && typeof incomingProfiles === 'object' && !Array.isArray(incomingProfiles)) {
+        Object.entries(incomingProfiles).forEach(([id, profile]) => {
+          if (UNSAFE_EXTERNAL_KEYS.has(id) || !id) return;
+          mergedProfiles[id] = normalizeProfile(profile, this.groups, this.settings);
+        });
+      }
+      this.profiles = mergedProfiles;
       shouldApplyActiveProfile = true;
     }
     if (changes[STORAGE_KEYS.syncProfile]) {
-      this.profileId = valueOf(STORAGE_KEYS.syncProfile) || this.profileId;
+      const nextProfileId = valueOf(STORAGE_KEYS.syncProfile);
+      if (typeof nextProfileId === 'string' && nextProfileId && !UNSAFE_EXTERNAL_KEYS.has(nextProfileId)) {
+        this.profileId = nextProfileId;
+      }
       shouldApplyActiveProfile = true;
     }
     if (changes[STORAGE_KEYS.deletedMap]) {
@@ -156,6 +229,7 @@ export const lifecycleMethods = {
 
     if (shouldApplyActiveProfile) {
       this.applyActiveProfileToGroups();
+      this.normalizeSelectedGroup();
       changed = true;
     }
     return changed;

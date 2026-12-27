@@ -11,7 +11,7 @@ echo "=== 1. Checking Python Code (AST & Logic Linter) ==="
 REEL_HOST_DIR="$HOST_DIR" python3 scripts/python_linter.py
 
 echo "=== 2. Checking JavaScript Code (ESLint Logic & Syntax) ==="
-npx eslint background/*.js content/*.js popup/*.js
+npx eslint background/*.js content/*.js popup/*.js downloads/*.js
 
 echo "=== 3. Checking JSON Files Validity ==="
 python3 -m json.tool manifest.json >/dev/null

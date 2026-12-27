@@ -6,29 +6,29 @@ window.Reel = window.Reel || {};
 //
 // shortcut: the shadow root is isolated from the popup's <link>ed ui-kit and
 // this app has no bundler, so the kit's tokens/base/dialog layers are restated
-// once below instead of loaded. Only kit token names are used; the shell is the
+// once below instead of loaded, with hardcoded literal tokens; the shell is the
 // native <dialog> primitive (::backdrop, dvh max-height, Esc/focus trap/inert
 // page from showModal()), not a hand-rolled overlay div.
 Reel.MODAL_CSS = `
 :host {
   all: initial;
 
-  /* ui-kit tokens.css, bridged into the shadow root so page-defined custom
-     properties cannot leak into the modal. */
-  --surface: var(--app-surface, #1c1c1e);
-  --surface-raised: var(--app-surface-raised, #2c2c2e);
-  --surface-hover: var(--app-surface-hover, rgba(255, 255, 255, 0.08));
-  --border: var(--app-border, rgba(255, 255, 255, 0.12));
-  --border-strong: var(--app-border-strong, rgba(255, 255, 255, 0.22));
-  --text: var(--app-text, #ffffff);
-  --text-muted: var(--app-text-muted, rgba(235, 235, 245, 0.65));
-  --text-faint: var(--app-text-faint, rgba(235, 235, 245, 0.35));
-  --accent: var(--app-accent, #f87171);
-  --accent-strong: var(--app-accent-strong, #ef4444);
-  --success: var(--app-success, #30d158);
-  --warning: var(--app-warning, #ff9f0a);
-  --danger: var(--app-danger, #ff453a);
-  --shadow-1: var(--app-shadow-1, 0 4px 16px rgba(0, 0, 0, 0.35));
+  /* Hardcoded tokens: page-defined custom properties must not leak into
+     the closed shadow root or restyle the modal. */
+  --surface: #1c1c1e;
+  --surface-raised: #2c2c2e;
+  --surface-hover: rgba(255, 255, 255, 0.08);
+  --border: rgba(255, 255, 255, 0.12);
+  --border-strong: rgba(255, 255, 255, 0.22);
+  --text: #ffffff;
+  --text-muted: rgba(235, 235, 245, 0.65);
+  --text-faint: rgba(235, 235, 245, 0.35);
+  --accent: #f87171;
+  --accent-strong: #ef4444;
+  --success: #30d158;
+  --warning: #ff9f0a;
+  --danger: #ff453a;
+  --shadow-1: 0 4px 16px rgba(0, 0, 0, 0.35);
 
   --space-1: 4px;
   --space-2: 6px;
@@ -286,5 +286,10 @@ dialog#tenzaa-download-modal::backdrop {
 .tenzaa-btn-download:hover {
   background: var(--accent-strong);
   border-color: var(--accent-strong);
+}
+
+.tenzaa-btn-download:disabled {
+  cursor: wait;
+  opacity: 0.6;
 }
 `;

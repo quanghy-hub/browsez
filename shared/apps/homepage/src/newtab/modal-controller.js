@@ -21,7 +21,7 @@ const FAVICON_PREVIEW_DEBOUNCE_MS = 300;
  * (the modal) instead of being swallowed by the field.
  */
 export function handleFieldKeydown(event, onSave) {
-  if (event.key === 'Escape') return;
+  if (event.key === 'Escape' || event.key === 'Tab') return;
   event.stopPropagation();
   if (event.key !== 'Enter' || event.isComposing) return;
   event.preventDefault();
@@ -44,6 +44,7 @@ export function createModalController({
   render,
   saveData,
   setSelectedGroup,
+  stampGroupOrder,
   togglePinGroup
 }) {
   const {
@@ -93,12 +94,10 @@ export function createModalController({
 
   const faviconPicker = createFaviconSourcePicker({
     inputs: faviconSourceInputs,
-    // Where the browser's own icon cache exists there is no reason to show (or ask for)
-    // the Google icon: that preview would hand every typed URL to Google.
     previews: [
       { element: faviconPreviewGoogle, source: FAVICON_SOURCES.google },
       { element: faviconPreviewChrome, source: FAVICON_SOURCES.chrome }
-    ].filter(({ source }) => source !== FAVICON_SOURCES.google || !supportsChromeFavicon())
+    ]
   });
 
   function stopFaviconPreview() {
@@ -107,6 +106,10 @@ export function createModalController({
   }
 
   function scheduleFaviconPreview(pageUrl) {
+    if (!isPreviewableHttpUrl(pageUrl)) {
+      stopFaviconPreview();
+      return;
+    }
     stopFaviconPreview();
     faviconPreviewTimer = setTimeout(() => {
       faviconPreviewTimer = null;
@@ -124,6 +127,18 @@ export function createModalController({
     return faviconPicker.getSelected();
   }
 
+  /** Resolves a group against the live list, repairing a stale selection instead of hiding it. */
+  function resolveSelectedGroup(candidate) {
+    const groups = getGroups();
+    const list = groups.list || [];
+    const pinned = groups.pinned || [];
+    const wanted = candidate || getSelectedGroup();
+    if (list.includes(wanted)) return wanted;
+    const fallback = list.find((g) => !pinned.includes(g)) || list[0] || '';
+    if (fallback && fallback !== getSelectedGroup()) setSelectedGroup?.(fallback);
+    return fallback;
+  }
+
   function openModal(mode, link = null, defaultGroup = null) {
     const groups = getGroups();
     modalMode = mode;
@@ -137,12 +152,15 @@ export function createModalController({
     modalDelete.classList.add('hidden');
 
     if (mode === 'add-group') {
+      editingLinkId = null;
+      editingGroupName = null;
       modalTitle.textContent = 'Add Group';
       modalBodyLink.classList.add('hidden');
       modalBodyGroup.classList.remove('hidden');
       inputGroupName.value = '';
       inputGroupName.focus();
     } else if (mode === 'edit-group') {
+      editingLinkId = null;
       modalTitle.textContent = 'Rename Group';
       modalBodyLink.classList.add('hidden');
       modalBodyGroup.classList.remove('hidden');
@@ -156,6 +174,7 @@ export function createModalController({
       }
       inputGroupName.focus();
     } else {
+      editingGroupName = null;
       modalBodyLink.classList.remove('hidden');
       modalBodyGroup.classList.add('hidden');
 
@@ -168,7 +187,9 @@ export function createModalController({
       });
 
       const pickSafeGroup = (candidate) =>
-        groups.list.includes(candidate) ? candidate : groups.list[0] || '';
+        groups.list.includes(candidate)
+          ? candidate
+          : groups.list.find((g) => !groups.pinned.includes(g)) || groups.list[0] || '';
 
       if (mode === 'edit-link' && link) {
         modalTitle.textContent = 'Edit Link';
@@ -190,9 +211,9 @@ export function createModalController({
         modalTitle.textContent = 'Add Link';
         inputUrl.value = '';
         inputName.value = '';
-        inputGroup.value = pickSafeGroup(defaultGroup || getSelectedGroup());
+        inputGroup.value = resolveSelectedGroup(defaultGroup || getSelectedGroup());
         faviconPicker.setSelected(getDefaultFaviconSource());
-        faviconSourceOptions.classList.add('hidden');
+        faviconSourceOptions.classList.remove('hidden');
         editingLinkId = null;
       }
       inputUrl.focus();
@@ -222,9 +243,131 @@ export function createModalController({
     openModal('add-link', null, group);
     inputUrl.value = url;
     inputName.value = title || (url ? autoTitle(url) : '');
-    const list = getGroups().list || [];
-    inputGroup.value = list.includes(group) ? group : list[0] || '';
+    inputGroup.value = resolveSelectedGroup(group);
+    if (isPreviewableHttpUrl(url.trim())) {
+      Promise.resolve(faviconPicker.refresh(url.trim())).catch(() => {});
+    }
     inputUrl.focus();
+  }
+
+  function cloneSnapshot(value) {
+    try {
+      return structuredClone(value);
+    } catch {
+      try {
+        return JSON.parse(JSON.stringify(value));
+      } catch {
+        return value;
+      }
+    }
+  }
+
+  function takeSnapshot() {
+    let groupsSnap;
+    let linksSnap;
+    let selectedSnap;
+    try {
+      groupsSnap = cloneSnapshot(getGroups());
+    } catch {
+      // best-effort snapshot
+    }
+    try {
+      linksSnap = cloneSnapshot(getLinks());
+    } catch {
+      // best-effort snapshot
+    }
+    try {
+      selectedSnap = getSelectedGroup?.();
+    } catch {
+      // best-effort snapshot
+    }
+    return { groups: groupsSnap, links: linksSnap, selected: selectedSnap };
+  }
+
+  function rollbackSnapshot(snapshot) {
+    if (!snapshot) return;
+    try {
+      const currentGroups = getGroups();
+      const groupsSnap = snapshot.groups;
+      if (currentGroups && groupsSnap && typeof groupsSnap === 'object') {
+        for (const key of Object.keys(currentGroups)) {
+          if (!(key in groupsSnap)) delete currentGroups[key];
+        }
+        for (const key of Object.keys(groupsSnap)) {
+          currentGroups[key] = cloneSnapshot(groupsSnap[key]);
+        }
+      }
+    } catch {
+      // best-effort rollback
+    }
+    try {
+      const currentLinks = getLinks();
+      if (Array.isArray(currentLinks) && Array.isArray(snapshot.links)) {
+        const restored = cloneSnapshot(snapshot.links);
+        currentLinks.length = 0;
+        currentLinks.push(...restored);
+      }
+    } catch {
+      // best-effort rollback
+    }
+    try {
+      if (
+        snapshot.selected !== undefined &&
+        typeof getSelectedGroup === 'function' &&
+        getSelectedGroup() !== snapshot.selected
+      ) {
+        setSelectedGroup?.(snapshot.selected);
+      }
+    } catch {
+      // best-effort rollback
+    }
+  }
+
+  function reportSaveFailure(inputEl, err) {
+    console.warn('Failed to save changes. Please try again.', err);
+    try {
+      inputEl?.setCustomValidity?.('Could not save. Please try again.');
+      inputEl?.reportValidity?.();
+    } catch {
+      // best-effort feedback
+    }
+  }
+
+  // saveData may be sync void or return a Promise. On success close+render;
+  // on throw/rejection roll back the in-memory mutation and keep the modal
+  // open so a retry cannot duplicate a link/group or report it already exists.
+  // Returns boolean for the sync path, or a Promise<boolean> for async saveData.
+  function attemptSave(snapshot, inputEl) {
+    const fail = (err) => {
+      rollbackSnapshot(snapshot);
+      reportSaveFailure(inputEl, err);
+      return false;
+    };
+    const succeed = () => {
+      closeModal();
+      render();
+      return true;
+    };
+    let result;
+    try {
+      result = saveData();
+    } catch (err) {
+      return fail(err);
+    }
+    if (result && typeof result.then === 'function') {
+      return result.then(succeed, fail);
+    }
+    return succeed();
+  }
+
+  function isPreviewableHttpUrl(value) {
+    if (!value || !isHttpUrl(value)) return false;
+    try {
+      const { hostname } = new URL(value);
+      return hostname === 'localhost' || hostname.includes('.');
+    } catch {
+      return false;
+    }
   }
 
   function saveGroup() {
@@ -247,6 +390,7 @@ export function createModalController({
       return;
     }
 
+    const snapshot = takeSnapshot();
     if (modalMode === 'edit-group' && editingGroupName) {
       const now = Date.now();
       groups.list = groups.list.map((groupName) =>
@@ -276,10 +420,9 @@ export function createModalController({
       setSelectedGroup(name);
       groups.selected = name;
     }
+    stampGroupOrder?.();
 
-    saveData();
-    closeModal();
-    render();
+    return attemptSave(snapshot, inputGroupName);
   }
 
   function saveLink() {
@@ -294,43 +437,59 @@ export function createModalController({
 
     const title = inputName.value.trim() || autoTitle(url);
     const group = inputGroup.value;
+    const groupList = getGroups()?.list || [];
+    if (!groupList.includes(group)) {
+      inputGroup.setCustomValidity?.('This group no longer exists. Choose another group.');
+      inputGroup.reportValidity?.();
+      return;
+    }
+    inputGroup.setCustomValidity?.('');
     if (editingLinkId) {
       const link = links.find((item) => item._id === editingLinkId);
-      if (link) {
-        const previousGroup = link.parent;
-        const faviconSource = getPickedFaviconSource(
-          normalizeFaviconSource(link.faviconSource)
+      if (!link) {
+        inputUrl.setCustomValidity?.(
+          'This link no longer exists. It may have been deleted elsewhere.'
         );
-        link.url = url;
-        link.faviconSource = faviconSource;
-        link.faviconUrl = getFaviconUrl(url, faviconSource);
-        link.title = title;
-        link.parent = group;
-        link.updatedAt = Date.now();
-        normalizeGroupOrders(previousGroup, group);
+        inputUrl.reportValidity?.();
+        return;
       }
-    } else {
-      const groupLinks = getLinksForGroup(group);
-      const newId = createId('links');
-      // Google is only used when the user picks it: the browser icon (or, without the
-      // `_favicon/` endpoint, the site's own /favicon.ico) keeps every saved host name
-      // out of a third-party request.
-      const faviconSource = getDefaultFaviconSource();
-      links.push({
-        _id: newId,
-        order: groupLinks.length,
-        parent: group,
-        title,
-        url,
-        faviconSource,
-        faviconUrl: getFaviconUrl(url, faviconSource),
-        updatedAt: Date.now()
-      });
+      const snapshot = takeSnapshot();
+      const previousGroup = link.parent;
+      const faviconSource = getPickedFaviconSource(
+        normalizeFaviconSource(link.faviconSource)
+      );
+      link.url = url;
+      link.faviconSource = faviconSource;
+      link.faviconUrl = getFaviconUrl(url, faviconSource);
+      link.title = title;
+      link.parent = group;
+      link.updatedAt = Date.now();
+      normalizeGroupOrders(previousGroup, group);
+      return attemptSave(snapshot, inputUrl);
     }
-
-    saveData();
-    closeModal();
-    render();
+    const snapshot = takeSnapshot();
+    const groupLinks = getLinksForGroup(group) || [];
+    const candidates = [...groupLinks, ...links.filter((item) => item.parent === group)];
+    const order =
+      candidates.reduce((max, item) => {
+        const parsed = Number(item?.order);
+        return Number.isFinite(parsed) ? Math.max(max, parsed) : max;
+      }, -1) + 1;
+    const newId = createId('links');
+    // Default to Google S2 (128px) with icon.horse fallback for sharp icons,
+    // while honoring an explicit choice made in the picker.
+    const faviconSource = getPickedFaviconSource(getDefaultFaviconSource());
+    links.push({
+      _id: newId,
+      order,
+      parent: group,
+      title,
+      url,
+      faviconSource,
+      faviconUrl: getFaviconUrl(url, faviconSource),
+      updatedAt: Date.now()
+    });
+    return attemptSave(snapshot, inputUrl);
   }
 
   modalCancel.addEventListener('click', closeModal);
@@ -349,6 +508,7 @@ export function createModalController({
     }
 
     if (modalMode === 'edit-group' && editingGroupName) {
+      if ((getGroups()?.list || []).length <= 2) return;
       const groupName = editingGroupName;
       const linkCount = getLinksForGroup(groupName).length;
       if (linkCount > 0 && !deleteArmed) {
@@ -366,14 +526,14 @@ export function createModalController({
 
   modalSave.addEventListener('click', () => {
     if (modalMode === 'add-group' || modalMode === 'edit-group') {
-      saveGroup();
-      return;
+      return saveGroup();
     }
 
-    saveLink();
+    return saveLink();
   });
 
-  [inputUrl, inputName, inputGroupName, inputGroup].forEach((el) => {
+  // Enter-save only on text/url fields; the group <select> must not save on Enter.
+  [inputUrl, inputName, inputGroupName].forEach((el) => {
     el.addEventListener('keydown', (e) => handleFieldKeydown(e, () => modalSave.click()));
   });
 
@@ -385,7 +545,8 @@ export function createModalController({
   inputUrl.addEventListener('input', () => {
     inputUrl.setCustomValidity('');
     if (
-      modalMode === 'edit-link' &&
+      (modalMode === 'edit-link' || modalMode === 'add-link') &&
+      isPreviewableHttpUrl(inputUrl.value.trim()) &&
       (supportsChromeFavicon() || faviconPicker.getSelected() === FAVICON_SOURCES.google)
     ) {
       scheduleFaviconPreview(inputUrl.value.trim());

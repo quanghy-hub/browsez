@@ -20,39 +20,96 @@ function normalizeDelaySeconds(value) {
 // sync outcome. Skip identical writes (e.g. repeated background pulls) to
 // keep chrome.storage.local write churn low.
 const lastPersistedStatus = { sync: null, verify: null };
+let lastPersistedDelaySeconds = null;
+
+function persistStatus(cacheKey, payload, cacheValue) {
+  let settled = false;
+  const succeed = () => {
+    if (settled) return;
+    settled = true;
+    lastPersistedStatus[cacheKey] = cacheValue;
+  };
+  const fail = (err) => {
+    if (settled) return;
+    settled = true;
+    console.warn('[homepage sync] Failed to persist sync status:', err?.message || err);
+  };
+  try {
+    const runtime = chrome.runtime;
+    const maybePromise = chrome.storage.local.set(payload, () => {
+      if (runtime?.lastError) fail(runtime.lastError);
+      else succeed();
+    });
+    if (maybePromise && typeof maybePromise.then === 'function') {
+      maybePromise.then(succeed, fail);
+    }
+  } catch (err) {
+    fail(err);
+  }
+}
 
 export function setSyncStatus(dom, msg, type = '') {
+  if (!dom?.syncStatus) return;
   dom.syncStatus.textContent = msg;
   dom.syncStatus.className = 'sync-status' + (type ? ' ' + type : '');
-  if (lastPersistedStatus.sync === msg + '\u0000' + type) return;
-  lastPersistedStatus.sync = msg + '\u0000' + type;
-  chrome.storage.local.set({
-    [STORAGE_KEYS.syncStatus]: msg,
-    [STORAGE_KEYS.syncStatusType]: type
-  });
+  const cacheValue = msg + '\u0000' + type;
+  if (lastPersistedStatus.sync === cacheValue) return;
+  persistStatus(
+    'sync',
+    {
+      [STORAGE_KEYS.syncStatus]: msg,
+      [STORAGE_KEYS.syncStatusType]: type
+    },
+    cacheValue
+  );
 }
 
 export function setVerifyStatus(dom, msg, type = '') {
-  if (!dom.syncVerifyStatus) return;
+  if (!dom?.syncVerifyStatus) return;
   dom.syncVerifyStatus.textContent = msg;
   dom.syncVerifyStatus.className = 'sync-status' + (type ? ' ' + type : '');
-  if (lastPersistedStatus.verify === msg + '\u0000' + type) return;
-  lastPersistedStatus.verify = msg + '\u0000' + type;
-  chrome.storage.local.set({
-    [STORAGE_KEYS.syncVerifyStatus]: msg,
-    [STORAGE_KEYS.syncVerifyStatusType]: type
-  });
+  const cacheValue = msg + '\u0000' + type;
+  if (lastPersistedStatus.verify === cacheValue) return;
+  persistStatus(
+    'verify',
+    {
+      [STORAGE_KEYS.syncVerifyStatus]: msg,
+      [STORAGE_KEYS.syncVerifyStatusType]: type
+    },
+    cacheValue
+  );
 }
 
 function readStorage(keys) {
   return new Promise((resolve) => {
-    chrome.storage.local.get(keys, (result) => {
-      if (chrome.runtime?.lastError || !result || typeof result !== 'object') {
-        resolve({});
+    let settled = false;
+    const done = (value) => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+    const runtime = (() => {
+      try {
+        return chrome.runtime;
+      } catch {
+        return undefined;
+      }
+    })();
+    const onResult = (result) => {
+      if (runtime?.lastError || !result || typeof result !== 'object' || Array.isArray(result)) {
+        done(null);
         return;
       }
-      resolve(result);
-    });
+      done(result);
+    };
+    try {
+      const maybePromise = chrome.storage.local.get(keys, onResult);
+      if (maybePromise && typeof maybePromise.then === 'function') {
+        maybePromise.then(onResult, () => done(null));
+      }
+    } catch {
+      done(null);
+    }
   });
 }
 
@@ -63,13 +120,14 @@ export async function loadSavedSyncStatuses(dom) {
     STORAGE_KEYS.syncVerifyStatus,
     STORAGE_KEYS.syncVerifyStatusType
   ]);
-  if (result[STORAGE_KEYS.syncStatus]) {
+  if (!result) return;
+  if (dom?.syncStatus && result[STORAGE_KEYS.syncStatus]) {
     dom.syncStatus.textContent = result[STORAGE_KEYS.syncStatus];
     dom.syncStatus.className =
       'sync-status' +
       (result[STORAGE_KEYS.syncStatusType] ? ' ' + result[STORAGE_KEYS.syncStatusType] : '');
   }
-  if (dom.syncVerifyStatus && result[STORAGE_KEYS.syncVerifyStatus]) {
+  if (dom?.syncVerifyStatus && result[STORAGE_KEYS.syncVerifyStatus]) {
     dom.syncVerifyStatus.textContent = result[STORAGE_KEYS.syncVerifyStatus];
     dom.syncVerifyStatus.className =
       'sync-status' +
@@ -156,6 +214,8 @@ export function bindSyncCredentialInputs(dom, handlers = {}) {
   const saveSyncDelay = () => {
     const delaySeconds = normalizeDelaySeconds(dom.syncDelayInput?.value);
     if (dom.syncDelayInput) dom.syncDelayInput.value = String(delaySeconds);
+    if (lastPersistedDelaySeconds === delaySeconds) return;
+    lastPersistedDelaySeconds = delaySeconds;
     chrome.storage.local.set({ [STORAGE_KEYS.syncDelaySeconds]: delaySeconds });
     if (onDelayChange) onDelayChange();
   };
@@ -176,6 +236,11 @@ async function loadLocalDefaultWorkerUrl() {
 }
 
 export async function loadSavedSyncCredentials(dom) {
+  const initialWorkerUrl = dom?.syncWorkerUrlInput?.value;
+  const initialApiCode = dom?.syncApiCodeInput?.value;
+  const initialProfile = dom?.syncProfileSelect?.value;
+  const initialDelay = dom?.syncDelayInput?.value;
+  const untouched = (input, initial) => !input || input.value === initial || !input.value;
   const localDefaultWorkerUrl = await loadLocalDefaultWorkerUrl();
   const result = await readStorage([
     STORAGE_KEYS.syncWorkerUrl,
@@ -183,24 +248,38 @@ export async function loadSavedSyncCredentials(dom) {
     STORAGE_KEYS.syncProfile,
     STORAGE_KEYS.syncDelaySeconds
   ]);
+  if (!result) return;
+  // An explicit '' in storage means the user cleared the URL on purpose;
+  // only a missing key may fall back to the local default (never resurrect it).
+  const hasSavedUrl = Object.prototype.hasOwnProperty.call(result, STORAGE_KEYS.syncWorkerUrl);
   const savedUrl = result[STORAGE_KEYS.syncWorkerUrl];
-  const effectiveUrl = savedUrl || localDefaultWorkerUrl;
-  dom.syncWorkerUrlInput.value = effectiveUrl;
-  if (!savedUrl && effectiveUrl) {
+  const effectiveUrl = hasSavedUrl ? savedUrl || '' : localDefaultWorkerUrl;
+  const appliedWorkerUrl = untouched(dom.syncWorkerUrlInput, initialWorkerUrl);
+  if (dom.syncWorkerUrlInput && appliedWorkerUrl) {
+    dom.syncWorkerUrlInput.value = effectiveUrl;
+  }
+  if (!hasSavedUrl && effectiveUrl && appliedWorkerUrl) {
     chrome.storage.local.set({ [STORAGE_KEYS.syncWorkerUrl]: effectiveUrl });
   }
-  dom.syncApiCodeInput.value = result[STORAGE_KEYS.syncApiCode] || '';
-  dom.syncProfileSelect.value = PROFILE_IDS.includes(result[STORAGE_KEYS.syncProfile])
-    ? result[STORAGE_KEYS.syncProfile]
-    : DEFAULT_PROFILE_ID;
-  if (dom.syncDelayInput) {
+  if (dom.syncApiCodeInput && untouched(dom.syncApiCodeInput, initialApiCode)) {
+    dom.syncApiCodeInput.value = result[STORAGE_KEYS.syncApiCode] || '';
+  }
+  if (dom.syncProfileSelect && untouched(dom.syncProfileSelect, initialProfile)) {
+    dom.syncProfileSelect.value = PROFILE_IDS.includes(result[STORAGE_KEYS.syncProfile])
+      ? result[STORAGE_KEYS.syncProfile]
+      : DEFAULT_PROFILE_ID;
+  }
+  if (dom.syncDelayInput && untouched(dom.syncDelayInput, initialDelay)) {
     const savedDelay = Number(result[STORAGE_KEYS.syncDelaySeconds]);
-    dom.syncDelayInput.value = String(normalizeDelaySeconds(savedDelay));
+    const delaySeconds = normalizeDelaySeconds(savedDelay);
+    dom.syncDelayInput.value = String(delaySeconds);
+    lastPersistedDelaySeconds = delaySeconds;
   }
 }
 
 export async function loadSavedSyncRevision() {
   const result = await readStorage([STORAGE_KEYS.syncRevision]);
+  if (!result) return null;
   const revision = result[STORAGE_KEYS.syncRevision];
   return Number.isSafeInteger(revision) ? revision : null;
 }
@@ -212,7 +291,7 @@ export function saveSyncRevision(revision) {
 
 export async function loadSyncReady() {
   const result = await readStorage([STORAGE_KEYS.syncReady]);
-  return result[STORAGE_KEYS.syncReady] === true;
+  return result?.[STORAGE_KEYS.syncReady] === true;
 }
 
 export function saveSyncReady(isReady) {
@@ -224,6 +303,9 @@ export function saveSyncReady(isReady) {
 // page reload and is flushed before any pull can overwrite it.
 export async function loadSyncPending() {
   const result = await readStorage([STORAGE_KEYS.syncPending]);
+  // Fail closed: a storage error is indistinguishable from un-pushed edits,
+  // so treat it as pending and never let a pull overwrite local changes.
+  if (!result) return true;
   return result[STORAGE_KEYS.syncPending] === true;
 }
 
@@ -233,6 +315,7 @@ export function saveSyncPending(isPending) {
 
 export async function loadSyncLastPullAt() {
   const result = await readStorage([STORAGE_KEYS.syncLastPullAt]);
+  if (!result) return 0;
   const value = Number(result[STORAGE_KEYS.syncLastPullAt]);
   return Number.isFinite(value) ? value : 0;
 }

@@ -31,20 +31,33 @@
 
   const stub = () => {};
   const patchedSet = new WeakSet();
+  const proxyByTarget = new WeakMap();
+  // Only bridge methods we actually know the browser script calls get a
+  // stub. Everything else (including `then`, so the bridge never looks
+  // thenable) resolves to its real value / undefined.
+  const KNOWN_BRIDGE_METHODS = new Set(['setMediaContentSettingsAllowed']);
   const emptyBridge = new Proxy(
     {},
     {
-      get() {
-        return stub;
+      get(_target, prop) {
+        return KNOWN_BRIDGE_METHODS.has(prop) ? stub : undefined;
       }
     }
   );
 
+  function canAssign(target, prop) {
+    const descriptor = Object.getOwnPropertyDescriptor(target, prop);
+    if (!descriptor) return true;
+    if ('value' in descriptor && !descriptor.writable && !descriptor.configurable) return false;
+    return true;
+  }
+
   function ensureBridge(obj) {
     if (!obj || typeof obj !== 'object') return obj;
     if (patchedSet.has(obj)) return obj;
+    if (proxyByTarget.has(obj)) return proxyByTarget.get(obj);
     try {
-      if (typeof obj.setMediaContentSettingsAllowed !== 'function') {
+      if (typeof obj.setMediaContentSettingsAllowed !== 'function' && canAssign(obj, 'setMediaContentSettingsAllowed')) {
         obj.setMediaContentSettingsAllowed = stub;
       }
     } catch {
@@ -56,17 +69,25 @@
           const val = Reflect.get(target, prop, receiver);
           if (typeof val === 'function') return val.bind(target);
           if (prop in target) return val;
-          if (typeof prop === 'string') return stub;
-          return val;
+          if (KNOWN_BRIDGE_METHODS.has(prop)) return stub;
+          return undefined;
         }
       });
       patchedSet.add(proxied);
       patchedSet.add(obj);
+      proxyByTarget.set(obj, proxied);
       return proxied;
     } catch {
       patchedSet.add(obj);
       return obj;
     }
+  }
+
+  const CLOAK_BRIDGE_ERROR =
+    /CloakJavaScriptBridge[\s\S]*?setMediaContentSettingsAllowed\s*(?:\(\))?\s*is not a function/;
+
+  function isKnownCloakBridgeError(msg) {
+    return CLOAK_BRIDGE_ERROR.test(String(msg || ''));
   }
 
   let stored = window.CloakJavaScriptBridge ? ensureBridge(window.CloakJavaScriptBridge) : emptyBridge;
@@ -90,7 +111,7 @@
     'error',
     (e) => {
       const msg = `${e.message || ''} ${e.error && e.error.message ? e.error.message : ''}`;
-      if (msg.includes('CloakJavaScriptBridge') || msg.includes('setMediaContentSettingsAllowed')) {
+      if (isKnownCloakBridgeError(msg)) {
         e.preventDefault();
       }
     },
@@ -104,7 +125,7 @@
     } catch {
       msg = '';
     }
-    if (msg.includes('CloakJavaScriptBridge') || msg.includes('setMediaContentSettingsAllowed')) {
+    if (isKnownCloakBridgeError(msg)) {
       if (typeof e.preventDefault === 'function') e.preventDefault();
     }
   });

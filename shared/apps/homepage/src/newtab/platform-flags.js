@@ -8,9 +8,10 @@
   const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
   const isFirefox =
     (typeof browser !== 'undefined' && typeof browser.runtime?.getBrowserInfo === 'function') ||
-    /\bFirefox\//.test(ua);
+    /\b(?:Firefox|FxiOS)\//.test(ua);
   const isAndroid =
-    /Android/i.test(ua) || navigator?.userAgentData?.platform === 'Android';
+    /Android/i.test(ua) ||
+    (typeof navigator !== 'undefined' && navigator.userAgentData?.platform === 'Android');
   const isTouch =
     typeof window !== 'undefined' &&
     typeof window.matchMedia === 'function' &&

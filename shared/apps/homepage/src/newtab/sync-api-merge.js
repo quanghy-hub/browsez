@@ -1,25 +1,147 @@
 import { SYNC_APP_ID } from './sync-api-endpoints.js';
 import { isGroupAlive, mergeDeletedMaps } from '../shared/sync-core/tombstone.js';
 
+const MAX_CLOCK_SKEW_MS = 24 * 60 * 60 * 1000;
+
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isSafeHttpUrl(value) {
+  // eslint-disable-next-line no-control-regex
+  if (typeof value !== 'string' || !value || /[\s\u0000-\u001F\u007F]/.test(value)) return false;
+  try {
+    const parsed = new URL(value);
+    return (
+      (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+      !parsed.username &&
+      !parsed.password &&
+      Boolean(parsed.hostname)
+    );
+  } catch {
+    return false;
+  }
+}
+
+function clampTimestamp(value, cap) {
+  return Number.isFinite(value) && value > cap ? cap : value;
+}
+
+function clampMapTimestamps(map, cap) {
+  const out = {};
+  Object.entries(map).forEach(([key, ts]) => {
+    out[key] = clampTimestamp(ts, cap);
+  });
+  return out;
+}
+
+function clampLinkTimestamps(link, cap) {
+  let out = link;
+  ['updatedAt', 'orderUpdatedAt'].forEach((field) => {
+    const value = link?.[field];
+    if (Number.isFinite(value) && value > cap) {
+      if (out === link) out = { ...link };
+      out[field] = cap;
+    }
+  });
+  return out;
+}
+
+function deterministicFallbackId(link) {
+  const raw = [
+    typeof link.parent === 'string' ? link.parent : '',
+    typeof link.url === 'string' ? link.url : '',
+    typeof link.title === 'string' ? link.title : '',
+    link.order != null ? String(link.order) : ''
+  ].join('\u001f');
+  let hash = 5381;
+  for (let i = 0; i < raw.length; i += 1) {
+    hash = ((hash << 5) + hash + raw.charCodeAt(i)) >>> 0;
+  }
+  return `idless-${hash.toString(36)}`;
+}
+
+function sanitizeMergeLinks(links) {
+  const list = Array.isArray(links) ? links : [];
+  const fallbackCounts = new Map();
+  const out = [];
+  list.forEach((link) => {
+    if (!isPlainObject(link) || !isSafeHttpUrl(link.url)) return;
+    if (typeof link._id === 'string' && link._id) {
+      out.push(link);
+      return;
+    }
+    if (link._id != null && link._id !== '' && typeof link._id !== 'object') {
+      // Preserve non-string scalar ids as-is (legacy data); only truly id-less
+      // links (absent/empty/object ids) get a deterministic fallback id.
+      if (typeof link._id === 'number' && Number.isFinite(link._id)) {
+        out.push({ ...link, _id: String(link._id) });
+        return;
+      }
+      if (typeof link._id === 'string') {
+        out.push(link);
+        return;
+      }
+    }
+    const baseId = deterministicFallbackId(link);
+    const occurrence = (fallbackCounts.get(baseId) || 0) + 1;
+    fallbackCounts.set(baseId, occurrence);
+    out.push({ ...link, _id: occurrence > 1 ? `${baseId}-${occurrence}` : baseId });
+  });
+  return out;
+}
+
+function settingsUpdatedAt(state) {
+  if (!isPlainObject(state)) return null;
+  const candidates = [
+    state.settingsUpdatedAt,
+    isPlainObject(state.settings) ? state.settings.settingsUpdatedAt : undefined,
+    state.profileUpdatedAt,
+    isPlainObject(state.profile) ? state.profile.settingsUpdatedAt : undefined
+  ];
+  if (isPlainObject(state.profiles) && typeof state.profileId === 'string') {
+    const entry = state.profiles[state.profileId];
+    if (isPlainObject(entry)) candidates.push(entry.settingsUpdatedAt, entry.updatedAt);
+  }
+  for (const candidate of candidates) {
+    if (Number.isFinite(candidate)) return candidate;
+  }
+  return null;
+}
+
+function safeMap(value) {
+  return isPlainObject(value) ? { ...value } : {};
+}
+
 export function buildExportData(state, baseRevision = null) {
+  const safeState = isPlainObject(state) ? state : {};
+  const groups = isPlainObject(safeState.groups) ? safeState.groups : {};
   return {
     version: 1,
     appId: SYNC_APP_ID,
-    profileId: state.profileId,
+    profileId: safeState.profileId,
     baseRevision,
-    links: state.links,
+    // Omit derived faviconUrl (browser-specific); each client rebuilds it from faviconSource.
+    // Drop non-http(s), credentialed, or malformed URLs instead of exporting them.
+    links: (Array.isArray(safeState.links) ? safeState.links : [])
+      .filter((link) => isPlainObject(link) && isSafeHttpUrl(link.url))
+      .map((link) => {
+        const rest = { ...link };
+        delete rest.faviconUrl;
+        return rest;
+      }),
     groups: {
-      list: state.groups.list,
-      orderUpdatedAt: state.groups.orderUpdatedAt || 0
+      list: Array.isArray(groups.list) ? [...groups.list] : [],
+      orderUpdatedAt: groups.orderUpdatedAt || 0
     },
     profile: {
-      pinned: state.groups.pinned,
-      selected: state.groups.selected,
-      settings: state.settings
+      pinned: groups.pinned,
+      selected: groups.selected,
+      settings: isPlainObject(safeState.settings) ? safeState.settings : {}
     },
-    deletedMap: state.deletedMap || {},
-    deletedGroupsMap: state.deletedGroupsMap || {},
-    groupsCreatedMap: state.groupsCreatedMap || {}
+    deletedMap: safeMap(safeState.deletedMap),
+    deletedGroupsMap: safeMap(safeState.deletedGroupsMap),
+    groupsCreatedMap: safeMap(safeState.groupsCreatedMap)
   };
 }
 
@@ -34,11 +156,22 @@ export function buildExportData(state, baseRevision = null) {
  *   copy on the other side was edited after the deletion.
  */
 export function mergeLocalAddsIntoRemote(remote, localState) {
-  const remoteLinks = Array.isArray(remote?.links) ? remote.links : [];
-  const localLinks = Array.isArray(localState?.links) ? localState.links : [];
-  const deletedMap = mergeDeletedMaps(remote?.deletedMap, localState?.deletedMap);
-  const deletedGroupsMap = mergeDeletedMaps(remote?.deletedGroupsMap, localState?.deletedGroupsMap);
-  const groupsCreatedMap = mergeDeletedMaps(remote?.groupsCreatedMap, localState?.groupsCreatedMap);
+  const now = Date.now();
+  const cap = now + MAX_CLOCK_SKEW_MS;
+  const remoteLinks = sanitizeMergeLinks(remote?.links);
+  const localLinks = sanitizeMergeLinks(localState?.links);
+  const deletedMap = clampMapTimestamps(
+    mergeDeletedMaps(remote?.deletedMap, localState?.deletedMap),
+    cap
+  );
+  const deletedGroupsMap = clampMapTimestamps(
+    mergeDeletedMaps(remote?.deletedGroupsMap, localState?.deletedGroupsMap),
+    cap
+  );
+  const groupsCreatedMap = clampMapTimestamps(
+    mergeDeletedMaps(remote?.groupsCreatedMap, localState?.groupsCreatedMap),
+    cap
+  );
 
   const isDeleted = (link) => {
     const ts = deletedMap[link?._id];
@@ -70,16 +203,19 @@ export function mergeLocalAddsIntoRemote(remote, localState) {
       other.parent === winner.parent &&
       (other.orderUpdatedAt || 0) > (winner.orderUpdatedAt || 0);
     mergedLinks.push(
-      takeOtherOrder
-        ? { ...winner, order: other.order, orderUpdatedAt: other.orderUpdatedAt }
-        : winner
+      clampLinkTimestamps(
+        takeOtherOrder
+          ? { ...winner, order: other.order, orderUpdatedAt: other.orderUpdatedAt }
+          : winner,
+        cap
+      )
     );
     mergedIds.add(id);
   }
 
   localById.forEach((link, id) => {
     if (!mergedIds.has(id)) {
-      mergedLinks.push(link);
+      mergedLinks.push(clampLinkTimestamps(link, cap));
       mergedIds.add(id);
     }
   });
@@ -119,7 +255,6 @@ export function mergeLocalAddsIntoRemote(remote, localState) {
   // in one would be invisible and impossible to remove: re-home it to the first live group
   // with a fresh `updatedAt` so the move survives the next merge, or drop it if none is left.
   const liveGroups = new Set(mergedGroups);
-  const now = Date.now();
   const groupMaxOrder = new Map();
   mergedLinks.forEach((link) => {
     const parent = typeof link?.parent === 'string' ? link.parent : '';
@@ -128,7 +263,7 @@ export function mergeLocalAddsIntoRemote(remote, localState) {
     groupMaxOrder.set(parent, Math.max(groupMaxOrder.get(parent) || 0, nextOrder));
   });
   const homeGroup = mergedGroups[0];
-  const orderUpdatedAt = Math.max(localOrderAt, remoteOrderAt);
+  const orderUpdatedAt = clampTimestamp(Math.max(localOrderAt, remoteOrderAt), cap);
   const liveLinks = [];
   mergedLinks.forEach((link) => {
     const parent = typeof link?.parent === 'string' ? link.parent : '';
@@ -143,16 +278,17 @@ export function mergeLocalAddsIntoRemote(remote, localState) {
       ...link,
       parent: homeGroup,
       order,
-      orderUpdatedAt: Math.max(link?.orderUpdatedAt || 0, now),
-      updatedAt: Math.max(link?.updatedAt || 0, now)
+      orderUpdatedAt: clampTimestamp(Math.max(link?.orderUpdatedAt || 0, now), cap),
+      updatedAt: clampTimestamp(Math.max(link?.updatedAt || 0, now), cap)
     });
   });
 
-  return {
-    ...localState,
+  const localBase = isPlainObject(localState) ? localState : {};
+  const result = {
+    ...localBase,
     links: liveLinks,
     groups: {
-      ...(localState?.groups || {}),
+      ...(isPlainObject(localBase.groups) ? localBase.groups : {}),
       list: mergedGroups,
       orderUpdatedAt
     },
@@ -160,6 +296,30 @@ export function mergeLocalAddsIntoRemote(remote, localState) {
     deletedGroupsMap,
     groupsCreatedMap
   };
+
+  // Settings/profile LWW: remote only overrides local when its settings clock
+  // is strictly newer. When either side has no clock, fall back to the prior
+  // behaviour (local wins) unless only the remote side carries a clock.
+  const localSettingsAt = settingsUpdatedAt(localState);
+  const remoteSettingsAt = settingsUpdatedAt(remote);
+  const remoteSettingsWin =
+    remoteSettingsAt !== null && (localSettingsAt === null || remoteSettingsAt > localSettingsAt);
+  if (remoteSettingsWin && isPlainObject(remote)) {
+    if ('settings' in remote) result.settings = remote.settings;
+    if (isPlainObject(remote.profiles)) result.profiles = remote.profiles;
+    if (remote.settingsUpdatedAt !== undefined) {
+      result.settingsUpdatedAt = remote.settingsUpdatedAt;
+    }
+    if (remote.profileUpdatedAt !== undefined) {
+      result.profileUpdatedAt = remote.profileUpdatedAt;
+    }
+    if (isPlainObject(remote.groups)) {
+      if ('pinned' in remote.groups) result.groups.pinned = remote.groups.pinned;
+      if ('selected' in remote.groups) result.groups.selected = remote.groups.selected;
+    }
+  }
+
+  return result;
 }
 
 /**
@@ -174,24 +334,26 @@ export function mergeLocalAddsIntoRemote(remote, localState) {
  * @param {{ local?: any, cloud?: any, now?: number }} [options]
  */
 export function buildRestoredState(snapshot, { local = {}, cloud = {}, now = Date.now() } = {}) {
+  const effectiveNow = Number.isFinite(now) ? now : Date.now();
   const source = snapshot && typeof snapshot === 'object' ? snapshot : {};
+  const safeLocal = isPlainObject(local) ? local : {};
+  const safeCloud = isPlainObject(cloud) ? cloud : {};
   const links = (Array.isArray(source.links) ? source.links : [])
     .filter(
       (link) =>
-        link &&
-        typeof link === 'object' &&
-        link._id &&
-        typeof link.url === 'string' &&
-        /^https?:\/\//i.test(link.url)
+        isPlainObject(link) &&
+        ((typeof link._id === 'string' && link._id) ||
+          (typeof link._id === 'number' && Number.isFinite(link._id))) &&
+        isSafeHttpUrl(link.url)
     )
-    .map((link) => ({ ...link, updatedAt: now, orderUpdatedAt: now }));
+    .map((link) => ({ ...link, updatedAt: effectiveNow, orderUpdatedAt: effectiveNow }));
   const keptIds = new Set(links.map((link) => link._id));
 
-  const deletedMap = mergeDeletedMaps(source.deletedMap, local.deletedMap, cloud.deletedMap);
+  const deletedMap = mergeDeletedMaps(source.deletedMap, safeLocal.deletedMap, safeCloud.deletedMap);
   keptIds.forEach((id) => delete deletedMap[id]);
-  [local.links, cloud.links].forEach((list) => {
+  [safeLocal.links, safeCloud.links].forEach((list) => {
     (Array.isArray(list) ? list : []).forEach((link) => {
-      if (link?._id && !keptIds.has(link._id)) deletedMap[link._id] = now;
+      if (link?._id && !keptIds.has(link._id)) deletedMap[link._id] = effectiveNow;
     });
   });
 
@@ -207,29 +369,32 @@ export function buildRestoredState(snapshot, { local = {}, cloud = {}, now = Dat
 
   const deletedGroupsMap = mergeDeletedMaps(
     source.deletedGroupsMap,
-    local.deletedGroupsMap,
-    cloud.deletedGroupsMap
+    safeLocal.deletedGroupsMap,
+    safeCloud.deletedGroupsMap
   );
   const groupsCreatedMap = mergeDeletedMaps(
     source.groupsCreatedMap,
-    local.groupsCreatedMap,
-    cloud.groupsCreatedMap
+    safeLocal.groupsCreatedMap,
+    safeCloud.groupsCreatedMap
   );
   keptGroups.forEach((name) => {
-    groupsCreatedMap[name] = Math.max(now, (deletedGroupsMap[name] || 0) + 1);
+    groupsCreatedMap[name] = Math.max(effectiveNow, (deletedGroupsMap[name] || 0) + 1);
   });
-  [local.groups?.list, cloud.groups?.list].forEach((list) => {
+  [safeLocal.groups?.list, safeCloud.groups?.list].forEach((list) => {
     (Array.isArray(list) ? list : []).forEach((name) => {
       if (typeof name === 'string' && name && !keptGroups.has(name)) {
-        deletedGroupsMap[name] = Math.max(now, (groupsCreatedMap[name] || 0) + 1);
+        deletedGroupsMap[name] = Math.max(effectiveNow, (groupsCreatedMap[name] || 0) + 1);
       }
     });
   });
 
   return {
     links,
-    groups: { list: groupList, orderUpdatedAt: now },
-    profiles: source.profiles && typeof source.profiles === 'object' ? source.profiles : {},
+    groups: { list: groupList, orderUpdatedAt: effectiveNow },
+    profiles:
+      source.profiles && typeof source.profiles === 'object' && !Array.isArray(source.profiles)
+        ? source.profiles
+        : {},
     deletedMap,
     deletedGroupsMap,
     groupsCreatedMap

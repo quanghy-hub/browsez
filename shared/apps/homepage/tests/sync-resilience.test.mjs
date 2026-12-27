@@ -390,12 +390,24 @@ test('bootstrapCloud keeps the newer local revision when the cloud is behind', a
 
 test('edits landing mid-push keep the pending flag so nothing is lost', async (t) => {
   const { setCalls } = mockChromeStorage(t, { syncPending: true });
-  let resolvePut;
+  let resolveFirstPut;
+  let putCount = 0;
   const calls = mockSyncFetch(t, REMOTE_STATE, {
-    interceptPut: () =>
-      new Promise((resolve) => {
-        resolvePut = resolve;
-      })
+    interceptPut: () => {
+      putCount += 1;
+      if (putCount === 1) {
+        return new Promise((resolve) => {
+          resolveFirstPut = resolve;
+        });
+      }
+      // Second PUT (flushing the mid-push edit) fails so it remains unconfirmed.
+      return Promise.resolve({
+        ok: false,
+        status: 503,
+        statusText: 'Service Unavailable',
+        json: async () => ({ error: 'offline' })
+      });
+    }
   });
 
   const dom = {
@@ -408,19 +420,19 @@ test('edits landing mid-push keep the pending flag so nothing is lost', async (t
   assert.equal(await controller.loadSavedPending(), true);
   const bootPromise = controller.bootstrapCloud({ force: true });
 
-  while (!resolvePut) await new Promise((resolve) => setTimeout(resolve, 5));
+  while (!resolveFirstPut) await new Promise((resolve) => setTimeout(resolve, 5));
   // Simulates an edit whose saveData fires onScheduleSync while pushing.
   controller.scheduleAutoSync();
-  resolvePut({
+  resolveFirstPut({
     ok: true,
     status: 200,
     json: async () => ({ ...REMOTE_STATE, revision: REMOTE_STATE.revision + 1 })
   });
 
-  assert.equal(await bootPromise, true);
-  assert.ok(calls.some((call) => call.method === 'PUT'));
+  assert.equal(await bootPromise, false, 'bootstrap fails closed when follow-up PUT fails');
+  assert.ok(calls.filter((call) => call.method === 'PUT').length >= 2, 'mid-push edit triggers follow-up PUT');
   assert.equal(
-    setCalls.filter((entry) => 'syncPending' in entry).length,
+    setCalls.filter((entry) => entry.syncPending === false).length,
     0,
     'pending flag must stay set until the newer edit is confirmed pushed'
   );

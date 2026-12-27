@@ -25,14 +25,16 @@ def _find_host_dir(start):
 HOST_DIR = _find_host_dir(ROOT_DIR)
 sys.path.insert(0, HOST_DIR)
 
+import cli_status
 import cookie_jar
 import download_dispatcher
 import download_options
 import firefox_cookies
 import helium_cookies
+import job_manager
+import job_runner
 import mpv_player
 import runtime
-import terminal_commands
 import url_tools
 import video_info
 import yt_dlp_host
@@ -91,15 +93,6 @@ class InputValidationTests(unittest.TestCase):
 
     def test_sanitizes_file_names(self):
         self.assertEqual(download_options.sanitize_filename('  bad/name: "video".mp4  '), 'bad name video .mp4')
-
-    def test_shell_command_quotes_untrusted_values(self):
-        command = terminal_commands.build_shell_command(
-            "/opt/homebrew/bin/yt-dlp",
-            ["https://example.com/watch?v=1; touch /tmp/reel-test"],
-            "/tmp/My Downloads",
-        )
-        self.assertIn("cd '/tmp/My Downloads'", command)
-        self.assertIn("'https://example.com/watch?v=1; touch /tmp/reel-test'", command)
 
 
 class MpvPlayerTests(unittest.TestCase):
@@ -222,86 +215,6 @@ class FirefoxCookiesTests(unittest.TestCase):
             self.assertIsNone(firefox_cookies.read_cookie_lines())
 
 
-class TerminalCommandsTests(unittest.TestCase):
-    def setUp(self):
-        # Never write job scripts into the real ~/.cache/reel during tests.
-        self._jobs = tempfile.TemporaryDirectory()
-        patcher = mock.patch.object(terminal_commands.runtime, "JOBS_DIR", self._jobs.name)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        self.addCleanup(self._jobs.cleanup)
-
-    def test_applescript_string_escaping(self):
-        raw = 'echo "hello \\ world"\nnext_line'
-        escaped = terminal_commands.applescript_string(raw)
-        self.assertNotIn("\n", escaped)
-        self.assertIn('\\"', escaped)
-        self.assertIn('\\\\', escaped)
-
-    def test_open_terminal_command_success(self):
-        fake_res = mock.Mock(returncode=0)
-        with mock.patch.object(terminal_commands.subprocess, "run", return_value=fake_res):
-            res = terminal_commands.open_terminal_command("echo hello")
-            self.assertEqual(res, {"status": "success"})
-
-    def test_open_terminal_command_error(self):
-        fake_res = mock.Mock(returncode=1, stderr="Permission denied", stdout="")
-        with mock.patch.object(terminal_commands.subprocess, "run", return_value=fake_res):
-            res = terminal_commands.open_terminal_command("invalid command")
-            self.assertEqual(res["status"], "error")
-            self.assertIn("Permission denied", res["message"])
-
-    def test_open_terminal_command_runs_private_script_not_typed_text(self):
-        with tempfile.TemporaryDirectory() as jobs_dir, \
-                mock.patch.object(terminal_commands.runtime, "JOBS_DIR", jobs_dir), \
-                mock.patch.object(terminal_commands.subprocess, "run", return_value=mock.Mock(returncode=0)) as run:
-            untrusted = "name\x03\x15; touch /tmp/pwned"
-            res = terminal_commands.open_terminal_command(f"echo {untrusted}", "yt-dlp")
-            self.assertEqual(res, {"status": "success"})
-            applescript = run.call_args[0][0][2]
-            self.assertNotIn("touch", applescript)
-            self.assertNotIn("\x03", applescript)
-            scripts = [name for name in os.listdir(jobs_dir) if name.endswith(".sh")]
-            self.assertEqual(len(scripts), 1)
-            self.assertTrue(scripts[0].startswith("job-yt-dlp-"))
-            script_path = os.path.join(jobs_dir, scripts[0])
-            self.assertIn(script_path, applescript)
-            self.assertEqual(stat.S_IMODE(os.stat(script_path).st_mode), 0o600)
-            with open(script_path, encoding="utf-8") as file:
-                body = file.read()
-            self.assertIn("echo $$ >", body)
-            self.assertIn(untrusted, body)
-
-    def test_open_terminal_command_removes_script_on_failure(self):
-        fake_res = mock.Mock(returncode=1, stderr="denied", stdout="")
-        with tempfile.TemporaryDirectory() as jobs_dir, \
-                mock.patch.object(terminal_commands.runtime, "JOBS_DIR", jobs_dir), \
-                mock.patch.object(terminal_commands.subprocess, "run", return_value=fake_res):
-            terminal_commands.open_terminal_command("echo hi", "aria2c")
-            self.assertEqual([n for n in os.listdir(jobs_dir) if n.endswith(".sh")], [])
-
-    def test_stop_download_processes_only_kills_tracked_jobs(self):
-        with tempfile.TemporaryDirectory() as jobs_dir, \
-                mock.patch.object(terminal_commands.runtime, "JOBS_DIR", jobs_dir):
-            for name, pid in (("job-yt-dlp-aaa.pid", 4242), ("job-aria2c-bbb.pid", 4343), ("junk.pid", 1)):
-                with open(os.path.join(jobs_dir, name), "w", encoding="utf-8") as file:
-                    file.write(str(pid))
-
-            def fake_is_job(pid, _jobs_dir):
-                return pid == 4242
-
-            with mock.patch.object(terminal_commands, "is_reel_job", side_effect=fake_is_job), \
-                    mock.patch.object(terminal_commands.os, "getpgid", return_value=4242), \
-                    mock.patch.object(terminal_commands.os, "killpg") as killpg, \
-                    mock.patch.object(terminal_commands.subprocess, "run") as run:
-                stopped = terminal_commands.stop_download_processes()
-
-            self.assertEqual(stopped, ["yt-dlp"])
-            killpg.assert_called_once_with(4242, terminal_commands.signal.SIGTERM)
-            run.assert_not_called()  # no pkill -f by name any more
-            self.assertFalse(os.path.exists(os.path.join(jobs_dir, "job-aria2c-bbb.pid")))
-
-
 class PrivateStateTests(unittest.TestCase):
     def test_cookie_files_are_outside_extension_tree(self):
         cookie_dir = os.path.realpath(cookie_jar.COOKIE_DIR)
@@ -398,25 +311,15 @@ class PrivateStateTests(unittest.TestCase):
                 cookie_jar.cleanup_cookie_files()
             self.assertEqual(os.listdir(cookie_dir), ["cookies-fresh.txt"])
 
-    def test_job_script_removes_its_cookie_file_when_it_ends(self):
-        with tempfile.TemporaryDirectory() as base:
-            cookie = os.path.join(base, "it's $(x).txt")
-            with open(cookie, "w", encoding="utf-8") as file:
-                file.write("c")
-            pid_file = os.path.join(base, "job.pid")
-            script = os.path.join(base, "job.sh")
-            with open(script, "w", encoding="utf-8") as file:
-                file.write(terminal_commands.build_job_script("exit 3", pid_file, [cookie]))
-            self.assertEqual(subprocess.run(["/bin/bash", script]).returncode, 3)
-            self.assertFalse(os.path.exists(cookie))
-            self.assertFalse(os.path.exists(pid_file))
-
     def test_requests_only_get_cookies_their_tool_reads(self):
         urls = yt_dlp_host.cookie_urls
         page = {"page_url": "https://www.facebook.com/watch"}
-        self.assertEqual(urls(page, "download", "aria2c", "https://cdn.example/v.mp4", ""), [])
-        self.assertEqual(urls({}, "download", "subliminal", "/tmp/movie.mkv", ""), [])
-        self.assertEqual(urls({}, "download", "spotdl", "artist song", ""), yt_dlp_host.SPOTDL_COOKIE_URLS)
+        self.assertEqual(urls(page, "download", "gopeed", "https://cdn.example/v.mp4", ""), [])
+        self.assertEqual(urls(page, "download", "n-m3u8dl-re", "https://cdn.example/m.m3u8", ""), [])
+        self.assertEqual(
+            urls({"page_url": "https://gofile.io/d/abc"}, "download", "cyberdrop-dl", "https://gofile.io/d/abc", ""),
+            ["https://gofile.io/d/abc", "https://gofile.io/d/abc"],
+        )
         self.assertEqual(
             urls(page, "get_formats", "ytdlp", "https://www.facebook.com/reel/1", "https://video.fbcdn.net/v.mp4"),
             ["https://www.facebook.com/reel/1", "https://video.fbcdn.net/v.mp4", "https://www.facebook.com/watch"],
@@ -424,10 +327,11 @@ class PrivateStateTests(unittest.TestCase):
 
     def test_a_download_that_never_starts_removes_its_cookie_file(self):
         with tempfile.TemporaryDirectory() as base:
-            cookie = os.path.join(base, "c.txt")
+            cookie = os.path.join(base, "cookies-test.txt")
             with open(cookie, "w", encoding="utf-8") as file:
                 file.write("c")
-            with mock.patch.object(download_dispatcher, "resolve_executable", return_value=""), \
+            with mock.patch.object(cookie_jar, "COOKIE_DIR", base), \
+                    mock.patch.object(download_dispatcher, "resolve_executable", return_value=""), \
                     mock.patch.object(download_options, "SAVE_DIRS", {"Downloads": base}):
                 result = download_dispatcher.run_download({}, "https://example.com/v", "ytdlp", cookie)
             self.assertEqual(result["status"], "error")
@@ -473,13 +377,277 @@ class DownloadRequestTests(unittest.TestCase):
         args = download_dispatcher.build_ytdlp_args(request, "%(title)s.%(ext)s")
         self.assertEqual(args[args.index("--cookies") + 1], "/tmp/job-cookies.txt")
 
-    def test_non_url_sources_are_validated(self):
-        self.assertIn("status", yt_dlp_host.normalize_source("--exec=x", "download", "spotdl"))
-        self.assertEqual(yt_dlp_host.normalize_source("artist song", "download", "spotdl"), "artist song")
-        self.assertIn("status", yt_dlp_host.normalize_source("-rf /", "download", "subliminal"))
-        self.assertIn("status", yt_dlp_host.normalize_source("/no/such/path", "download", "subliminal"))
+    def test_gopeed_and_removed_downloader_sources(self):
+        magnet = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=test"
+        self.assertEqual(yt_dlp_host.normalize_source(magnet, "download", "gopeed"), magnet)
+        self.assertEqual(
+            yt_dlp_host.normalize_source("https://example.com/file.zip", "download", "gopeed"),
+            "https://example.com/file.zip",
+        )
+        self.assertIn("status", yt_dlp_host.normalize_source("file:///tmp/x", "download", "gopeed"))
+        self.assertIn("status", yt_dlp_host.normalize_source("--exec=x", "download", "gopeed"))
+        self.assertIn("status", yt_dlp_host.normalize_source(magnet + "\n", "download", "gopeed"))
+        self.assertEqual(yt_dlp_host.normalize_downloader("spotdl"), "ytdlp")
+        self.assertEqual(yt_dlp_host.normalize_downloader("subliminal"), "ytdlp")
+        self.assertEqual(yt_dlp_host.normalize_downloader("aria2c"), "ytdlp")
+        self.assertEqual(yt_dlp_host.normalize_downloader("cyberdrop-dl"), "cyberdrop-dl")
+        self.assertEqual(yt_dlp_host.normalize_downloader("gopeed"), "gopeed")
+        self.assertEqual(yt_dlp_host.normalize_downloader("n-m3u8dl-re"), "n-m3u8dl-re")
+
+    def test_cyberdropdl_and_gopeed_dispatch_end_options_before_url(self):
         with tempfile.TemporaryDirectory() as base:
-            self.assertEqual(yt_dlp_host.normalize_source(base, "download", "subliminal"), os.path.realpath(base))
+            captured = []
+
+            def fake_start(spec, **_kwargs):
+                captured.append(spec)
+                return {"status": "success", "job_id": "job-test-1234", "job": {"job_id": "job-test-1234"}}
+
+            with mock.patch.object(download_options, "SAVE_DIRS", {"Downloads": base}), \
+                    mock.patch.object(download_dispatcher, "resolve_executable", return_value="/bin/tool"), \
+                    mock.patch.object(job_manager, "start_background_job", side_effect=fake_start):
+                res_cd = download_dispatcher.run_download(
+                    {"save_dir": "Downloads"}, "https://gofile.io/d/abc", "cyberdrop-dl", "/tmp/c.txt"
+                )
+                res_gp = download_dispatcher.run_download(
+                    {"save_dir": "Downloads", "thread_count": 12}, "https://example.com/a.zip", "gopeed", ""
+                )
+            self.assertEqual(res_cd["status"], "success")
+            self.assertEqual(res_gp["status"], "success")
+            cd_args = captured[0]["engines"][0]["args"]
+            self.assertEqual(cd_args[0], "download")
+            self.assertEqual(cd_args[cd_args.index("--download-folder") + 1], base)
+            self.assertEqual(cd_args[cd_args.index("--ui") + 1], "disabled")
+            self.assertEqual(cd_args[cd_args.index("--cookies") + 1], "/tmp/c.txt")
+            self.assertEqual(cd_args[-2:], ["--", "https://gofile.io/d/abc"])
+            self.assertEqual(captured[0]["engines"][1]["engine"], "ytdlp")
+            gp_args = captured[1]["engines"][0]["args"]
+            self.assertEqual(gp_args, ["-D", base, "-C", "12", "--", "https://example.com/a.zip"])
+            self.assertIn("cyberdrop-dl", [e["engine"] for e in captured[1]["engines"]])
+
+    def test_nm3u8dl_falls_back_to_ytdlp_when_missing(self):
+        with tempfile.TemporaryDirectory() as base:
+            def fake_resolve(path):
+                return "" if "N_m3u8DL-RE" in path else "/opt/homebrew/bin/yt-dlp"
+
+            with mock.patch.object(download_options, "SAVE_DIRS", {"Downloads": base}), \
+                    mock.patch.object(download_dispatcher, "resolve_executable", side_effect=fake_resolve):
+                request = download_dispatcher.build_download_request(
+                    {"save_dir": "Downloads"}, "https://cdn.example/master.m3u8", "n-m3u8dl-re"
+                )
+                request["cookie_file"] = ""
+                candidates = download_dispatcher.build_engine_candidates(request)
+            self.assertEqual(candidates[0]["engine"], "ytdlp")
+
+    def test_job_id_rejects_traversal(self):
+        self.assertEqual(job_manager.validate_job_id("job-ytdlp-abc123"), "job-ytdlp-abc123")
+        for bad in ("../secret", "job-../x", "job-a/b", "", "notajob"):
+            with self.subTest(bad=bad):
+                self.assertEqual(job_manager.validate_job_id(bad), "")
+
+    def test_job_runner_progress_parsing(self):
+        parsed = job_runner.parse_progress("[download]  45.2% of ~120.50MiB at    5.23MiB/s ETA 00:12")
+        self.assertEqual(parsed, {"progress": 45.2, "size": "120.50MiB", "speed": "5.23MiB/s", "eta": "00:12"})
+        generic = job_runner.parse_progress("\x1b[32mDownloading 78.5% 4.1 MB/s ETA: 01:05\x1b[0m")
+        self.assertEqual(generic, {"progress": 78.5, "size": "", "speed": "4.1MB/s", "eta": "01:05"})
+        self.assertEqual(
+            job_runner.parse_destination_title(
+                '[Merger] Merging formats into "/Users/u/Downloads/Cool Video [abc12345].mp4"'
+            ),
+            "Cool Video",
+        )
+        self.assertEqual(
+            job_runner.parse_destination_title("[download] Destination: /tmp/Clip [id1234].f137.mp4"),
+            "Clip",
+        )
+        self.assertIsNone(job_runner.parse_progress("just a normal log line"))
+
+    def test_ytdlp_uses_stable_template_and_continue_for_resume(self):
+        with tempfile.TemporaryDirectory() as base, \
+                mock.patch.object(download_options, "SAVE_DIRS", {"Downloads": base}):
+            req = download_dispatcher.build_download_request(
+                {"save_dir": "Downloads"}, "https://www.youtube.com/watch?v=abc", "ytdlp"
+            )
+            self.assertNotIn("%(epoch)s", req["output_template"])
+            self.assertEqual(req["output_template"], "%(title).160B [%(id)s].%(ext)s")
+            args = download_dispatcher.build_ytdlp_args(req, req["output_template"])
+            self.assertIn("--continue", args)
+
+            # A resumed job preserves its exact saved output_template.
+            resumed = download_dispatcher.build_download_request(
+                {"save_dir": "Downloads", "output_template": "My Video [abc].%(ext)s"},
+                "https://www.youtube.com/watch?v=abc",
+                "ytdlp",
+            )
+            self.assertEqual(resumed["output_template"], "My Video [abc].%(ext)s")
+
+            # Hostile template paths are rejected.
+            bad = download_dispatcher.build_download_request(
+                {"save_dir": "Downloads", "output_template": "../evil.%(ext)s"},
+                "https://www.youtube.com/watch?v=abc",
+                "ytdlp",
+            )
+            self.assertEqual(bad["output_template"], "%(title).160B [%(id)s].%(ext)s")
+
+    def test_stop_job_marks_paused_and_keeps_progress(self):
+        with tempfile.TemporaryDirectory() as base, \
+                mock.patch.object(job_manager.runtime, "JOBS_DIR", base), \
+                mock.patch.object(job_manager, "is_pid_alive", return_value=False), \
+                mock.patch.object(job_manager, "is_job_runner_pid", return_value=False):
+            job_id = "job-ytdlp-pause01"
+            job_manager.write_job_state(job_id, {
+                "job_id": job_id,
+                "url": "https://www.youtube.com/watch?v=abc",
+                "status": "running",
+                "engine": "ytdlp",
+                "progress": 64.5,
+                "size": "50.00MiB",
+                "output_template": "%(title).160B [%(id)s].%(ext)s",
+                "created_at": 1.0,
+            })
+            res = job_manager.stop_job(job_id, pause=True)
+            self.assertEqual(res["status"], "success")
+            self.assertEqual(res["job"]["status"], "paused")
+            self.assertEqual(res["job"]["progress"], 64.5)
+            self.assertEqual(res["job"]["size"], "50.00MiB")
+
+    def test_switching_job_starts_a_new_run_and_stale_runner_cannot_overwrite_state(self):
+        with tempfile.TemporaryDirectory() as base, \
+                mock.patch.object(job_manager.runtime, "JOBS_DIR", base):
+            job_id = "job-ytdlp-race01"
+            job_manager.write_job_state(job_id, {
+                "job_id": job_id,
+                "url": "https://example.com/v",
+                "status": "running",
+                "engine": "ytdlp",
+                "attempts": [],
+                "created_at": 1.0,
+                "run_id": "old-run",
+            })
+            spec = {
+                "url": "https://example.com/v",
+                "page_url": "",
+                "title": "Demo",
+                "requested_engine": "ytdlp",
+                "engines": [{"engine": "ytdlp", "binary": "/bin/echo", "args": []}],
+                "save_dir": base,
+                "save_dir_label": "Downloads",
+                "format_val": "best",
+                "output_template": "",
+                "item_limit": 0,
+                "thread_count": 4,
+                "cookie_file": "",
+            }
+            fake_proc = mock.Mock(pid=4321)
+            with mock.patch.object(job_manager.subprocess, "Popen", return_value=fake_proc) as popen:
+                res = job_manager.start_background_job(spec, existing_job_id=job_id, reset_progress=True)
+            self.assertEqual(res["status"], "success")
+            state = job_manager.read_job_state(job_id)
+            self.assertTrue(state["run_id"])
+            self.assertNotEqual(state["run_id"], "old-run")
+            self.assertEqual(popen.call_args[0][0][-1], state["run_id"])
+
+            # The old runner finishing late must not write its paused/final state.
+            stale = dict(state, run_id="old-run", status="paused", attempts=[{"engine": "ytdlp", "code": 1}])
+            self.assertFalse(job_runner._save_state(job_id, stale))
+            current = job_manager.read_job_state(job_id)
+            self.assertEqual(current["run_id"], state["run_id"])
+            self.assertEqual(current["status"], "running")
+            self.assertEqual(current["attempts"], [])
+
+            # ...and its stop poll notices the newer run owns the job.
+            job_runner._STATE["run_id"] = "old-run"
+            job_runner._STATE["stop_requested"] = False
+            self.assertTrue(job_runner._is_stop_requested(job_id))
+
+    def test_stale_runner_exits_without_touching_newer_state_or_spec(self):
+        with tempfile.TemporaryDirectory() as base, \
+                mock.patch.object(job_manager.runtime, "JOBS_DIR", base):
+            job_id = "job-ytdlp-race02"
+            _, spec_path, _ = job_manager.job_paths(job_id)
+            new_spec = {
+                "run_id": "new-run",
+                "url": "https://example.com/v",
+                "cookie_file": "",
+                "engines": [{"engine": "ytdlp", "binary": "/bin/echo", "args": []}],
+            }
+            runtime.write_private_file(spec_path, json.dumps(new_spec))
+            job_manager.write_job_state(job_id, {
+                "job_id": job_id,
+                "url": "https://example.com/v",
+                "status": "running",
+                "engine": "ytdlp",
+                "run_id": "new-run",
+                "attempts": [],
+                "created_at": 1.0,
+            })
+
+            # An old runner launched with the previous run id sees the newer spec
+            # and exits without deleting it or touching the state.
+            self.assertEqual(job_runner.run_job(job_id, "old-run"), 1)
+            self.assertTrue(os.path.exists(spec_path))
+            state = job_manager.read_job_state(job_id)
+            self.assertEqual(state["run_id"], "new-run")
+            self.assertEqual(state["status"], "running")
+            self.assertEqual(state["attempts"], [])
+
+            # Even without an argv run id, a stale spec never overwrites a newer state.
+            runtime.write_private_file(spec_path, json.dumps(dict(new_spec, run_id="old-run")))
+            self.assertEqual(job_runner.run_job(job_id), 1)
+            state = job_manager.read_job_state(job_id)
+            self.assertEqual(state["run_id"], "new-run")
+            self.assertEqual(state["status"], "running")
+            self.assertEqual(state["attempts"], [])
+
+    def test_job_runner_executes_fallback_and_cleans_cookie(self):
+        with tempfile.TemporaryDirectory() as base, \
+                mock.patch.object(job_manager.runtime, "JOBS_DIR", base), \
+                mock.patch.object(cookie_jar, "COOKIE_DIR", base):
+            cookie = os.path.join(base, "cookies-fallback.txt")
+            with open(cookie, "w", encoding="utf-8") as file:
+                file.write("secret-cookie")
+            job_id = "job-test-fallback01"
+            _, spec_path, log_path = job_manager.job_paths(job_id)
+            spec = {
+                "url": "https://example.com/item",
+                "title": "Demo",
+                "requested_engine": "ytdlp",
+                "save_dir": base,
+                "save_dir_label": "Downloads",
+                "format_val": "best",
+                "item_limit": 0,
+                "thread_count": 4,
+                "cookie_file": cookie,
+                "engines": [
+                    {"engine": "ytdlp", "binary": "/usr/bin/false", "args": []},
+                    {"engine": "gallery-dl", "binary": "/bin/echo", "args": ["[download]  100.0% at 2MiB/s ETA 00:00"]},
+                ],
+            }
+            runtime.write_private_file(spec_path, json.dumps(spec))
+            job_manager.write_job_state(job_id, {
+                "job_id": job_id,
+                "url": spec["url"],
+                "status": "running",
+                "engine": "ytdlp",
+                "attempts": [],
+                "created_at": 1.0,
+            })
+            exit_code = job_runner.run_job(job_id)
+            self.assertEqual(exit_code, 0)
+            self.assertFalse(os.path.exists(cookie))
+            self.assertFalse(os.path.exists(spec_path))
+            state = job_manager.read_job_state(job_id)
+            self.assertEqual(state["status"], "done")
+            self.assertTrue(state["fallback_used"])
+            self.assertEqual(state["engine"], "gallery-dl")
+            self.assertEqual(state["attempts"], [{"engine": "ytdlp", "code": 1}, {"engine": "gallery-dl", "code": 0}])
+            self.assertIn("Completed via gallery-dl", job_manager.read_log_tail(log_path))
+
+    def test_cli_status_normalizes_gopeed_help_output(self):
+        fake = mock.Mock(returncode=0, stdout="", stderr="Usage of gopeed:\n  -C int\n")
+        with mock.patch.object(cli_status.subprocess, "run", return_value=fake):
+            info = cli_status.run_version_check("/opt/homebrew/bin/gopeed", ["-h"])
+        self.assertTrue(info["available"])
+        self.assertEqual(info["version"], "CLI ready")
 
 
 class VideoInfoTests(unittest.TestCase):
@@ -500,6 +668,47 @@ class VideoInfoTests(unittest.TestCase):
             res = video_info.get_video_info("https://example.com/v")
         self.assertEqual(res["status"], "error")
         self.assertIn("timed out", res["message"])
+
+    def test_build_resolutions_defaults_to_best_when_no_heights(self):
+        resolutions = video_info.build_resolutions([{"format_id": "0", "ext": "mp4"}])
+        self.assertEqual(resolutions[0], {"label": "Best Quality (Default)", "value": "best"})
+        self.assertEqual(resolutions[-1], {"label": "Audio MP3", "value": "audio_mp3"})
+
+    def test_manual_engine_pin_disables_fallback_to_ytdlp(self):
+        with tempfile.TemporaryDirectory() as base, \
+                mock.patch.object(download_options, "SAVE_DIRS", {"Downloads": base}), \
+                mock.patch.object(download_dispatcher, "resolve_executable", return_value="/bin/tool"):
+            req = download_dispatcher.build_download_request(
+                {"save_dir": "Downloads", "auto_fallback": 0},
+                "https://gofile.io/d/abc",
+                "cyberdrop-dl",
+            )
+            req["cookie_file"] = ""
+            candidates = download_dispatcher.build_engine_candidates(req)
+            self.assertEqual([c["engine"] for c in candidates], ["cyberdrop-dl"])
+
+    def test_cyberdrop_silent_failure_detection(self):
+        bad_tail = "INFO Downloaded: 0 files\nINFO Failed: 1 files\nINFO HLS Seg Error: 1"
+        ok_tail = "INFO Downloaded: 3 files\nINFO Failed: 0 files"
+        self.assertTrue(job_runner.did_cyberdrop_fail_silently("cyberdrop-dl", bad_tail))
+        self.assertFalse(job_runner.did_cyberdrop_fail_silently("cyberdrop-dl", ok_tail))
+        self.assertFalse(job_runner.did_cyberdrop_fail_silently("ytdlp", bad_tail))
+
+    def test_nm3u8dl_uses_private_tmp_dir_and_referer(self):
+        with tempfile.TemporaryDirectory() as base, \
+                mock.patch.object(download_options, "SAVE_DIRS", {"Downloads": base}), \
+                mock.patch.object(download_dispatcher, "CACHE_DIR", base), \
+                mock.patch.object(download_dispatcher, "resolve_executable", return_value="/bin/nm3u8"):
+            req = download_dispatcher.build_download_request(
+                {"save_dir": "Downloads", "page_url": "https://site.example/watch/1"},
+                "https://cdn.example/hls/index.m3u8",
+                "n-m3u8dl-re",
+            )
+            candidate = download_dispatcher._candidate_nm3u8dl(req)
+            self.assertEqual(candidate["args"][candidate["args"].index("--tmp-dir") + 1], os.path.join(base, "tmp"))
+            self.assertIn("Referer: https://site.example/watch/1", candidate["args"])
+            self.assertIn("Origin: https://site.example", candidate["args"])
+            self.assertTrue(any(arg.startswith("User-Agent: Mozilla/5.0") for arg in candidate["args"]))
 
 
 if __name__ == "__main__":
