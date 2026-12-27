@@ -136,14 +136,15 @@
 
         // Lỗi mạng/timeout từ fetchWithTimeout lan truyền nguyên trạng, không set cooldown:
         // chỉ 429 hoặc phản hồi sorry/blocked rõ ràng mới khoá.
-        const response = await utils.fetchWithTimeout(
+        // Manual redirects with per-hop public-https revalidation (a 'follow' redirect
+        // could re-POST the body to an internal host). See translate-utils.
+        const response = await (utils.fetchWithRedirectValidation || utils.fetchWithTimeout)(
             url.toString(),
             {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8'
                 },
-                redirect: 'follow',
                 ...(signal ? { signal } : {}),
                 body: body.toString()
             },

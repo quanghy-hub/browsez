@@ -168,6 +168,11 @@
         for (const field of fieldMap) {
             const el = elements[field.elementId];
             if (!el) continue;
+            // Dummy fallback elements (safeGetElementById) are plain objects tagged
+            // 'DIV' — a platform build that strips a control (mobile TTS/forum)
+            // must never write its dummy defaults over the stored config. Real
+            // field controls are INPUT/SELECT/TEXTAREA, never DIV.
+            if (typeof el.tagName === 'string' && el.tagName.toUpperCase() === 'DIV') continue;
             if (field.type === 'checkbox') {
                 patches[field.configPath] = el.checked;
             } else if (field.type === 'number') {

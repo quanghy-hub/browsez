@@ -42,6 +42,9 @@
     };
     const MIN_TEXT_LENGTH = 20;
     const CONTEXT_MENU_PROBE_MS = 300;
+    // After a probe learns `contextmenu`, keep watching briefly: an app that builds its
+    // menu >300ms after right-click gets its learned block revoked when that menu appears.
+    const CONTEXT_MENU_UNLEARN_WATCH_MS = 3000;
     const BLOCKED_HANDLER_SELECTOR = BLOCKED_HANDLER_NAMES.map((name) => `[${name}]`).join(',');
 
     // Only inline handler ATTRIBUTES are visible from this isolated world: handlers the page assigns with
@@ -104,8 +107,20 @@
         document.getElementById(STYLE_ID)?.remove?.();
     };
 
-    const hasInlineHandler = (node, names = BLOCKED_HANDLER_NAMES) =>
-        node instanceof Element && names.some((name) => node.hasAttribute(name));
+    // Mere presence of an inline handler is not blocking (`oncopy="track()"` returns true).
+    // Its attribute *value* is evidence only when it actually cancels the event
+    // (`return false` / `preventDefault()`); anything else is a harmless hint.
+    const inlineHandlerValue = (node, name) => {
+        try {
+            return node.getAttribute?.(name) ?? node.attributes?.get?.(name) ?? node.attrs?.get?.(name) ?? '';
+        } catch {
+            return '';
+        }
+    };
+    const isCancellingInlineHandler = (node, name) =>
+        node instanceof Element &&
+        node.hasAttribute?.(name) &&
+        /return\s*(?:false|!1)\b|preventDefault\s*\(/.test(String(inlineHandlerValue(node, name) || ''));
 
     const isSelectionBlockedByCss = (node) => {
         if (!(node instanceof Element)) return false;
@@ -132,12 +147,12 @@
         const blocked = new Set();
         const roots = [document.documentElement, document.body];
         for (const type of ALL_TYPES) {
-            if (roots.some((node) => hasInlineHandler(node, HANDLERS_BY_TYPE[type]))) blocked.add(type);
+            if (roots.some((node) => HANDLERS_BY_TYPE[type].some((name) => isCancellingInlineHandler(node, name)))) blocked.add(type);
         }
         // One combined scan for the rest of the document instead of one query per type.
         document.querySelectorAll?.(BLOCKED_HANDLER_SELECTOR).forEach((node) => {
             for (const type of ALL_TYPES) {
-                if (HANDLERS_BY_TYPE[type].some((name) => node.hasAttribute?.(name))) blocked.add(type);
+                if (HANDLERS_BY_TYPE[type].some((name) => isCancellingInlineHandler(node, name))) blocked.add(type);
             }
         });
         // user-select:none on the page blocks selection (and copy/cut of it), not the context menu.
@@ -158,6 +173,11 @@
         const listeners = [];
         let observer = null;
         let active = false;
+        let destroyed = false;
+        // Types blocked only by CSS `user-select:none`: they get the style override, but
+        // copy/cut/select events are never intercepted/stopped for them (see shouldAllow).
+        const cssOnlyTypes = new Set();
+        let contextMenuWatch = null;
         // Event types this page blocks; only these are neutralised (see HANDLERS_BY_TYPE).
         const blockedTypes = new Set();
         // Types learned from what the page did (outcome detection). Kept across refresh(): the load event and
@@ -182,6 +202,9 @@
 
         const shouldAllow = (event, type = event.type) => {
             if (!active || !isEnabled() || !blockedTypes.has(type)) return false;
+            // CSS-only pages keep their JS rich-copy/shortcut handlers: only an outcome-learned
+            // block (or forceAll) may intercept. Mirrors the old shortcut-only cssOnly guard.
+            if (cssOnlyTypes.has(type) && !learnedTypes.has(type) && !isForcedEverywhere()) return false;
             // Same guards as the outcome path: synthetic page events and editable targets are never hijacked.
             if (!isUserEvent(event) || isEditableEvent(event)) return false;
             return !UI_GUARD?.isExtensionUiTarget?.(event);
@@ -201,24 +224,35 @@
             clearBlockingHandlers(document, types);
         };
 
+        const stopContextMenuWatch = () => {
+            if (!contextMenuWatch) return;
+            contextMenuWatch.observer.disconnect();
+            clearTimeout(contextMenuWatch.timer);
+            contextMenuWatch = null;
+        };
+
         const deactivate = () => {
             active = false;
             blockedTypes.clear();
+            cssOnlyTypes.clear();
             setActiveClass(false);
             removeStyle();
             observer?.disconnect();
             observer = null;
             stopProbe();
+            stopContextMenuWatch();
         };
 
-        // Late-assigned handlers (`document.oncontextmenu = ...` after load) are only visible at
-        // event time, so re-check the event path the first time a guarded event fires.
+        // An inline handler whose value cancels (return false/preventDefault) is
+        // evidence it blocks this type: activate just that type before the page runs it.
+        // Harmless handlers (track(), analytics) keep merely being a hint and run normally.
+        // JS-assigned handlers stay invisible here and are learned from outcomes below.
         const detectFromEvent = (event) => {
             const names = HANDLERS_BY_TYPE[event.type];
             if (!names || !isEnabled() || blockedTypes.has(event.type)) return;
             if (!isUserEvent(event) || isEditableEvent(event)) return;
             const path = typeof event.composedPath === 'function' ? event.composedPath() : [event.target, document, window];
-            if (path.some((node) => hasInlineHandler(node, names)) || detectCopyProtection().has(event.type)) {
+            if (path.some((node) => names.some((name) => isCancellingInlineHandler(node, name)))) {
                 activate([event.type]);
             }
         };
@@ -244,7 +278,9 @@
             if (targetEl?.closest?.(APP_EDITOR_SELECTOR)) return;
             if (type === 'selectstart') shortcutSelectionBefore = selectionSnapshot();
             const detected = detectCopyProtection();
-            if (!blockedTypes.has(type) && detected.has(type)) activate([type]);
+            // Only a cancelling inline handler (`return false`, not a cssOnly hit) activates
+            // here; other blocks are learned from the shortcut outcome (defaultPrevented).
+            if (!blockedTypes.has(type) && detected.has(type) && !detected.cssOnly?.has(type)) activate([type]);
             if (!shouldAllow(event, type)) return;
             clearBlockingHandlers(event.target, [type], false);
             // If only CSS user-select:none triggered (no explicit JS/inline handler or learned block),
@@ -375,6 +411,9 @@
         const detectShortcut = (event) => {
             if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || !event.defaultPrevented) return;
             if (!canDetect(event) || isEditableEvent(event)) return;
+            // Canvas/non-editor apps (Figma-like) preventDefault Ctrl+A to select objects,
+            // not page text: same editor exclusion as the capture-phase shortcut path.
+            if (eventElement(event)?.closest?.(APP_EDITOR_SELECTOR)) return;
             const type = SHORTCUT_TYPES.get(String(event.key || '').toLowerCase());
             if (!type) return;
             if (type === 'selectstart') {
@@ -466,6 +505,29 @@
             probe = { observer, timer: setTimeout(() => stopProbe(), CONTEXT_MENU_PROBE_MS) };
         };
 
+        // The 300ms probe can fire before a slow app (fetch/lazy render) builds its menu.
+        // Keep watching after learning: if a menu-like node appears within the watch window,
+        // the 'blocker' was really a delayed menu, so unlearn it (unless forceAll is on).
+        // Residual: a menu that appears only after the watch window still stays blocked.
+        const armContextMenuWatch = () => {
+            stopContextMenuWatch();
+            if (!document.documentElement || typeof MutationObserver !== 'function') return;
+            const observer = new MutationObserver((records) => {
+                if (!isMenuLikeMutation(records)) return;
+                stopContextMenuWatch();
+                if (destroyed || isForcedEverywhere() || !learnedTypes.has('contextmenu')) return;
+                learnedTypes.delete('contextmenu');
+                refresh();
+            });
+            observer.observe(document.documentElement, {
+                childList: true,
+                subtree: true,
+                attributes: true,
+                attributeFilter: ['style', 'class', 'hidden', 'open']
+            });
+            contextMenuWatch = { observer, timer: setTimeout(() => stopContextMenuWatch(), CONTEXT_MENU_UNLEARN_WATCH_MS) };
+        };
+
         const detectContextMenu = (event) => {
             if (!probe) return;
             if (!event.defaultPrevented || !canDetect(event) || isEditableEvent(event)) {
@@ -478,12 +540,14 @@
                 stopProbe();
                 if (!isEnabled() || blockedTypes.has('contextmenu')) return;
                 learn(['contextmenu']);
+                armContextMenuWatch();
                 ext.shared.toastCore?.createToast?.('Đã mở khoá chuột phải — bấm lại', x, y, 2000);
             }, CONTEXT_MENU_PROBE_MS);
         };
 
         // Recomputes the blocked types from scratch, so turning forceAll off drops the forced types.
         const refresh = () => {
+            if (destroyed) return;
             deactivate();
             invalidateDetectionCache();
             if (!isEnabled()) {
@@ -491,8 +555,20 @@
                 return;
             }
             ensurePointerTracking();
-            const types = isForcedEverywhere() ? ALL_TYPES : [...detectCopyProtection(), ...learnedTypes];
+            // Activate only from forceAll, cancelling inline handlers (`return false`),
+            // or outcomes learned below. Harmless inline handlers and cssOnly types are
+            // hints only; cssOnly gets the style override below, never interception.
+            const detected = detectCopyProtection();
+            detected.cssOnly?.forEach((type) => cssOnlyTypes.add(type));
+            const inlineTypes = [...detected].filter((type) => !detected.cssOnly?.has(type));
+            const types = isForcedEverywhere() ? ALL_TYPES : [...new Set([...inlineTypes, ...learnedTypes])];
             if (types.length) activate(types);
+            // CSS-only: apply the user-select override (no event interception for it).
+            if (!isForcedEverywhere() && cssOnlyTypes.has('selectstart') && !blockedTypes.has('selectstart')) {
+                active = true;
+                setActiveClass(true);
+                ensureStyle();
+            }
         };
 
         WINDOW_BLOCKED_EVENT_NAMES.forEach((eventName) => {
@@ -529,6 +605,7 @@
                 refresh();
             },
             destroy() {
+                destroyed = true;
                 deactivate();
                 listeners.splice(0).forEach((remove) => remove());
             }

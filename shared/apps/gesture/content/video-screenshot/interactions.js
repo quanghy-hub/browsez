@@ -15,8 +15,22 @@
                     return;
                 }
 
+                // F8 dừng ghi hình được miễn guard editable bên dưới: F8 không phải ký tự
+                // nhập liệu, nên đang gõ trong ô nhập vẫn dừng ghi được (nút dừng cũng có).
+                if (
+                    screenRecorder.isRecording() &&
+                    event.code === CONFIG.recordShortcutCode &&
+                    !event.ctrlKey &&
+                    !event.altKey &&
+                    !event.metaKey
+                ) {
+                    event.preventDefault();
+                    event.stopImmediatePropagation();
+                    screenRecorder.stopScreenRecording();
+                    return;
+                }
+
                 // Ô nhập trong shadow DOM: event.target bị retarget thành host, phải lấy node thật.
-                // Guard này đứng TRƯỚC phím dừng ghi hình để gõ phím trong ô nhập không dừng ghi.
                 const target = event.composedPath?.()[0] || event.target;
                 if (
                     !(target instanceof HTMLElement) ||

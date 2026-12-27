@@ -46,14 +46,9 @@
             if (!/^https?:/i.test(resolvedHref)) continue;
             if (resolvedHref.split('#')[0] === location.href.split('#')[0]) continue;
             if (anchorNode.getAttribute?.('role') === 'button') continue;
-            // Caller dùng link.href dạng chuỗi; với SVG href là object nên gắn chuỗi đã resolve.
-            if (typeof anchorNode.href !== 'string') {
-                try {
-                    Object.defineProperty(anchorNode, 'href', { value: resolvedHref, configurable: true });
-                } catch {
-                    // Giữ nguyên node; desktop tự resolve khi mở tab.
-                }
-            }
+            // Không gắn href đã resolve lên anchor của trang (defineProperty sẽ ghi đè vĩnh viễn
+            // thuộc tính href, khiến site gán lại href sau này hỏng âm thầm). Caller tự resolve
+            // qua getAttribute/linkHref như desktop/mobile đang làm.
             return anchorNode;
         }
         return null;

@@ -87,12 +87,13 @@
         // Returns the media count it found: the detection scheduler reads it to decide whether this
         // frame is idle (nothing to float) and can slow its poll down.
         const updateVideoDetectionUI = () => {
+            // Prune even while disabled, or detached frames accumulate in the map indefinitely.
+            for (const frame of [...ctx.iframeVideoMap.keys()]) if (!frame?.isConnected) ctx.iframeVideoMap.delete(frame);
             if (!isFeatureEnabled()) {
                 ctx.iconRef?.hide();
                 ctx.menuRef?.hide();
                 return 0;
             }
-            for (const frame of [...ctx.iframeVideoMap.keys()]) if (!frame?.isConnected) ctx.iframeVideoMap.delete(frame);
             const directVideos = getVideos();
             const tracked = getTrackedIframeEntries(ctx.iframeVideoMap, directVideos).length;
             let fallbackIframeCount = 0;
@@ -105,6 +106,8 @@
                 // Detection is best-effort.
             }
             const count = directVideos.length + tracked + fallbackIframeCount;
+            // Host page removed the shell nodes: re-attach them via ensureInitialized.
+            if (ctx.iconRef && ctx.iconRef.element && !ctx.iconRef.element.isConnected) deps.ensureInitialized?.();
             // Lazily build the floating UI the first time media shows up on the page.
             if (!ctx.iconRef) {
                 if (count <= 0) return 0;

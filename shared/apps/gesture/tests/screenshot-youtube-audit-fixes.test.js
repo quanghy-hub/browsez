@@ -1227,8 +1227,9 @@ module.exports = async ({ runTest }) => {
 
         env.emit('https://www.youtube.com/api/timedtext?v=abc&lang=en&pot=TOK&live=1&sq=2');
         const second = await env.ns.timedtextSource.ensureCuesForVideo(null, { videoId: 'abc' });
-        assert.equal(second[0]?.text, 'segment 2', 'new segment URL must refresh cues instead of freezing on segment 1');
-        assert.equal(env.ns.timedtextSource.getCachedCues('abc')[0]?.text, 'segment 2');
+        assert.equal(second[0]?.text, 'segment 1', 'live segments merge into one transcript instead of replacing earlier cues');
+        assert.ok(second.some((cue) => cue.text === 'segment 2'), 'new segment URL must append its cues instead of freezing on segment 1');
+        assert.ok(env.ns.timedtextSource.getCachedCues('abc').some((cue) => cue.text === 'segment 2'));
     });
 
     await runTest('audit page-events: yt-navigate-finish clears timedtextSource cache and clearCache() clears captured tracks', () => {

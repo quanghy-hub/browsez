@@ -67,7 +67,10 @@
             restoreVideoPresentation(currentVideo);
             restoreVideoPresentation(nextVideo);
             currentVideo.pause?.();
-            nextVideo.pause?.();
+            // nextVideo is deliberately not paused here: cancelling a switch (close within the
+            // transition) restores it as the page left it, and the page may be playing it.
+            // Residual limit: a nextVideo only preview-played by this switcher keeps playing
+            // in its page slot until the page itself pauses it.
             ctx.state.switchTransition = null;
             ctx.curVid = null;
             ctx.origPar = null;

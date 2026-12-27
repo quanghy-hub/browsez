@@ -2,13 +2,37 @@
 // Chỉ nạp trực tiếp 2 file tối thiểu; danh sách còn lại nằm tập trung trong
 // background/imports.js (single source of truth, được build.js kiểm tra).
 importScripts('/shared/namespace.js', '/background/imports.js');
-importScripts(...GestureExtension.background.SW_IMPORT_PATHS);
+// Nạp từng file trong try/catch: một module phụ (vd offline-translation) lỗi không
+// còn giết toàn bộ service worker — các listener ở dưới vẫn đăng ký và trả lỗi rõ
+// ràng cho từng message cần module đã hỏng. Giới hạn còn lại: module lõi
+// (namespace/config/storage/sync) hỏng vẫn làm hỏng các module phụ thuộc phía sau,
+// nhưng SW vẫn sống để báo lỗi thay vì chết im lặng lúc khởi động.
+for (const importPath of GestureExtension.background.SW_IMPORT_PATHS || []) {
+    try {
+        importScripts(importPath);
+    } catch (error) {
+        console.error(`[GestureExtension] Bỏ qua module lỗi khi nạp: ${importPath}`, error);
+    }
+}
 
 const { STORAGE_KEY } = GestureExtension.shared.config;
 
 const getStoredConfig = () => GestureExtension.shared.storage.getConfig();
 
 const isExtensionPageSender = (sender) => !sender?.tab && (!sender?.id || sender.id === chrome.runtime?.id);
+
+const isOffscreenEngineSender = (sender) => {
+    let parsed;
+    try {
+        parsed = new URL(String(sender?.url || ''));
+    } catch {
+        return false;
+    }
+    if (parsed.protocol !== 'chrome-extension:' && parsed.protocol !== 'moz-extension:') return false;
+    if (parsed.pathname !== '/offscreen/engine.html') return false;
+    const runtimeId = chrome.runtime?.id;
+    return !runtimeId || parsed.host === runtimeId;
+};
 
 // Nạp sẵn engine + model dịch offline khi SW thức dậy (nếu đã bật + có
 // model): lượt dịch đầu tiên của người dùng khi đó đã ấm, không phải trả
@@ -23,7 +47,7 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
         return;
     }
     GestureExtension.shared.cloudflareSync
-        .consumeSkipNextConfigChange()
+        .consumeSkipNextConfigChange(changes[STORAGE_KEY]?.newValue)
         .then((shouldSkip) => {
             if (shouldSkip) return;
             return GestureExtension.shared.cloudflareSync.scheduleAutoSync(getStoredConfig);
@@ -31,6 +55,17 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
         .catch((error) => {
             console.error('[GestureExtension] Failed to schedule Cloudflare sync', error);
         });
+});
+
+// Đăng ký lại alarm auto-sync sau cài mới/cập nhật (alarm có thể bị mất khi update
+// trên một số bản Chromium) và xoá mốc prewarm để lượt wake kế tiếp được nạp engine.
+chrome.runtime.onInstalled?.addListener(() => {
+    try {
+        chrome.storage.local.remove?.('gestureOfflinePrewarmAt');
+    } catch {
+        // Storage không khả dụng: mốc prewarm cũ chỉ làm chậm prewarm, không hỏng SW.
+    }
+    GestureExtension.shared.cloudflareSync?.scheduleAutoSync?.(getStoredConfig)?.catch(() => {});
 });
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -48,7 +83,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 sendResponse(await handlers.handleCloseCurrentTab(sender));
                 break;
             case 'gesture-ext/translate-text':
-                sendResponse(await handlers.handleTranslateText(message.payload));
+                sendResponse(await handlers.handleTranslateText(message.payload, sender));
                 break;
             case 'gesture-ext/download-data-url':
                 sendResponse(await handlers.handleDownloadDataUrl(message.payload, sender));
@@ -88,7 +123,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 break;
             case 'gesture-ext/offscreen-idle':
                 // Offscreen (dịch offline) rảnh lâu → đóng để giải phóng WASM.
-                if (!sender.tab && String(sender.url || '').includes('/offscreen/engine.html')) {
+                // Exact-match the parsed sender URL (extension origin + exact path), not a
+                // substring: 'https://evil.test/offscreen/engine.html' must not qualify.
+                if (!sender.tab && isOffscreenEngineSender(sender)) {
                     await globalThis.BrowsezOffscreen?.closeOffscreenDocument?.();
                 }
                 sendResponse({ ok: true });

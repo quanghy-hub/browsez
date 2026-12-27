@@ -27,13 +27,16 @@ module.exports = async ({ runTest, assert }) => {
     });
 
     await runTest('messageHandlers: handleOpenTab tạo tab thành công', async () => {
-        const res = await messageHandlers.handleOpenTab({ url: 'https://google.com', mode: 'fg' }, { tab: { id: 1, index: 0 } });
+        // Privileged actions fail closed without a numeric frameId (real top-frame senders carry frameId: 0).
+        const denied = await messageHandlers.handleOpenTab({ url: 'https://google.com', mode: 'fg' }, { tab: { id: 1, index: 0 } });
+        assert.equal(denied.ok, false, 'sender không có frameId không được mở tab');
+        const res = await messageHandlers.handleOpenTab({ url: 'https://google.com', mode: 'fg' }, { tab: { id: 1, index: 0 }, frameId: 0 });
         assert.equal(res.ok, true);
         assert.equal(res.tabId, 101);
     });
 
     await runTest('messageHandlers: handleCloseCurrentTab đóng tab người gửi', async () => {
-        const res = await messageHandlers.handleCloseCurrentTab({ tab: { id: 5 } });
+        const res = await messageHandlers.handleCloseCurrentTab({ tab: { id: 5 }, frameId: 0 });
         assert.equal(res.ok, true);
     });
 
@@ -44,7 +47,7 @@ module.exports = async ({ runTest, assert }) => {
     });
 
     await runTest('messageHandlers: handleCaptureVisibleTab chụp ảnh window thành công', async () => {
-        const res = await messageHandlers.handleCaptureVisibleTab({ tab: { windowId: 10 } });
+        const res = await messageHandlers.handleCaptureVisibleTab({ tab: { windowId: 10 }, frameId: 0 });
         assert.equal(res.ok, true);
         assert.ok(res.url.startsWith('data:image/png'));
     });

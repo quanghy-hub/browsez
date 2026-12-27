@@ -23,7 +23,17 @@
         };
 
         const ensureInitialized = (menuVideoIcon) => {
-            if (ctx.box) return;
+            if (ctx.box) {
+                // The host page can wipe its body children mid-session; re-attach the detached
+                // shell nodes instead of floating media into an invisible detached subtree.
+                const root = document.body || document.documentElement;
+                if (root) {
+                    if (!ctx.box.isConnected) root.appendChild(ctx.box);
+                    if (ctx.iconRef?.element && !ctx.iconRef.element.isConnected) root.appendChild(ctx.iconRef.element);
+                    if (ctx.menuRef?.element && !ctx.menuRef.element.isConnected) root.appendChild(ctx.menuRef.element);
+                }
+                return;
+            }
 
             ctx.iconRef = floating.createTriggerElement({
                 className: 'fvp-idle',
@@ -34,7 +44,10 @@
             ctx.iconRef.element.setAttribute('aria-label', 'Floating video menu');
             ctx.iconRef.element.title = 'Floating video menu';
             ctx.iconRef.element.style.zIndex = String(videoFloating.Z_INDEX.icon);
-            config.iconPosStorage.load().then((pos) => ctx.iconRef.setPosition(pos.left, pos.top));
+            config.iconPosStorage.load().then((pos) => {
+                // destroy() may have nulled iconRef while the load was in flight.
+                if (pos && ctx.iconRef) ctx.iconRef.setPosition?.(pos.left, pos.top);
+            }).catch(() => {});
             config.ensureLayoutReady();
 
             ctx.menuRef = floating.createPanelRoot({ className: 'fvp-menu', hidden: true });

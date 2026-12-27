@@ -492,7 +492,8 @@ module.exports = async ({ runTest, assert }) => {
         const actions = createQsActions(env);
 
         await actions.copyImage(null, 'DATA:image/png;base64,AAAA');
-        assert.equal(fetchCalls[0].opts, undefined, 'uppercase DATA: URL must not receive credentials/cache fetch options');
+        assert.equal(fetchCalls[0].opts?.credentials, undefined, 'uppercase DATA: URL must not receive credentials fetch option');
+        assert.equal(fetchCalls[0].opts?.cache, undefined, 'uppercase DATA: URL must not receive cache fetch option (AbortSignal from the bounded fetch is fine)');
         assert.equal(written.length, 1);
 
         // Null 2D canvas context in convertBlobToPng must throw a clean Error, not TypeError.

@@ -5,7 +5,12 @@
     videoFloating.createSeekController = (ctx, deps) => {
         const { $, clamp, formatTime } = deps;
 
-        const getActiveSeekDuration = () => (ctx.floatedIframe ? ctx.iframePlaybackState.duration || 0 : ctx.curVid?.duration || 0);
+        // Live streams report duration === Infinity; ratio * Infinity throws in Chromium (and would
+        // wedge seek state), so only a finite, positive duration is seekable.
+        const getActiveSeekDuration = () => {
+            const duration = ctx.floatedIframe ? ctx.iframePlaybackState.duration || 0 : ctx.curVid?.duration || 0;
+            return Number.isFinite(duration) && duration > 0 ? duration : 0;
+        };
         const renderSeekPreview = (ratio) => {
             const seek = $('fvp-seek');
             if (seek) seek.value = Math.round(clamp(ratio, 0, 1) * 10000);
@@ -29,8 +34,12 @@
             if (!force) ctx.state.pendingSeekRatio = null;
             if (ctx.floatedIframe) {
                 deps.postToFloatedIframe({ command: 'seek-to-ratio', ratio });
-            } else if (ctx.curVid?.duration) {
-                ctx.curVid.currentTime = ratio * ctx.curVid.duration;
+            } else if (Number.isFinite(ctx.curVid?.duration) && ctx.curVid.duration > 0) {
+                try {
+                    ctx.curVid.currentTime = ratio * ctx.curVid.duration;
+                } catch {
+                    // A non-finite/throwing assignment must not wedge seek state.
+                }
             }
         };
         const scheduleSeekApply = (ratio) => {
@@ -42,25 +51,28 @@
         };
         const endSeekInteraction = () => {
             ctx.state.seekDragActive = false;
-            if (ctx.state.seekApplyRaf) {
-                cancelAnimationFrame(ctx.state.seekApplyRaf);
-                ctx.state.seekApplyRaf = 0;
-            }
-            if (ctx.state.pendingSeekRatio !== null) {
-                flushPendingSeek(true);
-                ctx.state.pendingSeekRatio = null;
-            }
-
-            // Keep isSeeking = true and preserve seekPreviewRatio briefly so the player catches up
-            // without snapping back to the old playback position.
-            clearTimeout(seekResetTimer);
-            seekResetTimer = setTimeout(() => {
-                seekResetTimer = 0;
-                if (!ctx.state.seekDragActive) {
-                    ctx.state.isSeeking = false;
-                    ctx.state.seekPreviewRatio = null;
+            try {
+                if (ctx.state.seekApplyRaf) {
+                    cancelAnimationFrame(ctx.state.seekApplyRaf);
+                    ctx.state.seekApplyRaf = 0;
                 }
-            }, 400);
+                if (ctx.state.pendingSeekRatio !== null) {
+                    flushPendingSeek(true);
+                    ctx.state.pendingSeekRatio = null;
+                }
+            } finally {
+                // Keep isSeeking = true and preserve seekPreviewRatio briefly so the player catches up
+                // without snapping back to the old playback position. Runs even if the final flush
+                // threw, so seek state can never wedge.
+                clearTimeout(seekResetTimer);
+                seekResetTimer = setTimeout(() => {
+                    seekResetTimer = 0;
+                    if (!ctx.state.seekDragActive) {
+                        ctx.state.isSeeking = false;
+                        ctx.state.seekPreviewRatio = null;
+                    }
+                }, 400);
+            }
         };
 
         const bind = () => {

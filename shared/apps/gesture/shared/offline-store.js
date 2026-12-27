@@ -144,26 +144,66 @@
         return out.buffer;
     }
 
-    async function fetchBuffer(url, { timeoutMs = DEFAULT_FETCH_TIMEOUT_MS, signal } = {}) {
+    // timeoutMs là hạn chế luồng ĐỨNG (không phải tổng): mỗi chunk nhận được hẹn lại
+    // timer, nên tải file model nhiều MB trên link chậm vẫn chạy miễn là còn tiến
+    // triển; chỉ khi im lặng quá timeoutMs mới abort. Response không có body stream
+    // (môi trường giả lập/test) rơi về arrayBuffer() với timer tổng như cũ.
+    async function fetchBuffer(url, { timeoutMs = DEFAULT_FETCH_TIMEOUT_MS, signal, onProgress } = {}) {
         const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
         let timer = null;
+        let idleTimedOut = false;
         const onAbort = () => controller?.abort(signal?.reason);
+        const armIdleTimer = () => {
+            if (!controller || !Number.isFinite(timeoutMs) || timeoutMs <= 0) return;
+            if (timer) clearTimeout(timer);
+            timer = setTimeout(() => {
+                idleTimedOut = true;
+                controller.abort(new Error(`Fetch timeout sau ${timeoutMs}ms không có dữ liệu — ${url}`));
+            }, timeoutMs);
+        };
         if (controller) {
             if (signal?.aborted) {
                 onAbort();
             } else if (signal) {
                 signal.addEventListener?.('abort', onAbort, { once: true });
             }
-            if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
-                timer = setTimeout(() => controller.abort(new Error(`Fetch timeout sau ${timeoutMs}ms — ${url}`)), timeoutMs);
-            }
+            armIdleTimer();
         }
         try {
             const response = await fetch(url, controller ? { signal: controller.signal } : undefined);
             if (!response.ok) {
                 throw new Error(`HTTP ${response.status} — ${url}`);
             }
-            return await response.arrayBuffer();
+            if (!response.body?.getReader) {
+                return await response.arrayBuffer();
+            }
+            const reader = response.body.getReader();
+            const chunks = [];
+            let total = 0;
+            try {
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+                    armIdleTimer();
+                    total += value.byteLength;
+                    chunks.push(value);
+                    onProgress?.(total);
+                }
+            } finally {
+                reader.releaseLock?.();
+            }
+            const out = new Uint8Array(total);
+            let offset = 0;
+            for (const chunk of chunks) {
+                out.set(chunk, offset);
+                offset += chunk.byteLength;
+            }
+            return out.buffer;
+        } catch (error) {
+            if (idleTimedOut) {
+                throw new Error(`Fetch timeout sau ${timeoutMs}ms không có dữ liệu — ${url}`, { cause: error });
+            }
+            throw error;
         } finally {
             if (timer) clearTimeout(timer);
             signal?.removeEventListener?.('abort', onAbort);
@@ -243,21 +283,34 @@ gemm-precision: int8shiftAll
     }
 
     function sendToEngine(type, payload, timeoutMs = 20000) {
-        return new Promise((resolve, reject) => {
-            const timeout = setTimeout(() => reject(new Error('Offline engine timeout')), timeoutMs);
-            chrome.runtime.sendMessage({ type, payload }, (response) => {
-                clearTimeout(timeout);
-                const lastError = chrome.runtime.lastError;
-                if (lastError) {
-                    reject(new Error(lastError.message));
-                    return;
-                }
-                if (!response || response.ok === false) {
-                    reject(new Error(response?.error || 'Offline engine lỗi'));
-                    return;
-                }
-                resolve(response);
+        const attempt = () =>
+            new Promise((resolve, reject) => {
+                const timeout = setTimeout(() => reject(new Error('Offline engine timeout')), timeoutMs);
+                chrome.runtime.sendMessage({ type, payload }, (response) => {
+                    clearTimeout(timeout);
+                    const lastError = chrome.runtime.lastError;
+                    if (lastError) {
+                        reject(new Error(lastError.message));
+                        return;
+                    }
+                    if (!response || response.ok === false) {
+                        reject(new Error(response?.error || 'Offline engine lỗi'));
+                        return;
+                    }
+                    resolve(response);
+                });
             });
+        return attempt().catch(async (error) => {
+            // Offscreen chết giữa chừng (idle-close đua với ensureOffscreen): cổng
+            // đóng ngay thay vì timeout. Tạo lại document rồi thử lại đúng một lần
+            // (engine tự nạp lại model cho lệnh translate). Timeout/lỗi nghiệp vụ
+            // không thử lại để tránh nhân đôi thời gian chờ.
+            const message = String(error?.message || '');
+            if (!/Could not establish connection|Receiving end does not exist|port closed|message port closed/i.test(message)) {
+                throw error;
+            }
+            await ensureOffscreen().catch(() => {});
+            return attempt();
         });
     }
 

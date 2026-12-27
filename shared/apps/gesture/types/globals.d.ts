@@ -218,7 +218,9 @@ declare global {
         saveRevision(revision: unknown): Promise<number | null>;
         setAuthFailed(failed: boolean): Promise<boolean>;
         markReady(revision: unknown, profileId?: string): Promise<void>;
-        consumeSkipNextConfigChange(): Promise<boolean>;
+        consumeSkipNextConfigChange(changedConfig?: unknown): Promise<boolean>;
+        markSkipNextConfigChange(config?: unknown): Promise<void>;
+        fingerprintConfig(config?: unknown): string;
         loadBaseConfig(profileId?: string): Promise<any>;
         saveBaseConfig(profileId: string, config: unknown): Promise<void>;
         normalizeWorkerUrl(value: unknown): string;
@@ -239,7 +241,7 @@ declare global {
     interface CloudflareSyncModule {
         DEFAULT_WORKER_URL: string;
         KEYS: Record<string, string>;
-        consumeSkipNextConfigChange(): Promise<boolean>;
+        consumeSkipNextConfigChange(changedConfig?: unknown): Promise<boolean>;
         loadSettings(): Promise<CloudflareSyncSettings>;
         saveSettings(patch?: Partial<CloudflareSyncSettings>): Promise<CloudflareSyncSettings>;
         pullConfig(overrideSettings?: Partial<CloudflareSyncSettings>): Promise<{ config: GestureConfig; state: any }>;
@@ -352,6 +354,7 @@ declare global {
 
     interface TranslateOptions {
         cache?: TranslateCache;
+        cacheTtlMs?: number;
         provider?: string;
         targetLanguage?: string;
         cleanResult?: boolean;
@@ -486,6 +489,23 @@ declare global {
             ocrApi?: Record<string, unknown>;
             translateApi?: Record<string, unknown>;
             apiServiceRegistry?: Record<string, unknown>;
+            // background/offline-translation.js (Bergamot engine): used from
+            // service-worker.js (prewarm) and message-handlers.js.
+            offlineTranslation?: {
+                isEnabled(): Promise<boolean>;
+                isPairSupported(sourceLanguage?: string, targetLanguage?: string): boolean;
+                getStatus(): Promise<unknown>;
+                getLastFailure(pairKey?: string): unknown;
+                prewarm(force?: boolean): Promise<unknown>;
+                startDownload(): Promise<unknown>;
+                removeModel(): Promise<unknown>;
+                tryTranslate(request: {
+                    text: string;
+                    sourceLanguage?: string;
+                    targetLanguage?: string;
+                    budgetMs?: number;
+                }): Promise<unknown>;
+            };
         };
         features?: Record<string, unknown>;
         ui?: Record<string, unknown>;

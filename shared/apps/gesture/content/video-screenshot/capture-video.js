@@ -113,6 +113,33 @@
                 throw new Error('Canvas 2D context unavailable');
             }
             canvasContext.drawImage(video, 0, 0, canvas.width, canvas.height);
+            // EME streams without exposed mediaKeys draw as an all-black frame: sample a
+            // downscaled copy and refuse to save/report success for a (near-)black frame.
+            // Residual: a legitimately black/faded frame is also refused (correctly useless).
+            try {
+                const sampleCanvas = document.createElement('canvas');
+                sampleCanvas.width = 32;
+                sampleCanvas.height = 32;
+                const sampleContext = sampleCanvas.getContext?.('2d');
+                if (sampleContext && typeof sampleContext.getImageData === 'function') {
+                    sampleContext.drawImage(canvas, 0, 0, 32, 32);
+                    const data = sampleContext.getImageData(0, 0, 32, 32)?.data;
+                    if (data && data.length >= 32 * 32 * 4) {
+                        let maxLuminance = 0;
+                        for (let i = 0; i + 2 < data.length; i += 4) {
+                            const luminance = Math.max(data[i], data[i + 1], data[i + 2]);
+                            if (luminance > maxLuminance) maxLuminance = luminance;
+                        }
+                        if (maxLuminance <= 8) {
+                            showCaptureToast('Video được bảo vệ bản quyền (DRM), không thể chụp', video);
+                            return false;
+                        }
+                    }
+                }
+            } catch (error) {
+                // Tainted canvas (cross-origin without CORS): let the caller map SecurityError.
+                if (error?.name === 'SecurityError') throw error;
+            }
             const url = canvas.toDataURL('image/png');
             const filename = buildFilename();
 

@@ -66,7 +66,15 @@
                 if (!rawText) {
                     return null;
                 }
-                const text = rawText.slice(0, MAX_SELECTION_TEXT_LENGTH);
+                // Strip lone surrogates before truncating (encodeURIComponent would throw
+                // URIError on them) and never split a surrogate pair at the cut.
+                const sanitized =
+                    typeof quickSearch.stripLoneSurrogates === 'function' ? quickSearch.stripLoneSurrogates(rawText) : rawText;
+                let text = sanitized.slice(0, MAX_SELECTION_TEXT_LENGTH);
+                const lastCode = text.charCodeAt(text.length - 1);
+                if (lastCode >= 0xd800 && lastCode <= 0xdbff) {
+                    text = text.slice(0, -1);
+                }
                 const range = selection.getRangeAt(0);
                 const anchor = getRangeAnchor(range);
                 if (!anchor) {

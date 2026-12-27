@@ -48,6 +48,7 @@
         let recorderStopButton = null;
         let recorderStatusLabel = null;
         let recorderBorder = null;
+        let recorderPageHideHandler = null;
 
         const canUseScreenRecorder = () =>
             window.top === window && !!navigator.mediaDevices?.getDisplayMedia && typeof MediaRecorder !== 'undefined';
@@ -272,6 +273,10 @@
             recorderCanvas = null;
             recorderContext = null;
             recorderVideo = null;
+            if (recorderPageHideHandler) {
+                window.removeEventListener?.('pagehide', recorderPageHideHandler);
+                recorderPageHideHandler = null;
+            }
             hideRecorderControl();
             hideRecorderBorder();
             // Khôi phục floating UI chỉ khi chính phiên ghi này đã tạm ẩn nó.
@@ -293,7 +298,9 @@
                 return;
             }
             recorderFinalized = true;
-            const blobType = recorderMimeType || 'video/webm';
+            // Prefer the recorder's actual mimeType; webm is only a last-resort fallback
+            // (residual: engines reporting no mimeType leave the container unknown).
+            const blobType = recorderMimeType || recorder?.mimeType || 'video/webm';
             let blob = null;
             try {
                 blob = new Blob(recorderChunks, { type: blobType });
@@ -307,6 +314,21 @@
                 downloadRecording(blob, blobType);
             }
         };
+
+        // Tab close/navigation mid-recording: finalize synchronously with the chunks
+        // buffered so far instead of losing everything. Best-effort only — the browser
+        // may cancel the download during unload, and a hard crash fires no pagehide
+        // (residual: chunks still live in RAM until stop/pagehide).
+        function onRecorderPageHide(event) {
+            if (event?.persisted) return; // bfcache entry: page may resume, keep recording
+            if (!recorder || recorderFinalized) return;
+            try {
+                recorder.requestData?.();
+            } catch {
+                // Finalize with already-buffered chunks.
+            }
+            finalizeRecording();
+        }
 
         const stopScreenRecording = () => {
             if (!recorder) {
@@ -459,29 +481,55 @@
 
             const videoTrack = (typeof stream.getVideoTracks === 'function' ? stream.getVideoTracks()[0] : null) || tracks[0];
             const displaySurface = videoTrack?.getSettings?.()?.displaySurface;
-            const isBrowserSurface = !displaySurface || displaySurface === 'browser';
-            let sx;
-            let sy;
-            let sw;
-            let sh;
-            if (isBrowserSurface && window.innerWidth && window.innerHeight) {
-                const scaleX = recorderVideo.videoWidth / window.innerWidth;
-                const scaleY = recorderVideo.videoHeight / window.innerHeight;
+            // Firefox/window-share may report no displaySurface: only assume tab==viewport
+            // when the stream aspect matches the (visual) viewport aspect. Otherwise the
+            // stream is a window/screen larger than the tab and we record the full frame.
+            const startVisualViewport = window.visualViewport;
+            const startViewportWidth = startVisualViewport?.width || window.innerWidth;
+            const startViewportHeight = startVisualViewport?.height || window.innerHeight;
+            const viewportAspectMatches =
+                !!startViewportWidth &&
+                !!startViewportHeight &&
+                Math.abs(recorderVideo.videoWidth / recorderVideo.videoHeight - startViewportWidth / startViewportHeight) /
+                    (startViewportWidth / startViewportHeight) <
+                    0.05;
+            const isBrowserSurface =
+                displaySurface === 'browser' || (!displaySurface && viewportAspectMatches);
+            const explicitFullFrame = {
+                sx: 0,
+                sy: 0,
+                sw: recorderVideo.videoWidth,
+                sh: recorderVideo.videoHeight
+            };
+            // Recomputed per frame in drawFrame so resize/zoom/fullscreen mid-recording
+            // (and pinch-zoom visual offset) move the crop instead of freezing it at start.
+            // Canvas size stays as chosen at start; only the source rect is remapped.
+            const computeSourceRect = () => {
+                if (!isBrowserSurface || !window.innerWidth || !window.innerHeight) {
+                    return explicitFullFrame;
+                }
+                const visualViewport = window.visualViewport;
+                const viewportWidth = visualViewport?.width || window.innerWidth;
+                const viewportHeight = visualViewport?.height || window.innerHeight;
+                const offsetX = visualViewport?.offsetLeft || 0;
+                const offsetY = visualViewport?.offsetTop || 0;
+                const scaleX = recorderVideo.videoWidth / viewportWidth;
+                const scaleY = recorderVideo.videoHeight / viewportHeight;
                 // Clamp the source rect to the video bounds: a region extending past the
                 // edge (scrollbars, rounding) would make drawImage throw/sketchy otherwise.
-                sx = Math.min(recorderVideo.videoWidth - 1, Math.max(0, Math.round(region.left * scaleX)));
-                sy = Math.min(recorderVideo.videoHeight - 1, Math.max(0, Math.round(region.top * scaleY)));
-                sw = Math.min(recorderVideo.videoWidth - sx, Math.max(1, Math.round(region.width * scaleX)));
-                sh = Math.min(recorderVideo.videoHeight - sy, Math.max(1, Math.round(region.height * scaleY)));
-            } else {
-                if (displaySurface && displaySurface !== 'browser') {
-                    showRecorderToast('Nguồn chia sẻ không phải tab trình duyệt, đang ghi toàn khung hình');
-                }
-                sx = 0;
-                sy = 0;
-                sw = recorderVideo.videoWidth;
-                sh = recorderVideo.videoHeight;
+                const rectX = Math.min(recorderVideo.videoWidth - 1, Math.max(0, Math.round((region.left - offsetX) * scaleX)));
+                const rectY = Math.min(recorderVideo.videoHeight - 1, Math.max(0, Math.round((region.top - offsetY) * scaleY)));
+                return {
+                    sx: rectX,
+                    sy: rectY,
+                    sw: Math.min(recorderVideo.videoWidth - rectX, Math.max(1, Math.round(region.width * scaleX))),
+                    sh: Math.min(recorderVideo.videoHeight - rectY, Math.max(1, Math.round(region.height * scaleY)))
+                };
+            };
+            if (!isBrowserSurface) {
+                showRecorderToast('Nguồn chia sẻ không phải tab trình duyệt, đang ghi toàn khung hình');
             }
+            let { sx, sy, sw, sh } = computeSourceRect();
             const even = (n, max) => {
                 const floored = n % 2 === 0 ? n : n - 1;
                 if (floored >= 2) return floored;
@@ -518,6 +566,14 @@
                 // the loop alive so resume/new frames are picked up again.
                 const paused = recorder?.state === 'paused' || stoppingRecording;
                 if (!paused && recorderVideo.currentTime !== lastDrawnVideoTime) {
+                    // Remap crop for current viewport/stream size (resize, zoom, fullscreen).
+                    if (isBrowserSurface && recorderVideo.videoWidth && recorderVideo.videoHeight) {
+                        const rect = computeSourceRect();
+                        sx = rect.sx;
+                        sy = rect.sy;
+                        sw = rect.sw;
+                        sh = rect.sh;
+                    }
                     try {
                         recorderContext.drawImage(
                             recorderVideo,
@@ -543,7 +599,11 @@
             recorder = new MediaRecorder(recorderCanvasStream, options);
             recorderMimeType = recorder.mimeType || mimeType || '';
 
+            const currentRecorder = recorder;
             recorder.addEventListener('dataavailable', (event) => {
+                // Ignore late chunks from a previous recorder: they would pollute (and
+                // could cap-stop) the next recording's chunk buffer.
+                if (recorder !== currentRecorder) return;
                 if (event.data?.size) {
                     recorderChunks.push(event.data);
                     recorderBytes += event.data.size;
@@ -553,16 +613,20 @@
                     }
                 }
             });
-            const currentRecorder = recorder;
             recorder.addEventListener('error', (event) => {
                 if (recorder !== currentRecorder) return;
                 console.error('[GestureExtension] MediaRecorder error', event?.error || event);
                 cleanupRecorder();
                 showRecorderToast('Lỗi ghi hình màn hình, đã dừng ghi');
             });
-            recorder.addEventListener('stop', () => finalizeRecording(), { once: true });
+            recorder.addEventListener('stop', () => {
+                if (recorder !== currentRecorder) return;
+                finalizeRecording();
+            }, { once: true });
             recorder.addEventListener('pause', syncRecorderPauseButton);
             recorder.addEventListener('resume', syncRecorderPauseButton);
+            recorderPageHideHandler = onRecorderPageHide;
+            window.addEventListener?.('pagehide', recorderPageHideHandler);
             // Track 'ended' listeners were registered at the start of this function, so a
             // share ended during setup is handled too (see raceTrackEnded above).
 
@@ -666,20 +730,51 @@
 
         const isRecording = () => !!recorder;
 
+        // Must wait for the async 'stop' event (final dataavailable) before building
+        // the Blob; finalizing synchronously loses the last timeslice + flush.
+        // The returned promise resolves once finalized (3s fallback like stopScreenRecording).
         const forceStopScreenRecording = () => {
             if (!recorder) {
                 cleanupRecorder();
-                return;
+                return Promise.resolve();
             }
-            try {
-                if (recorder.state !== 'inactive') {
-                    recorder.requestData?.();
-                    recorder.stop?.();
+            if (recorder.state === 'inactive') {
+                finalizeRecording();
+                return Promise.resolve();
+            }
+            const currentRecorder = recorder;
+            stoppingRecording = true;
+            return new Promise((resolve) => {
+                let settled = false;
+                let fallbackTimer = 0;
+                const done = () => {
+                    if (settled) return;
+                    settled = true;
+                    if (fallbackTimer) clearTimeout(fallbackTimer);
+                    finalizeRecording();
+                    resolve();
+                };
+                currentRecorder.addEventListener?.('stop', done, { once: true });
+                fallbackTimer = setTimeout(done, 3000);
+                try {
+                    currentRecorder.requestData?.();
+                } catch {
+                    // Some engines throw if no data is currently buffered.
                 }
-            } catch {
-                // Fall through to synchronous finalize.
-            }
-            finalizeRecording();
+                try {
+                    currentRecorder.stop?.();
+                } catch (error) {
+                    if (isInvalidStateError(error)) {
+                        done();
+                    } else {
+                        console.error('[GestureExtension] MediaRecorder stop failed', error);
+                        settled = true;
+                        if (fallbackTimer) clearTimeout(fallbackTimer);
+                        cleanupRecorder();
+                        resolve();
+                    }
+                }
+            });
         };
 
         return {

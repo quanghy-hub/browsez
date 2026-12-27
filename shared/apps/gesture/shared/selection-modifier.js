@@ -47,7 +47,24 @@
     const replaceContentEditableSelection = (snapshot, nextText) => {
         const { target } = snapshot;
         const safeText = String(nextText || '');
-        const selection = window.getSelection?.();
+        // Chặn lần cuối range đã tách cây trước khi ghi: không chèn vào cây chết rồi báo thành công.
+        const snapshotRange = snapshot.range;
+        if (snapshotRange) {
+            if (snapshotRange.startContainer?.isConnected === false || snapshotRange.endContainer?.isConnected === false) {
+                return false;
+            }
+            const contains = typeof target?.contains === 'function' ? target.contains.bind(target) : null;
+            if (contains && snapshotRange.startContainer && !contains(snapshotRange.startContainer)) return false;
+            if (contains && snapshotRange.endContainer && !contains(snapshotRange.endContainer)) return false;
+        }
+        let selection = null;
+        try {
+            const root = target?.getRootNode?.();
+            if (root && root !== document && typeof root.getSelection === 'function') selection = root.getSelection();
+        } catch {
+            // Shadow root không mở được selection: rơi về selection của document.
+        }
+        selection = selection || window.getSelection?.() || document.getSelection?.();
         if (!selection) {
             return false;
         }

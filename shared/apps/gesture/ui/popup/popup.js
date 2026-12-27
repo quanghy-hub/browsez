@@ -59,7 +59,9 @@
             appState.config = c;
         },
         render: () => appState.render(),
-        getPendingSave: () => appState.pendingSave
+        getPendingSave: () => appState.pendingSave,
+        // Function declaration below is hoisted, so referencing it here is safe.
+        flushPendingSave
     });
 
     // Set when storage changes (content script / cloud) while a save snapshot is in
@@ -149,6 +151,25 @@
         appState.pendingSave = currentSave;
         return currentSave;
     };
+
+    // Flush a pending debounced autosave (run it now instead of leaving the
+    // 250ms timer armed) and drain in-flight/queued saves. Sync actions
+    // (pull/verify/switch) must call this before replacing appState.config,
+    // or the armed timer would later save the re-rendered form and silently
+    // discard the typed-but-unsaved edit.
+    async function flushPendingSave() {
+        if (appState.saveTimer) {
+            window.clearTimeout(appState.saveTimer);
+            appState.saveTimer = 0;
+            runSave().catch(() => {
+                // The drain loop below awaits pendingSave and surfaces the error.
+            });
+        }
+        let pending;
+        while ((pending = appState.pendingSave)) {
+            await pending;
+        }
+    }
 
     const getActiveTab = () =>
         new Promise((resolve) => {

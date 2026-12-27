@@ -2,8 +2,8 @@
 
 ## 1. Operational Commands (Single Source of Truth)
 
-- **Run Tests**: `npm test` (Runs `node tests/run.js` — all tests must pass)
-- **Build Bundles**: `npm run build` (Runs `node scripts/build.js` — bundles into `dist/`)
+- **Run Tests** (from repo root): `node shared/scripts/test-apps.mjs --app=gesture` — builds each platform into `dist/<platform>/gesture/` and runs tests there; in-source `npm test` cannot work because tests only exist/run against the `dist/` copy the shared kits are copied into
+- **Build Bundles** (from repo root): `node shared/scripts/build-platform.mjs --platform=chromez --app=gesture` — copies source + shared kits into `dist/chromez/gesture/` and bundles there (in-source `node scripts/build.js` only works on that `dist/` copy)
 - **Lint Check**: `npm run lint`
 
 ## 2. Architecture & Subsystems

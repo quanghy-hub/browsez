@@ -331,6 +331,10 @@
                     const droppedEnd = previousWords.length - overlap;
                     if (consumed < droppedEnd) carry.push(...previousWords.slice(consumed, droppedEnd));
                     state.consumedWordCount = Math.max(0, consumed - droppedEnd);
+                } else if (consumed > currentWords.length) {
+                    // ASR thu hồi (retraction): text rút ngắn còn ít từ hơn số từ đã tiêu thụ — các từ
+                    // đuôi của text cũ đã bị rút lại, không mang sang chèn trước text đã sửa.
+                    state.consumedWordCount = 0;
                 } else {
                     // Cue mới: phần còn lại của cue cũ (chưa kịp hiện) đi trước cue mới, không bị bỏ.
                     carry.push(...previousWords.slice(consumed));

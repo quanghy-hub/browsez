@@ -46,16 +46,26 @@
 
     // Nguồn của một câu phụ đề, để background bỏ bước nhận diện và đi thẳng model offline:
     // 1. Biết ngôn ngữ của track thì dùng nó (video lồng tiếng Việt có track tiếng Việt, v.v.).
-    // 2. Chưa biết: chữ Việt thì 'vi'; chữ Latin khác mặc định tiếng Anh (trừ khi đích là tiếng Anh);
-    //    chữ không phải Latin (Nhật, Nga...) để background tự quyết.
+    // 2. Chưa biết: chữ Việt thì 'vi'; chữ Latin có từ tiếng Anh đặc trưng thì 'en'; còn lại trả ''
+    //    (auto) để background tự nhận diện — KHÔNG mặc định mọi chữ Latin là tiếng Anh (Tây Ban Nha/
+    //    Đức/Việt không dấu sẽ bị gửi và cache như tiếng Anh). Từ trùng nghĩa giữa các ngôn ngữ Latin
+    //    (a, in, so, will...) cố ý không đưa vào danh sách.
+    const ENGLISH_SIGNAL_WORDS = new Set([
+        'hello', 'there', 'again', 'thanks', 'thank', 'please', 'welcome', 'sorry', 'goodbye', 'really', 'very', 'just',
+        'today', 'tomorrow', 'yesterday', 'tonight', 'morning', 'afternoon', 'evening', 'friends', 'friend', 'world',
+        'you', 'your', 'yours', 'she', 'they', 'them', 'their', 'this', 'that', 'these', 'those', 'here', 'what',
+        'when', 'where', 'why', 'how', 'who', 'have', 'had', 'were', 'would', 'could', 'should', 'shall',
+        'good', 'great', 'right', 'know', 'think', 'want', 'like', 'going', 'never', 'always', 'everyone', 'something',
+        'nothing', 'everything', 'because', 'with', 'from', 'about', 'after', 'before', 'over', 'under'
+    ]);
+    const looksEnglish = (text) =>
+        (String(text || '').toLowerCase().match(/\p{L}+/gu) || []).some((word) => ENGLISH_SIGNAL_WORDS.has(word));
     const resolveSourceLanguage = (text, targetLanguage) => {
         const hint = baseLang(sourceLanguageProvider());
         if (hint) return hint;
         if (isMostlyVietnamese(text)) return 'vi';
         if (baseLang(targetLanguage) === 'en') return '';
-        const letters = text.match(/\p{L}/gu) || [];
-        const latin = text.match(/\p{Script=Latin}/gu) || [];
-        return letters.length && latin.length >= letters.length * 0.9 ? 'en' : '';
+        return looksEnglish(text) ? 'en' : '';
     };
 
     const keyFor = (text, targetLanguage = cacheLanguage) => {

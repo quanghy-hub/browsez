@@ -14,6 +14,7 @@
         const state = {
             suppressUntil: 0,
             lpFired: false,
+            lpFiredAt: 0,
             rcHandled: false,
             rcHandledAt: 0,
             closeClick: { last: null },
@@ -56,6 +57,18 @@
             try {
                 const selection = globalThis.getSelection?.() || document.getSelection?.();
                 return !!selection && !selection.isCollapsed;
+            } catch {
+                return false;
+            }
+        };
+        const isMediaTarget = (el) => {
+            let node = el;
+            if (node?.nodeType === 3) node = node.parentElement;
+            if (!node || node.nodeType !== 1) return false;
+            const tag = String(node.tagName || '').toUpperCase();
+            if (['IMG', 'VIDEO', 'PICTURE', 'FIGURE', 'CANVAS', 'SVG', 'AUDIO', 'EMBED', 'OBJECT'].includes(tag)) return true;
+            try {
+                return !!node.closest?.('img,video,picture,figure,canvas,svg,audio,embed,object');
             } catch {
                 return false;
             }
@@ -144,6 +157,7 @@
             cancelLongPress();
             resetPagerState();
             state.lpFired = false;
+            state.lpFiredAt = 0;
             clearRcHandled();
             state.closeClick.last = null;
             state.suppressUntil = 0;
@@ -167,13 +181,48 @@
             'contextmenu',
             (event) => {
                 if (guard(event)) return;
-                if (state.lpFired || state.lp.active) {
+                // lpFired chỉ chắn contextmenu trong cửa sổ 1s (như mobile) và được tiêu thụ
+                // sau lần chắn đầu tiên, tránh chắn vô thời hạn khi người dùng thả chuột ngoài cửa sổ.
+                const lpFresh = state.lpFired && Date.now() - (state.lpFiredAt || 0) <= 1000;
+                if (lpFresh || state.lp.active) {
                     event.preventDefault();
                     event.stopPropagation();
+                    if (lpFresh) {
+                        state.lpFired = false;
+                        state.lpFiredAt = 0;
+                    }
+                } else if (state.lpFired) {
+                    state.lpFired = false;
+                    state.lpFiredAt = 0;
                 }
             },
             true
         );
+
+        // Vùng overflow-x cuộn được (kể cả có tabindex) giữ ArrowLeft/Right của chính nó:
+        // pager không được cướp phím ở đó. body/html là vùng cuộn của trang thì pager vẫn chạy.
+        const isInHorizontallyScrollableRegion = (event) => {
+            const path = event.composedPath?.() || [event.target];
+            for (const node of path) {
+                if (!(node instanceof Element)) continue;
+                const tag = String(node.tagName || '').toUpperCase();
+                if (tag === 'BODY' || tag === 'HTML') continue;
+                const hasScrollableBox =
+                    typeof node.scrollWidth === 'number' && typeof node.clientWidth === 'number' && node.scrollWidth > node.clientWidth + 1;
+                if (!hasScrollableBox) continue;
+                const getOverflowX = () => {
+                    try {
+                        return typeof getComputedStyle === 'function' ? getComputedStyle(node).overflowX || '' : '';
+                    } catch {
+                        return '';
+                    }
+                };
+                const overflowX = getOverflowX();
+                const scrollableOverflow = overflowX === 'auto' || overflowX === 'scroll' || overflowX === 'overlay';
+                if (scrollableOverflow || (typeof node.tabIndex === 'number' && node.tabIndex >= 0)) return true;
+            }
+            return false;
+        };
 
         addListener(
             window,
@@ -193,14 +242,20 @@
                 if (hasNonCollapsedSelection()) return;
                 // Slider/tablist/carousel dùng ArrowLeft/Right của riêng chúng.
                 try {
-                    if (realTarget instanceof Element && realTarget.closest('[role="slider"], [role="tablist"]')) return;
+                    if (
+                        realTarget instanceof Element &&
+                        realTarget.closest('[role="slider"], [role="tablist"], [role="tree"], [role="grid"], [role="treegrid"], [role="listbox"], [role="spinbutton"]')
+                    )
+                        return;
                 } catch {
                     // closest không hỗ trợ selector: rơi xuống kiểm tra role ở path.
                 }
                 for (const node of event.composedPath?.() || [realTarget]) {
                     const role = node?.getAttribute?.('role');
-                    if (role === 'slider' || role === 'tablist') return;
+                    if (role === 'slider' || role === 'tablist' || role === 'tree' || role === 'grid' || role === 'treegrid' || role === 'listbox' || role === 'spinbutton') return;
+                    if (node?.getAttribute?.('aria-roledescription') === 'carousel') return;
                 }
+                if (isInHorizontallyScrollableRegion(event)) return;
                 if (isVideoAtPointer()) return;
 
                 const dir = event.key === 'ArrowRight' ? 1 : -1;
@@ -208,15 +263,21 @@
 
                 event.preventDefault();
                 event.stopPropagation();
-                clearTimeout(state.pager.timer);
-                // Tích lũy mọi lần nhấn (kể cả keydown repeat khi giữ phím) rồi chỉ
-                // navigate một lần khi hết đợt debounce 180ms.
-                state.pager.hops = dir !== state.pager.dir ? 1 : Math.min(state.pager.hops + 1, 50);
-                state.pager.dir = dir;
+                // Key-repeat khi giữ phím không cộng hop: chỉ gia hạn debounce, tránh
+                // giữ phím ~0.5s là overshoot tới trang First/Last.
+                if (!event.repeat) {
+                    clearTimeout(state.pager.timer);
+                    state.pager.hops = dir !== state.pager.dir ? 1 : Math.min(state.pager.hops + 1, 50);
+                    state.pager.dir = dir;
+                } else if (dir !== state.pager.dir || !state.pager.hops) {
+                    state.pager.hops = 1;
+                    state.pager.dir = dir;
+                }
                 showPagerIcon(dir, state.pager.hops, maxHops);
 
                 const currentDir = dir;
                 const currentHops = state.pager.hops;
+                clearTimeout(state.pager.timer);
                 state.pager.timer = window.setTimeout(() => {
                     state.pager.timer = null;
                     hidePagerIcon();
@@ -238,6 +299,7 @@
             (event) => {
                 updatePointerPosition(event);
                 state.lpFired = false;
+                state.lpFiredAt = 0;
                 clearRcHandled();
                 state.lastPointerType = event.pointerType || '';
                 state.lastPointerTypeAt = Date.now();
@@ -274,6 +336,7 @@
                     const href = linkHref(link);
                     if (!href || !/^https?:/i.test(href)) return;
                     state.lpFired = true;
+                    state.lpFiredAt = Date.now();
                     openTabSafe(href, cfgNow.lpress.mode, context, suppress);
                 }, getConfig().lpress.ms);
             },
@@ -331,15 +394,25 @@
         // Bắt đầu kéo/chọn chữ thì long-press không được cướp thao tác.
         addListener(window, 'dragstart', cancelLongPress, true);
         addListener(window, 'selectionchange', cancelLongPress, true);
+        // Alt-Tab/ẩn tab khi đang giữ chuột: huỷ long-press như mobile, không mở tab khi unfocused.
+        addListener(window, 'blur', cancelLongPress);
+        if (typeof document?.addEventListener === 'function') {
+            addListener(document, 'visibilitychange', () => {
+                if (document.hidden) cancelLongPress();
+            });
+        }
 
         addListener(
             window,
             'click',
             (event) => {
                 if (!state.lpFired) return;
+                const lpFresh = Date.now() - (state.lpFiredAt || 0) <= 1000;
+                state.lpFired = false;
+                state.lpFiredAt = 0;
+                if (!lpFresh) return;
                 event.preventDefault();
                 event.stopPropagation();
-                state.lpFired = false;
             },
             true
         );
@@ -356,8 +429,8 @@
                     state.closeClick.last = null;
                     return;
                 }
-                // Double-click chọn chữ không đóng tab: chỉ cử chỉ ở vùng trống mới đóng.
-                if (hasNonCollapsedSelection() || isTextTarget(realTarget)) {
+                // Double-click chọn chữ/chụp ảnh (img/figure/svg...) không đóng tab: chỉ cử chỉ ở vùng trống mới đóng.
+                if (hasNonCollapsedSelection() || isTextTarget(realTarget) || isMediaTarget(realTarget)) {
                     state.closeClick.last = null;
                     return;
                 }
@@ -380,30 +453,8 @@
         );
 
         const pageLoadTime = Date.now();
-        addListener(
-            window,
-            'mousedown',
-            (event) => {
-                clearRcHandled();
-                if (event.button !== 2 || isEditable(realTargetOf(event))) return;
-                if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
-                if (!isUserEvent(event)) return;
-
-                const cfg = getConfig();
-                const now = Date.now();
-                if (now - pageLoadTime < 1000) return;
-
-                const link = getValidLink(event);
-                if (link && cfg.enabled && cfg.rclick.enabled) {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    markRcHandled();
-                    openTabSafe(linkHref(link), cfg.rclick.mode, context, suppress);
-                    return;
-                }
-            },
-            true
-        );
+        // Right-click mở tab chỉ qua contextmenu bên dưới: mở ngay ở mousedown sẽ
+        // preventDefault/stopPropagation và giết right-drag (kéo link lên thanh địa chỉ...).
 
         addListener(
             window,

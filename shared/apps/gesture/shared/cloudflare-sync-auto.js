@@ -9,6 +9,7 @@
     let autoSyncTimer = 0;
     let autoSyncRunning = false;
     let pendingReschedule = false;
+    let syncFailed = false;
     let consecutiveFailures = 0;
     let alarmListenerRegistered = false;
     let latestGetConfig = null;
@@ -39,6 +40,7 @@
         }
         autoSyncRunning = true;
         pendingReschedule = false;
+        syncFailed = false;
         const getConfig = latestGetConfig || (() => ext.shared.storage?.getConfig?.());
         const onStatus = latestOnStatus;
         try {
@@ -69,6 +71,10 @@
                 await stateManager.setAuthFailed?.(true);
             } else {
                 consecutiveFailures += 1;
+                // Lỗi tạm thời (500/timeout/mạng): phải hẹn lại lượt thử với
+                // backoff ở finally, nếu không sync đứng yên tới lần sửa setting
+                // kế tiếp. 401 đã latch authFailed nên scheduleAutoSync tự bỏ qua.
+                syncFailed = true;
             }
             const message = `Auto sync failed: ${error.message}`;
             await stateManager.persistStatus(message, 'err');
@@ -76,8 +82,9 @@
             console.error('[GestureExtension] Cloudflare auto sync failed', error);
         } finally {
             autoSyncRunning = false;
-            if (pendingReschedule) {
+            if (pendingReschedule || syncFailed) {
                 pendingReschedule = false;
+                syncFailed = false;
                 await scheduleAutoSync(latestGetConfig, latestOnStatus);
             }
         }

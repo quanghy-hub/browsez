@@ -33,6 +33,9 @@
         let video = null;
         let timer = 0;
         let lastIndex = -1;
+        let lastTrackSignature = '';
+        let lastCuesRef = null;
+        let boundTextTracks = null;
         let speakingToken = 0;
         let duck = null; // { original, applied }
 
@@ -93,9 +96,47 @@
             return true;
         };
 
+        // Chỉ ĐỌC thông tin track đang showing (không bao giờ đổi mode): chữ ký để phát hiện
+        // đổi ngôn ngữ/track giữa chừng và ngắt lời đọc ngôn ngữ cũ.
+        const showingTrackSignature = () => {
+            try {
+                const tracks = video?.textTracks;
+                for (let index = 0; index < (tracks?.length || 0); index += 1) {
+                    const track = tracks[index];
+                    if (track?.mode === 'showing') return [track.language || '', track.label || '', track.kind || ''].join('|');
+                }
+            } catch {
+                // textTracks giả/khác API: bỏ qua, tick vẫn chạy theo cues.
+            }
+            return '';
+        };
+        const onTrackChange = () => {
+            if (!video) return;
+            stopSpeaking();
+            lastIndex = -1;
+            lastTrackSignature = showingTrackSignature();
+            lastCuesRef = null;
+        };
+
         const tick = () => {
             if (!video || !state.enabled || video.paused) return;
             const cues = getCues(video);
+            // Đổi track/ngôn ngữ: lời đang đọc của track cũ phải dừng ngay, không đọc hết câu cũ.
+            // Transcript bị thay toàn bộ (cue đầu khác hẳn) cũng tính là đổi nguồn.
+            const signature = showingTrackSignature();
+            const first = cues?.[0];
+            const previousFirst = lastCuesRef?.[0];
+            const cuesReplaced =
+                !!previousFirst &&
+                !!first &&
+                cues !== lastCuesRef &&
+                (first.startTime !== previousFirst.startTime || first.text !== previousFirst.text);
+            if ((lastTrackSignature && signature !== lastTrackSignature) || cuesReplaced) {
+                stopSpeaking();
+                lastIndex = -1;
+            }
+            lastTrackSignature = signature;
+            lastCuesRef = cues;
             if (!cues.length) return;
             const time = Number(video.currentTime) || 0;
             const index = findCueIndex(cues, time);
@@ -157,8 +198,18 @@
             ['ended', onEnded]
         ];
 
+        const detachTextTracks = () => {
+            try {
+                boundTextTracks?.removeEventListener?.('change', onTrackChange);
+            } catch {
+                // Bỏ qua lỗi từ textTracks giả.
+            }
+            boundTextTracks = null;
+        };
+
         const stop = () => {
             if (video) EVENTS.forEach(([name, handler]) => video.removeEventListener(name, handler));
+            detachTextTracks();
             globalThis.clearInterval(timer);
             timer = 0;
             stopSpeaking();
@@ -166,6 +217,8 @@
             speaker.destroy?.();
             video = null;
             lastIndex = -1;
+            lastTrackSignature = '';
+            lastCuesRef = null;
         };
 
         const start = (nextVideo) => {
@@ -176,7 +229,17 @@
             stop();
             video = nextVideo;
             lastIndex = -1;
+            lastTrackSignature = showingTrackSignature();
+            lastCuesRef = null;
             EVENTS.forEach(([name, handler]) => video.addEventListener(name, handler));
+            try {
+                if (video.textTracks && typeof video.textTracks.addEventListener === 'function') {
+                    video.textTracks.addEventListener('change', onTrackChange);
+                    boundTextTracks = video.textTracks;
+                }
+            } catch {
+                boundTextTracks = null;
+            }
             timer = globalThis.setInterval(tick, tickMs());
             return true;
         };

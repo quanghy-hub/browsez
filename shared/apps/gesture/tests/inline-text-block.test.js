@@ -167,16 +167,20 @@ module.exports = async ({ runTest, assert }) => {
         assert.equal(block.text, long);
     });
 
-    await runTest('getTextBlock: đoạn 2500 ký tự bị bỏ (null), không cắt lấy phần đầu', () => {
+    await runTest('getTextBlock: đoạn 2500 ký tự được trả về đủ (cap 10000), quá cap bị bỏ, không cắt lấy phần đầu', () => {
         const detector = detectorOf(createTextBlockSandbox());
-        assert.equal(detector.getTextBlock(new FakeElement('p', { innerText: 'abcdefghij'.repeat(250) })), null);
+        const block = detector.getTextBlock(new FakeElement('p', { innerText: 'abcdefghij'.repeat(250) }));
+        assert.equal(block?.text.length, 2500, '2500-char paragraph is a candidate under the 10000 cap');
+        assert.equal(detector.getTextBlock(new FakeElement('p', { innerText: 'abcdefghij'.repeat(1100) })), null, '11000-char paragraph exceeds the cap and is rejected whole');
     });
 
-    await runTest('getTextBlock: block một dòng ≤ 2200 nhưng bản dịch giữ xuống dòng > 2200 thì bỏ, không cắt', () => {
+    await runTest('getTextBlock: block giữ xuống dòng ≤ cap được trả về nguyên; quá cap thì bỏ, không cắt', () => {
         const detector = detectorOf(createTextBlockSandbox());
-        // Một dòng: 2199 ký tự (qua heuristic). Giữ xuống dòng: 2398 ký tự (quá giới hạn).
-        const multiline = Array(200).fill('abcdefghij').join('\n\n');
-        assert.equal(detector.getTextBlock(new FakeElement('p', { innerText: multiline })), null);
+        const multiline = Array(200).fill('abcdefghij').join('\n\n'); // 2398 ký tự giữ xuống dòng
+        const block = detector.getTextBlock(new FakeElement('p', { innerText: multiline }));
+        assert.equal(block?.text, multiline, 'multiline text under the cap is returned intact');
+        const overCap = Array(900).fill('abcdefghij').join('\n\n'); // 10798 ký tự
+        assert.equal(detector.getTextBlock(new FakeElement('p', { innerText: overCap })), null, 'multiline text over the cap is rejected whole');
     });
 
     await runTest('hitTestTextBlock: block dưới điểm chạm đi lên từ span và giữ xuống dòng', () => {

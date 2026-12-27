@@ -8,6 +8,7 @@
         const createCaptionObserver = (onChange) => {
             let mutationObserver = null;
             let target = null;
+            let observedRoots = [];
             let debounceTimer = 0;
             let maxWaitTimer = 0;
             let pollTimer = 0;
@@ -40,16 +41,33 @@
                     maxWaitTimer = window.setTimeout(flushOnChange, delay);
                 }
             };
+            // Chỉ quan sát cây caption + nút CC (thay đổi chữ/class ở đó mới cần render); quan sát
+            // toàn bộ player khiến time-display/hover mutation cũng kích render ~10 lần/giây.
+            // Thêm quan sát nông (childList trực tiếp) trên player để phát hiện caption container
+            // mới được gắn/thay thế, rồi poll gắn lại đúng root đó.
+            const CAPTION_ROOTS_SELECTOR = '.caption-window, .ytp-caption-window-container, .captions-text, .ytp-subtitles-button';
+            const collectCaptionRoots = (player) => {
+                if (!player) return [];
+                try {
+                    return [...(player.querySelectorAll?.(CAPTION_ROOTS_SELECTOR) || [])];
+                } catch {
+                    return [];
+                }
+            };
             const bindToCurrentPlayer = () => {
                 const player = document.querySelector('#movie_player, .html5-video-player');
-                if (player === target) {
+                const roots = collectCaptionRoots(player);
+                const sameRoots = roots.length === observedRoots.length && roots.every((root, index) => root === observedRoots[index]);
+                if (player === target && sameRoots) {
                     return;
                 }
                 mutationObserver?.disconnect();
                 target = player;
+                observedRoots = roots;
                 if (target) {
                     mutationObserver = mutationObserver || new MutationObserver(scheduleOnChange);
-                    mutationObserver.observe(target, OBSERVE_OPTIONS);
+                    for (const root of roots) mutationObserver.observe(root, OBSERVE_OPTIONS);
+                    mutationObserver.observe(target, { childList: true });
                 }
             };
             const schedulePoll = () => {
@@ -83,6 +101,7 @@
                     mutationObserver?.disconnect();
                     mutationObserver = null;
                     target = null;
+                    observedRoots = [];
                     window.clearTimeout(debounceTimer);
                     window.clearTimeout(maxWaitTimer);
                     debounceTimer = 0;

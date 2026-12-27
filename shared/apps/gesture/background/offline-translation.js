@@ -104,6 +104,24 @@
     // Cặp đã qua kiểm sha256 model/lex/vocab trong vòng đời SW này (một lần/cặp).
     const verifiedPairs = new Set();
 
+    // Cache sẵn sàng chỉ sống theo modelGeneration + TTL: tải xong/xoá model/state
+    // đổi từ realm khác đều tăng generation và xoá verifiedPairs, còn TTL chặn trường
+    // hợp file bị đổi ngoài tầm kiểm soát của SW này trong lúc SW sống lâu. Giới hạn
+    // còn lại: thay đổi IDB hoàn toàn ngoài kênh storage chỉ được phát hiện sau TTL.
+    let modelGeneration = 0;
+    let readyCacheGeneration = -1;
+    let readyCacheAt = 0;
+    const READY_CACHE_TTL_MS = 30000;
+    const PREWARM_GATE_KEY = 'gestureOfflinePrewarmAt';
+    const PREWARM_GATE_MS = 10 * 60 * 1000;
+    let lastPrewarmAt = 0;
+    function invalidateModelCache() {
+        modelGeneration += 1;
+        readyCache = null;
+        readyCacheAt = 0;
+        verifiedPairs.clear();
+    }
+
     // Lý do lượt dịch offline gần nhất thất bại (trước đây mọi lỗi đều bị nuốt
     // thành null nên không truy được vì sao lượt đó rơi xuống online). Lỗi ghi
     // theo cặp để lượt dịch của cặp/tab khác không bị gán nhầm lý do.
@@ -151,11 +169,31 @@
             if (saved && saved[STATE_KEY]) {
                 state = { ...state, ...saved[STATE_KEY] };
                 if (state.status === 'downloading') {
-                    state = { ...state, status: 'idle', label: '', error: '' };
+                    // SW từng chết giữa lúc tải: không lặng lẽ về idle như chưa có gì.
+                    // Giữ step/label để thấy dừng ở file nào; tải lại sẽ bỏ qua file
+                    // đã khớp pin trong IDB nên coi như resume theo từng file.
+                    state = {
+                        ...state,
+                        status: 'error',
+                        error: 'Tải offline bị gián đoạn (service worker đã dừng). Nhấn tải lại để tiếp tục — các file đã tải xong được giữ lại.'
+                    };
+                    chrome.storage.local.set({ [STATE_KEY]: state }).catch(() => {});
                 }
             }
         })
         .catch(() => {});
+
+    // State offline đổi từ realm khác (vd nơi khác xoá/tải lại model): cache sẵn sàng
+    // và verifiedPairs của SW này không còn đúng, huỷ để lần kiểm tra sau đọc lại IDB.
+    try {
+        chrome.storage.onChanged?.addListener((changes, areaName) => {
+            if (areaName === 'local' && changes[STATE_KEY]) {
+                invalidateModelCache();
+            }
+        });
+    } catch {
+        // Không nghe được storage change: TTL trong isReady() vẫn chặn cache quá cũ.
+    }
 
     async function computeInstalled() {
         try {
@@ -218,7 +256,7 @@
             if (!(await storedMatchesPin(item, await idbGet(item.key)))) {
                 recordFailure('model-corrupt', item.key, pairKey);
                 await Promise.all(keys.map((key) => idbDelete(key).catch(() => {})));
-                readyCache = null;
+                invalidateModelCache();
                 throw new Error(`Model offline hỏng (sai sha256): ${item.key}`);
             }
         }
@@ -394,9 +432,14 @@
     }
 
     async function isReady() {
-        if (readyCache !== null) {
+        if (
+            readyCache !== null &&
+            readyCacheGeneration === modelGeneration &&
+            Date.now() - readyCacheAt < READY_CACHE_TTL_MS
+        ) {
             return readyCache;
         }
+        const generation = modelGeneration;
         const files = await Promise.all(TRANSLATE_REQUIRED_KEYS.map((key) => idbGet(key)));
         let ready = files.every((file) => !!file);
         if (ready) {
@@ -410,6 +453,8 @@
             }
         }
         readyCache = ready;
+        readyCacheGeneration = generation;
+        readyCacheAt = Date.now();
         return readyCache;
     }
 
@@ -454,11 +499,36 @@
         return true;
     }
 
-    async function prewarm() {
+    // Prewarm khi SW thức dậy chỉ chạy tối đa một lần mỗi PREWARM_GATE_MS (mốc lưu
+    // ở storage nên qua được các lần SW ngủ/thức): trước đây mọi lần wake đều nạp
+    // lại ~40MB WASM vào offscreen. force=true (vừa tải xong) bỏ qua cổng này.
+    async function prewarm(force = false) {
         let currentPairKey = null;
         try {
             if (!(await isEnabled()) || !(await isReady())) {
                 return false;
+            }
+            if (!force) {
+                const now = Date.now();
+                if (lastPrewarmAt && now - lastPrewarmAt < PREWARM_GATE_MS) {
+                    return false;
+                }
+                try {
+                    const saved = await chrome.storage.local.get(PREWARM_GATE_KEY);
+                    const stampedAt = Number(saved?.[PREWARM_GATE_KEY]);
+                    if (Number.isFinite(stampedAt) && stampedAt > 0 && now - stampedAt < PREWARM_GATE_MS) {
+                        lastPrewarmAt = stampedAt;
+                        return false;
+                    }
+                } catch {
+                    // Đọc mốc lỗi: cứ prewarm như thường, cùng lắm tốn thêm một lần nạp.
+                }
+            }
+            lastPrewarmAt = Date.now();
+            try {
+                await chrome.storage.local.set({ [PREWARM_GATE_KEY]: lastPrewarmAt });
+            } catch {
+                // Ghi mốc lỗi: cổng trong bộ nhớ vẫn chặn các wake còn lại của SW này.
             }
             for (const pairKey of Object.keys(PAIRS)) {
                 currentPairKey = pairKey;
@@ -506,12 +576,12 @@
                 if (generation !== downloadGeneration) {
                     return cancelled();
                 }
-                readyCache = null;
-                verifiedPairs.clear();
+                invalidateModelCache();
                 deleteSwModels();
                 await setState({ status: 'ready', step: TOTAL_STEPS, label: 'Đã sẵn sàng', error: '' });
                 // Nạp sẵn vào bộ nhớ để lượt dịch đầu tiên không trả chi phí nạp lạnh.
-                void prewarm();
+                // force: model vừa thay đổi, không để cổng prewarm lúc SW thức bỏ qua.
+                void prewarm(true);
                 return { ok: true };
             } catch (error) {
                 if (generation !== downloadGeneration) {
@@ -546,8 +616,10 @@
             }
         }
         await Promise.all([...TRANSLATE_REQUIRED_KEYS, ...LEGACY_KEYS].map((key) => idbDelete(key)));
+        invalidateModelCache();
         readyCache = false;
-        verifiedPairs.clear();
+        readyCacheGeneration = modelGeneration;
+        readyCacheAt = Date.now();
         loadInFlight.clear();
         resetSwRuntime();
         // Giải phóng WASM Bergamot đang nằm trong offscreen.
@@ -580,6 +652,10 @@
                 await ensureModelLoaded(pairKey);
             } catch (error) {
                 recordFailure('load-failed', error, pairKey);
+                // Model có thể hỏng sau khi đã verify trong đời SW này: bỏ cache để
+                // lần sau kiểm lại từ IDB (kể cả sha256) thay vì tin bản đã verify.
+                readyCache = null;
+                verifiedPairs.delete(pairKey);
                 return null;
             }
 

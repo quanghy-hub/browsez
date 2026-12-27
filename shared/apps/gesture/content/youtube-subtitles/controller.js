@@ -70,11 +70,14 @@
             }
         };
 
+        // Gán sau khi videoSync/prefetcher/syncTts sẵn sàng (render đầu chỉ chạy sau đó).
+        let rebindVideo = null;
         const captionManager = youtubeSubtitles.createCaptionManager({
             state,
             settings: () => settings,
             persistSettings,
-            invalidatePendingRender
+            invalidatePendingRender,
+            onVideoReplaced: (video) => rebindVideo?.(video)
         });
 
         const prefetcher = youtubeSubtitles.createPrefetcher({
@@ -154,6 +157,16 @@
                 captionManager.resetCaptionState();
             }
         });
+
+        // <video> thay element giữa trang (không qua applyMode): gắn lại sync, prefetch và TTS
+        // cho element mới; reset chunking của element cũ để caption mới không bị dedupe nuốt mất.
+        rebindVideo = (video) => {
+            invalidatePendingRender();
+            captionManager.resetCaptionState();
+            videoSync.bindVideoSync(video);
+            if (state.enabled) prefetcher.pump({ force: true });
+            syncTts();
+        };
 
         // Dừng cả bộ máy (khi đổi trang, huỷ extension, hoặc không còn gì để chạy).
         const stopTranslationMode = () => {

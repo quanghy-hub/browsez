@@ -65,7 +65,11 @@
             }
             if (!ctx.curVid) return;
             if (ctx.curVid.paused) ctx.curVid.play().catch(() => {});
-            else ctx.curVid.pause();
+            else {
+                // Stamp user-initiated pauses so auto-sync does not read them as a feed handoff.
+                ctx.state.lastUserPauseAt = performance.now();
+                ctx.curVid.pause();
+            }
         };
 
         // The agent letterboxes the player's video inside the frame (contain); object-fit does nothing on
@@ -391,7 +395,14 @@
                 });
                 if (ctx.floatedIframe) applyFloatedIframeLayout();
             };
+            // Resize while fullscreen is skipped above; re-normalize the box when fullscreen exits
+            // so stale inline layout cannot overflow the restored viewport.
+            const onFullscreenChange = () => {
+                if (!getFullscreenEl()) onWindowResize();
+            };
             document.addEventListener('keydown', onKeyDown, true);
+            document.addEventListener('fullscreenchange', onFullscreenChange);
+            document.addEventListener('webkitfullscreenchange', onFullscreenChange);
             window.addEventListener('resize', onWindowResize);
             window.addEventListener('orientationchange', onWindowResize);
             let observer = null;
@@ -404,6 +415,8 @@
             }
             return () => {
                 document.removeEventListener('keydown', onKeyDown, true);
+                document.removeEventListener('fullscreenchange', onFullscreenChange);
+                document.removeEventListener('webkitfullscreenchange', onFullscreenChange);
                 window.removeEventListener('resize', onWindowResize);
                 window.removeEventListener('orientationchange', onWindowResize);
                 observer?.disconnect();

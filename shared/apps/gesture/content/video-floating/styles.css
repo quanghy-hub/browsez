@@ -18,6 +18,7 @@
 /* Z-index comes from videoFloating.Z_INDEX (constants.js) applied inline in ui/shell.js:
    player < menu < icon. Do not hard-code stacking here. */
 #fvp-master-icon {
+    box-sizing: border-box;
     width: 46px;
     height: 46px;
     padding: 0;
@@ -102,7 +103,8 @@
     box-sizing: border-box;
 }
 
-.fvp-menu-item {
+/* Bare class names are scoped to our roots so host-page rules cannot collide with (or restyle) them. */
+#fvp-menu .fvp-menu-item {
     width: 100%;
     min-width: 0;
     padding: var(--space-4, 10px) var(--space-5, 12px);
@@ -121,24 +123,24 @@
     white-space: nowrap;
 }
 
-.fvp-menu-label {
+#fvp-menu .fvp-menu-label {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
-.fvp-menu-item:hover {
+#fvp-menu .fvp-menu-item:hover {
     background: rgba(255, 255, 255, 0.1);
 }
 
-.fvp-menu-item.active {
+#fvp-menu .fvp-menu-item.active {
     background: rgba(255, 255, 255, 0.08);
     color: #4caf50;
     font-weight: 600;
 }
 
-.fvp-menu-icon {
+#fvp-menu .fvp-menu-icon {
     width: 18px;
     height: 18px;
     display: inline-flex;
@@ -148,7 +150,7 @@
     flex: 0 0 auto;
 }
 
-.fvp-menu-icon-svg {
+#fvp-menu .fvp-menu-icon-svg {
     width: 18px;
     height: 18px;
     display: block;
@@ -165,6 +167,7 @@
 
 /* Player Container */
 #fvp-container {
+    box-sizing: border-box;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -281,7 +284,7 @@
     pointer-events: none;
 }
 
-.fvp-transition-layer {
+#fvp-container .fvp-transition-layer {
     position: absolute;
     inset: 0;
     display: flex;
@@ -292,27 +295,27 @@
     will-change: transform, opacity;
 }
 
-.fvp-transition-layer video {
+#fvp-container .fvp-transition-layer video {
     transition: none !important;
 }
 
-.fvp-transition-layer.is-outgoing-up,
-.fvp-transition-layer.is-outgoing-down {
+#fvp-container .fvp-transition-layer.is-outgoing-up,
+#fvp-container .fvp-transition-layer.is-outgoing-down {
     transform: translateY(0);
     opacity: 1;
 }
 
-.fvp-transition-layer.is-incoming-from-bottom {
+#fvp-container .fvp-transition-layer.is-incoming-from-bottom {
     transform: translateY(100%);
     opacity: 0.78;
 }
 
-.fvp-transition-layer.is-incoming-from-top {
+#fvp-container .fvp-transition-layer.is-incoming-from-top {
     transform: translateY(-100%);
     opacity: 0.78;
 }
 
-.fvp-transition-layer.is-outgoing-up.is-animating {
+#fvp-container .fvp-transition-layer.is-outgoing-up.is-animating {
     transform: translateY(-100%);
     opacity: 0.35;
     transition:
@@ -320,7 +323,7 @@
         opacity 0.22s ease;
 }
 
-.fvp-transition-layer.is-outgoing-down.is-animating {
+#fvp-container .fvp-transition-layer.is-outgoing-down.is-animating {
     transform: translateY(100%);
     opacity: 0.35;
     transition:
@@ -328,8 +331,8 @@
         opacity 0.22s ease;
 }
 
-.fvp-transition-layer.is-incoming-from-bottom.is-animating,
-.fvp-transition-layer.is-incoming-from-top.is-animating {
+#fvp-container .fvp-transition-layer.is-incoming-from-bottom.is-animating,
+#fvp-container .fvp-transition-layer.is-incoming-from-top.is-animating {
     transform: translateY(0);
     opacity: 1;
     transition:
@@ -338,7 +341,7 @@
 }
 
 /* Overlay Controls */
-.fvp-overlay {
+#fvp-container .fvp-overlay {
     position: absolute;
     left: 0;
     width: 100%;
@@ -351,7 +354,7 @@
     pointer-events: none;
 }
 
-.fvp-overlay > * {
+#fvp-container .fvp-overlay > * {
     pointer-events: auto;
 }
 
@@ -461,7 +464,7 @@
     box-shadow: 0 4px 15px rgba(0, 0, 0, 0.5);
 }
 
-.fvp-res-item {
+#fvp-container .fvp-res-item {
     padding: 6px 10px;
     font-size: var(--text-sm, 11px);
     font-weight: 500;
@@ -471,11 +474,11 @@
     transition: background 0.15s;
 }
 
-.fvp-res-item:hover {
+#fvp-container .fvp-res-item:hover {
     background: rgba(255, 255, 255, 0.1);
 }
 
-.fvp-res-item.active {
+#fvp-container .fvp-res-item.active {
     color: #1da6f0;
     font-weight: 600;
 }
@@ -594,7 +597,7 @@
 }
 
 /* Buttons */
-.fvp-btn {
+#fvp-container .fvp-btn {
     background: transparent;
     border: none;
     color: rgba(255, 255, 255, 0.9);
@@ -614,15 +617,15 @@
     touch-action: manipulation;
 }
 
-.fvp-btn:active,
-.fvp-btn:hover {
+#fvp-container .fvp-btn:active,
+#fvp-container .fvp-btn:hover {
     background: rgba(255, 255, 255, 0.2);
     transform: scale(0.95);
     color: #fff;
 }
 
 /* Resize Handles */
-.fvp-resize-handle {
+#fvp-container .fvp-resize-handle {
     position: absolute;
     z-index: 100;
     touch-action: none;
@@ -630,14 +633,14 @@
     height: 28px;
 }
 
-.fvp-resize-br {
+#fvp-container .fvp-resize-br {
     bottom: 34px;
     right: 34px;
     cursor: se-resize;
     z-index: 101;
 }
 
-.fvp-resize-br::after {
+#fvp-container .fvp-resize-br::after {
     content: '';
     position: absolute;
     bottom: 7px;
@@ -650,14 +653,14 @@
     border-radius: 0 0 2px 0;
 }
 
-.fvp-resize-bl {
+#fvp-container .fvp-resize-bl {
     bottom: 34px;
     left: 34px;
     cursor: sw-resize;
     z-index: 101;
 }
 
-.fvp-resize-bl::after {
+#fvp-container .fvp-resize-bl::after {
     content: '';
     position: absolute;
     bottom: 7px;
@@ -670,8 +673,10 @@
     border-radius: 0 0 0 2px;
 }
 
-/* Placeholder */
+/* Placeholder. The placeholder lives in the host page (not inside #fvp-container), so it cannot
+   be ancestor-scoped; the class name is kept because detection queries it by name. */
 .fvp-ph {
+    box-sizing: border-box;
     background: #111;
     border-radius: 8px;
     display: flex;
@@ -715,7 +720,9 @@
 /* ============================================
    VIDEO CONTROLS - SEEK NOTICE
    ============================================ */
-.vf-notice {
+/* The notice is appended to <body>/the fullscreen host, so it is pinned by id (#fvp-seek-notice,
+   set in seek-notice-ui.js) instead of the bare .vf-notice class. */
+#fvp-seek-notice {
     /* top/right are set from the media's rect (seek-notice-ui.js) */
     position: fixed;
     top: 12px;
@@ -739,7 +746,7 @@
     -webkit-backdrop-filter: blur(4px);
 }
 
-.vf-notice.show {
+#fvp-seek-notice.show {
     opacity: 1;
     transform: scale(1);
 }
@@ -756,13 +763,13 @@
         min-height: 36px;
     }
 
-    .fvp-resize-handle {
+    #fvp-container .fvp-resize-handle {
         width: 44px;
         height: 44px;
     }
 
-    .fvp-res-item,
-    .fvp-menu-item {
+    #fvp-container .fvp-res-item,
+    #fvp-menu .fvp-menu-item {
         min-height: 44px;
         display: flex;
         align-items: center;
@@ -772,7 +779,7 @@
 @media (prefers-reduced-motion: reduce) {
     #fvp-container,
     #fvp-container *,
-    .vf-notice,
+    #fvp-seek-notice,
     #fvp-master-icon,
     #fvp-menu {
         animation: none !important;

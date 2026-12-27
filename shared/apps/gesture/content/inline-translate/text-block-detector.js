@@ -15,7 +15,39 @@
         const normalized = normalizeBlockText(text);
         return normalized.length > 1000 ? `${normalized.slice(0, 1000)}|${normalized.length}` : normalized;
     };
-    const getElementText = (element) => normalizeBlockText(element?.innerText || '');
+    const OWN_TRANSLATION_BOX_SELECTOR = '.gesture-inline-translate-box';
+    const isOwnTranslationBox = (element) =>
+        !!element?.classList?.contains?.(OWN_TRANSLATION_BOX_SELECTOR) || !!element?.matches?.(OWN_TRANSLATION_BOX_SELECTOR);
+    // Candidate text must never include our own translation box: when an ancestor is
+    // promoted, the polluted textKey misses the existing box and the old translation is
+    // re-sent as if it were source text. Detach own boxes only for the read, then restore.
+    const readElementTextWithoutOwnBoxes = (element) => {
+        if (!element || isOwnTranslationBox(element)) return '';
+        const read = () => String(element.innerText || element.textContent || '');
+        let boxes;
+        try {
+            boxes = typeof element.querySelectorAll === 'function' ? [...element.querySelectorAll(OWN_TRANSLATION_BOX_SELECTOR)] : [];
+        } catch {
+            boxes = [];
+        }
+        if (!boxes.length) return read();
+        const detached = boxes.map((box) => ({ box, parent: box.parentNode || box.parentElement || null, next: box.nextSibling || null }));
+        for (const { box } of detached) box.remove?.();
+        try {
+            return read();
+        } finally {
+            for (const { box, parent, next } of [...detached].reverse()) {
+                if (!parent) continue;
+                try {
+                    if (typeof parent.insertBefore === 'function' && next) parent.insertBefore(box, next);
+                    else parent.appendChild?.(box);
+                } catch {
+                    // Box đã bị trang gỡ trong lúc đọc: không chèn lại được thì bỏ qua.
+                }
+            }
+        }
+    };
+    const getElementText = (element) => normalizeBlockText(readElementTextWithoutOwnBoxes(element));
 
     // Bản dịch giữ xuống dòng (list, thơ, block nhiều dòng). Heuristic vẫn dùng normalizeBlockText.
     const normalizeTranslatableText = (text) =>
@@ -32,10 +64,9 @@
     const SKIP_TAGS =
         /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|SVG|CANVAS|IFRAME|VIDEO|AUDIO|BUTTON|INPUT|SELECT|TEXTAREA|IMG|PICTURE|SOURCE|MAP|AREA|FORM|LABEL|TABLE|UL|OL|DL)$/;
     const MAX_WALK_DEPTH = 14;
-    // Block dài hơn thì bỏ, không cắt: cắt giữa câu sẽ làm bản dịch hỏng.
-    const MAX_BLOCK_CHARS = 2200;
-    // Reddit post bodies and comments are picked by explicit selectors, not by the size heuristic, so
-    // long ones stay translatable (the background splits long text into chunks).
+    // The background translator splits long text into chunks, so a long paragraph is
+    // translatable instead of being rejected outright; still cap to bound one request.
+    const MAX_BLOCK_CHARS = 10000;
     const MAX_REDDIT_BLOCK_CHARS = 10000;
 
     const isHiddenElement = (element) => {
@@ -77,7 +108,7 @@
         if (!(element instanceof HTMLElement) || !VALID_TAGS.test(element.tagName)) return false;
         if (!hasMeaningfulText(text) || text.length > MAX_BLOCK_CHARS) return false;
         if (PARAGRAPH_TAGS.test(element.tagName)) return text.length >= 20;
-        if (HEADING_TAGS.test(element.tagName)) return text.length >= 60;
+        if (HEADING_TAGS.test(element.tagName)) return text.length >= 20;
         if (!CONTAINER_FALLBACK_TAGS.test(element.tagName)) return false;
 
         const childBlocks = getMeaningfulChildBlocks(element, textCache);
@@ -151,9 +182,10 @@
         return !!element.matches?.(FLAIR_SELECTOR) || !!element.closest?.(FLAIR_SELECTOR);
     };
 
-    // Text trả về lấy từ đúng node đã chọn, giữ xuống dòng. Quá dài thì không có block (không cắt).
+    // Text trả về lấy từ đúng node đã chọn, giữ xuống dòng, không kể box dịch của chính ta.
     const toTextBlock = (node, maxChars = MAX_BLOCK_CHARS) => {
-        const text = normalizeTranslatableText(node.innerText || node.textContent || '');
+        if (!node || isOwnTranslationBox(node)) return null;
+        const text = normalizeTranslatableText(readElementTextWithoutOwnBoxes(node));
         return hasMeaningfulText(text) && text.length <= maxChars ? { text, node } : null;
     };
 
@@ -174,7 +206,7 @@
                 if (seen.has(el)) continue;
                 seen.add(el);
                 if (isFlairElement(el)) continue;
-                const raw = el.innerText || el.textContent || '';
+                const raw = readElementTextWithoutOwnBoxes(el);
                 const text = normalizeBlockText(raw);
                 if (!text || !hasMeaningfulText(text)) continue;
                 if (text.length < 24) continue;
@@ -198,7 +230,7 @@
         let current = originElement;
         while (current && current !== comment) {
             if (current instanceof HTMLElement && !isFlairElement(current)) {
-                const t = normalizeBlockText(current.innerText || current.textContent || '');
+                const t = normalizeBlockText(readElementTextWithoutOwnBoxes(current));
                 if (hasMeaningfulText(t) && t.length >= 30 && isParagraphLikeCandidate(current, t)) {
                     const block = toTextBlock(current);
                     if (block) {

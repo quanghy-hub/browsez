@@ -21,6 +21,9 @@
         const startTimeoutMs = youtubeSubtitles.TTS_START_TIMEOUT_MS || 4000;
         let token = 0;
         let watchdog = 0;
+        // Hàm gắn lại start-watchdog của chunk đang chờ bắt đầu; pause() tháo watchdog
+        // nên resume() phải gắn lại, nếu không câu không bắt đầu được sau resume sẽ treo mãi.
+        let armPendingWatchdog = null;
         // Đang ở trạng thái pause theo tín hiệu play/pause tường minh (scheduler):
         // speakChunk không được tự resume làm hỏng trạng thái đó.
         let paused = false;
@@ -142,6 +145,7 @@
         const cancel = () => {
             token += 1;
             paused = false;
+            armPendingWatchdog = null;
             globalThis.clearTimeout(watchdog);
             watchdog = 0;
             try {
@@ -280,12 +284,34 @@
                             let settled = false;
                             let chunkWatchdog = 0;
                             chunkPausedMs = 0;
+                            let armChunkWatchdog = () => {};
                             const clearChunkWatchdog = () => {
                                 if (chunkWatchdog) {
                                     globalThis.clearTimeout(chunkWatchdog);
                                     if (watchdog === chunkWatchdog) watchdog = 0;
                                     chunkWatchdog = 0;
                                 }
+                                if (armPendingWatchdog === armChunkWatchdog) armPendingWatchdog = null;
+                            };
+                            armChunkWatchdog = () => {
+                                if (settled || mine !== token || startedAt || paused) return;
+                                clearChunkWatchdog();
+                                chunkWatchdog = globalThis.setTimeout(() => {
+                                    if (settled || mine !== token || startedAt || paused) return;
+                                    settled = true;
+                                    if (armPendingWatchdog === armChunkWatchdog) armPendingWatchdog = null;
+                                    if (watchdog === chunkWatchdog) watchdog = 0;
+                                    chunkWatchdog = 0;
+                                    console.warn('[gesture-tts] speech did not start; voice:', voice?.name || '(default)');
+                                    try {
+                                        synth.cancel();
+                                    } catch {
+                                        // Vẫn phải settle bên dưới.
+                                    }
+                                    settle({ completed: false, error: 'không bắt đầu đọc' });
+                                }, startTimeoutMs);
+                                watchdog = chunkWatchdog;
+                                armPendingWatchdog = armChunkWatchdog;
                             };
                             utterance.onstart = () => {
                                 if (mine !== token) return;
@@ -316,25 +342,12 @@
                             };
                             // Chỉ resume khi không có tín hiệu pause tường minh: pause trong lúc chờ giọng
                             // (scheduler đã gọi pause()) không được bị câu này mở lại. Play thì scheduler tự resume.
+                            // Engine không bắt đầu đọc (không có giọng, bị treo): nhả để âm lượng video không bị hạ mãi;
+                            // pause() tháo watchdog này nên resume() gắn lại qua armPendingWatchdog.
+                            armPendingWatchdog = armChunkWatchdog;
                             if (!paused) synth.resume?.();
                             synth.speak(utterance);
-                            // Engine không bắt đầu đọc (không có giọng, bị treo): nhả để âm lượng video không bị hạ mãi.
-                            if (!paused) {
-                                chunkWatchdog = globalThis.setTimeout(() => {
-                                    if (settled || mine !== token || startedAt || paused) return;
-                                    settled = true;
-                                    if (watchdog === chunkWatchdog) watchdog = 0;
-                                    chunkWatchdog = 0;
-                                    console.warn('[gesture-tts] speech did not start; voice:', voice?.name || '(default)');
-                                    try {
-                                        synth.cancel();
-                                    } catch {
-                                        // Vẫn phải settle bên dưới.
-                                    }
-                                    settle({ completed: false, error: 'không bắt đầu đọc' });
-                                }, startTimeoutMs);
-                                watchdog = chunkWatchdog;
-                            }
+                            armChunkWatchdog();
                         } catch (error) {
                             settle({ completed: false, error: errorText(error) });
                         }
@@ -382,6 +395,7 @@
                 }
                 paused = false;
                 getSynth()?.resume?.();
+                armPendingWatchdog?.();
             },
             getCharsPerSecond: () => charsPerSecond
         };

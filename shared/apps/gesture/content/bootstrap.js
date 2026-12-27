@@ -95,8 +95,11 @@
                     return;
                 }
 
-                startedFeatures.add(feature);
                 const controller = feature.init(context);
+                // Chỉ đánh dấu đã start khi init thành công: init ném lỗi thì lượt đổi config sau
+                // thử lại được. Phần listener init đã kịp đăng ký trước khi ném lỗi không có tay
+                // cầm để gỡ (controller chưa kịp trả về), giới hạn này chấp nhận được.
+                startedFeatures.add(feature);
                 if (controller) controllers.push(controller);
             } catch (error) {
                 console.error(`[GestureExtension] Failed to initialize feature: ${featureName}`, error);

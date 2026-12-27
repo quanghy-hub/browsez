@@ -85,10 +85,15 @@
             }
         };
 
+        let progressWatchdog = 0;
         const stopProgressLoop = () => {
             if (ctx.state.rafId) {
                 cancelAnimationFrame(ctx.state.rafId);
                 ctx.state.rafId = null;
+            }
+            if (progressWatchdog) {
+                clearTimeout(progressWatchdog);
+                progressWatchdog = 0;
             }
         };
 
@@ -107,6 +112,9 @@
                 }
                 renderProgress();
                 if (!ctx.curVid.paused) ctx.state.rafId = requestAnimationFrame(tick);
+                // Paused media draws nothing per frame, but the page can still detach it: keep a
+                // slow watchdog alive so the !isConnected check above reruns and the zombie box goes.
+                else progressWatchdog = setTimeout(tick, 1000);
             };
             ctx.state.rafId = requestAnimationFrame(tick);
         };

@@ -42,7 +42,7 @@ module.exports = async ({ runTest, assert }) => {
     runTest('swImports: service-worker.js chỉ import từ background/imports.js (single source of truth)', () => {
         const swSource = fs.readFileSync(path.resolve(__dirname, '..', 'background/service-worker.js'), 'utf8');
         assert.match(swSource, /importScripts\('\/shared\/namespace\.js', '\/background\/imports\.js'\)/);
-        assert.match(swSource, /\.\.\.GestureExtension\.background\.SW_IMPORT_PATHS/);
+        assert.match(swSource, /GestureExtension\.background\.SW_IMPORT_PATHS/, 'SW_IMPORT_PATHS from imports.js remains the single source of the import list (per-file try/catch loop is allowed)');
         // Không được phép có importScripts cứng với danh sách dài thủ công nữa
         const hardcodedList = swSource.match(/importScripts\([^)]*'\/shared\/(?!namespace)[^)]*\)/);
         assert.equal(hardcodedList, null, 'service-worker.js must not hardcode a manual importScripts list');

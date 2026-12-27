@@ -21,6 +21,7 @@
             if (!noticeEl) {
                 noticeEl = document.createElement('div');
                 noticeEl.className = 'vf-notice';
+                noticeEl.id = 'fvp-seek-notice';
                 noticeEl.setAttribute('role', 'status');
                 noticeEl.setAttribute('aria-live', 'polite');
             }

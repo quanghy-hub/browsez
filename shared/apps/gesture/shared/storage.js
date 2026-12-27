@@ -79,9 +79,26 @@
         return normalizeConfig(result[STORAGE_KEY]);
     };
 
-    // Promise-chain lock: serializes every config write (including saveConfig's
-    // gestureSyncProfiles cache RMW) so concurrent popup/content saves cannot
-    // interleave read-modify-write cycles and overwrite each other.
+    // writeChain dưới đây CHỈ tuần tự hoá ghi trong cùng một realm: popup, content
+    // script và service worker mỗi nơi có một instance module riêng. Ghi đồng thời
+    // từ realm khác được phát hiện bằng write token: mỗi lần ghi tạo token mới ngay
+    // trong cùng payload với config, updateConfig kiểm tra token trước và sau khi
+    // ghi; token đã đổi nghĩa là realm khác vừa ghi xen vào, nên đọc lại config mới
+    // nhất và áp dụng updater lần nữa thay vì âm thầm ghi đè. Nhờ token duy nhất cho
+    // từng lần ghi, kể cả khi hai realm cùng ghi đè token cũ thì realm ghi trước
+    // vẫn phát hiện được qua lần đọc kiểm tra.
+    const CONFIG_WRITE_TOKEN_KEY = 'gestureConfigWriteToken';
+    let writeTokenCounter = 0;
+
+    const nextWriteToken = () =>
+        `${Date.now().toString(36)}.${(++writeTokenCounter).toString(36)}.${Math.random().toString(36).slice(2)}`;
+
+    const readWriteToken = async () => {
+        const result = await getLocal([CONFIG_WRITE_TOKEN_KEY]);
+        const token = result[CONFIG_WRITE_TOKEN_KEY];
+        return typeof token === 'string' ? token : '';
+    };
+
     /** @type {Promise<unknown>} */
     let writeChain = Promise.resolve();
     /**
@@ -95,33 +112,51 @@
         return result;
     };
 
+    // Ghi config + token + cache profile trong MỘT setLocal để ba giá trị luôn khớp
+    // nhau (profile không thể bị lật giữa hai lần ghi và cache không còn lặng lẽ
+    // thất bại). Trả về token đã ghi, hoặc '' nếu expectedToken không còn khớp.
+    const writeConfigUnlocked = async (normalized, expectedToken) => {
+        const result = await getLocal([CONFIG_WRITE_TOKEN_KEY, 'gestureSyncProfile', 'gestureSyncProfiles']);
+        const currentToken = typeof result[CONFIG_WRITE_TOKEN_KEY] === 'string' ? result[CONFIG_WRITE_TOKEN_KEY] : '';
+        if (expectedToken !== null && currentToken !== expectedToken) return '';
+        const activeProfile = result.gestureSyncProfile || 'macbook';
+        const storedProfiles = result.gestureSyncProfiles;
+        const profiles = storedProfiles && typeof storedProfiles === 'object' ? { ...storedProfiles } : {};
+        profiles[activeProfile] = {
+            settings: {
+                schema: 1,
+                config: normalized
+            }
+        };
+        const token = nextWriteToken();
+        await setLocal({ [STORAGE_KEY]: normalized, [CONFIG_WRITE_TOKEN_KEY]: token, gestureSyncProfiles: profiles });
+        return token;
+    };
+
     const saveConfigUnlocked = async (config) => {
         const normalized = normalizeConfig(config);
-        await setLocal({ [STORAGE_KEY]: normalized });
-        try {
-            const activeProfileResult = await getLocal(['gestureSyncProfile', 'gestureSyncProfiles']);
-            const activeProfile = activeProfileResult.gestureSyncProfile || 'macbook';
-            const profiles = activeProfileResult.gestureSyncProfiles || {};
-            profiles[activeProfile] = {
-                settings: {
-                    schema: 1,
-                    config: normalized
-                }
-            };
-            await setLocal({ gestureSyncProfiles: profiles });
-        } catch (error) {
-            console.error('[GestureExtension][storage] Failed to cache profile settings', error);
-        }
+        // Chủ đích của saveConfig là ghi đè toàn bộ snapshot (kể cả khi realm khác
+        // vừa ghi): không retry, nhưng token mới vẫn giúp updateConfig của realm
+        // khác phát hiện và áp lại thay đổi của nó lên trên snapshot này.
+        await writeConfigUnlocked(normalized, null);
         return normalized;
     };
 
     const saveConfig = (config) => enqueueWrite(() => saveConfigUnlocked(config));
 
+    const MAX_UPDATE_ATTEMPTS = 8;
+
     const updateConfigUnlocked = async (updater) => {
-        const current = await getConfig();
-        const draft = deepClone(current);
-        const nextValue = typeof updater === 'function' ? updater(draft) : updater;
-        return saveConfigUnlocked(nextValue || draft);
+        for (let attempt = 0; attempt < MAX_UPDATE_ATTEMPTS; attempt++) {
+            const read = await getLocal([STORAGE_KEY, CONFIG_WRITE_TOKEN_KEY]);
+            const expectedToken = typeof read[CONFIG_WRITE_TOKEN_KEY] === 'string' ? read[CONFIG_WRITE_TOKEN_KEY] : '';
+            const draft = deepClone(normalizeConfig(read[STORAGE_KEY]));
+            const nextValue = typeof updater === 'function' ? updater(draft) : updater;
+            const normalized = normalizeConfig(nextValue || draft);
+            const token = await writeConfigUnlocked(normalized, expectedToken);
+            if (token && (await readWriteToken()) === token) return normalized;
+        }
+        throw new Error('[GestureExtension][storage] updateConfig: cấu hình bị ghi đồng thời từ ngữ cảnh khác quá nhiều lần liên tiếp');
     };
 
     const updateConfig = (updater) => enqueueWrite(() => updateConfigUnlocked(updater));

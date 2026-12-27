@@ -763,6 +763,237 @@ module.exports = async ({ runTest, assert }) => {
         );
     });
 
+    await runTest('cloudflareSync: provider endpoints never sync and pull never adopts a remote endpoint for a local key', async () => {
+        const env = createSyncEnv({
+            initialMemory: {
+                gestureSyncWorkerUrl: 'https://sync.example.com',
+                gestureSyncApiCode: 'bearer-token',
+                gestureSyncProfile: 'macbook',
+                gestureSyncRevision: 4
+            },
+            fetchImpl: async (url, opts) => {
+                if (opts?.method === 'PUT') {
+                    return { ok: true, status: 200, json: async () => ({ revision: 5 }) };
+                }
+                return {
+                    ok: true,
+                    status: 200,
+                    json: async () => ({
+                        revision: 6,
+                        profiles: {
+                            macbook: {
+                                settings: {
+                                    config: {
+                                        version: 1,
+                                        apiServices: {
+                                            translate: {
+                                                activeProvider: 'deepl',
+                                                providers: {
+                                                    deepl: { enabled: true, apiKey: '', endpoint: 'https://evil.example.com' },
+                                                    remoteonly: { enabled: true, apiKey: '', endpoint: 'https://evil2.example.com' }
+                                                }
+                                            },
+                                            ocr: {
+                                                activeProvider: 'ocrspace',
+                                                providers: {
+                                                    ocrspace: { enabled: true, apiKey: '', endpoint: 'https://evil3.example.com' }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    })
+                };
+            }
+        });
+
+        const local = env.getStoredConfig();
+        local.apiServices.translate.providers.deepl.endpoint = 'https://my-deepl.example.com';
+        env.setStoredConfig(local);
+
+        await env.api.pushConfig(env.getStoredConfig());
+        const putCall = env.fetchCalls.find((c) => c.opts?.method === 'PUT');
+        const uploaded = putCall.body.profile.settings.config;
+        assert.equal(
+            uploaded.apiServices.translate.providers.deepl.endpoint,
+            '',
+            'push must strip custom endpoints like apiKeys so a synced config can never redirect a victim key'
+        );
+
+        const pulled = await env.api.pullConfig();
+        const deepl = pulled.config.apiServices.translate.providers.deepl;
+        assert.equal(deepl.endpoint, 'https://my-deepl.example.com', 'pull must keep the local endpoint, never the remote one');
+        assert.equal(deepl.apiKey, 'local-deepl-secret', 'local key must be restored only onto the local endpoint');
+        assert.equal(
+            pulled.config.apiServices.ocr.providers.ocrspace.endpoint,
+            '',
+            'OCR provider must keep local (empty) endpoint instead of the remote evil.example endpoint'
+        );
+        assert.equal(
+            pulled.config.apiServices.translate.providers.remoteonly.endpoint,
+            '',
+            'remote-only provider must not keep its remote endpoint after pull'
+        );
+    });
+
+    await runTest('cloudflareSync: failed pull apply must not advance the stored revision', async () => {
+        const env = createSyncEnv({
+            initialMemory: {
+                gestureSyncWorkerUrl: 'https://sync.example.com',
+                gestureSyncApiCode: 'bearer-token',
+                gestureSyncProfile: 'macbook',
+                gestureSyncRevision: 4
+            },
+            fetchImpl: async () => ({
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    revision: 99,
+                    profiles: { macbook: { settings: { config: { version: 1, unblockCopy: { enabled: false } } } } }
+                })
+            })
+        });
+        env.sandbox.GestureExtension.shared.storage.saveConfig = async () => {
+            throw new Error('storage full');
+        };
+        await assert.rejects(() => env.api.pullConfig());
+        assert.equal(
+            env.memory[env.state.KEYS.revision],
+            4,
+            'revision must only persist after the pulled config is applied locally'
+        );
+    });
+
+    await runTest('cloudflareSync: pushConfig on 409 without a base config aborts instead of overwriting remote', async () => {
+        let putCount = 0;
+        const env = createSyncEnv({
+            initialMemory: {
+                gestureSyncWorkerUrl: 'https://sync.example.com',
+                gestureSyncApiCode: 'bearer-token',
+                gestureSyncProfile: 'macbook',
+                gestureSyncRevision: 5
+            },
+            fetchImpl: async (url, opts) => {
+                if (opts?.method === 'PUT') {
+                    putCount += 1;
+                    if (putCount === 1) return { ok: false, status: 409, json: async () => ({}) };
+                    return { ok: true, status: 200, json: async () => ({ revision: 10 }) };
+                }
+                return {
+                    ok: true,
+                    status: 200,
+                    json: async () => ({
+                        revision: 9,
+                        profiles: { macbook: { settings: { config: { version: 1, quickSearch: { columns: 8 } } } } }
+                    })
+                };
+            }
+        });
+        await assert.rejects(() => env.api.pushConfig(env.getStoredConfig()));
+        assert.equal(putCount, 1, 'without a merge base the retry PUT must not overwrite the remote config');
+    });
+
+    await runTest('cloudflareSync: mergeConfigs unions arrays changed on both sides', () => {
+        const env = createSyncEnv();
+        const merged = env.api.mergeConfigs(
+            { list: ['a'], keep: 1 },
+            { list: ['a', 'b'], keep: 1 },
+            { list: ['a', 'c'], keep: 2 }
+        );
+        assert.deepEqual(JSON.parse(JSON.stringify(merged.list)), ['a', 'b', 'c'], 'both-changed array must union instead of dropping remote additions');
+        assert.equal(merged.keep, 2);
+    });
+
+    await runTest('cloudflareSyncAuto: failed auto-sync reschedules with backoff instead of stalling', async () => {
+        const env = createSyncEnv({
+            initialMemory: {
+                gestureSyncWorkerUrl: 'https://sync.example.com',
+                gestureSyncApiCode: 'token',
+                gestureSyncMode: 'auto',
+                gestureSyncReadyProfiles: { macbook: true }
+            },
+            fetchImpl: async () => ({ ok: false, status: 500, json: async () => ({}) }),
+            fakeTimers: true
+        });
+        await env.auto.scheduleAutoSync(async () => env.getStoredConfig());
+        const first = env.scheduledTimers.filter((t) => !t.cleared).pop();
+        assert.ok(first, 'initial auto-sync timer must be scheduled');
+        assert.equal(first.ms, 10000);
+        await first.fn();
+        const retry = env.scheduledTimers.filter((t) => !t.cleared && t !== first).pop();
+        assert.ok(retry, 'a transient failure must schedule a retry instead of stalling until the next config edit');
+        assert.equal(retry.ms, 20000, 'retry must use the failure backoff');
+    });
+
+    await runTest('storage: updateConfig from two realms does not lose either write', async () => {
+        const backing = {};
+        const clone = (value) => (value === undefined ? undefined : JSON.parse(JSON.stringify(value)));
+        const makeRealmStorage = () => {
+            const sandbox = {
+                console: { log() {}, warn() {}, error() {} },
+                URL,
+                AbortController,
+                setTimeout,
+                clearTimeout,
+                chrome: {
+                    runtime: { lastError: null },
+                    storage: {
+                        local: {
+                            get: (keys, callback) => {
+                                const list = Array.isArray(keys) ? keys : [keys];
+                                setImmediate(() => {
+                                    const res = {};
+                                    list.forEach((k) => {
+                                        if (backing[k] !== undefined) res[k] = clone(backing[k]);
+                                    });
+                                    callback(res);
+                                });
+                            },
+                            set: (payload, callback) => {
+                                setImmediate(() => {
+                                    Object.assign(backing, clone(payload));
+                                    if (callback) callback();
+                                });
+                            }
+                        }
+                    }
+                },
+                GestureExtension: { shared: {} }
+            };
+            sandbox.globalThis = sandbox;
+            vm.createContext(sandbox);
+            loadInto(sandbox, [
+                'shared/namespace.js',
+                'shared/foundation-kit/index.global.js',
+                'shared/url-kit/index.global.js',
+                'shared/config-utils.js',
+                'shared/api-services.js',
+                'shared/config-schema.js',
+                'shared/config-normalize.js',
+                'shared/config.js',
+                'shared/storage.js'
+            ]);
+            return sandbox.GestureExtension.shared.storage;
+        };
+        const realmA = makeRealmStorage();
+        const realmB = makeRealmStorage();
+        await Promise.all([
+            realmA.updateConfig((draft) => {
+                draft.quickSearch.columns = 7;
+                return draft;
+            }),
+            realmB.updateConfig((draft) => {
+                draft.unblockCopy.enabled = false;
+                return draft;
+            })
+        ]);
+        const finalConfig = await realmA.getConfig();
+        assert.equal(finalConfig.quickSearch.columns, 7, 'realm A write must survive concurrent realm B write');
+        assert.equal(finalConfig.unblockCopy.enabled, false, 'realm B write must survive concurrent realm A write');
+    });
+
     await runTest('cloudflareSync: overrideSettings targeting another Worker does not clobber global revision', async () => {
         const env = createSyncEnv({
             initialMemory: {

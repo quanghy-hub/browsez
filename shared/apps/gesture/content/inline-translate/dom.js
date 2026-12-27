@@ -194,6 +194,12 @@
             const source = box.__gestureSourceNode;
             if (!box.isConnected || (source instanceof Node && !source.isConnected)) {
                 ownedBoxes.delete(box);
+                // Let the owner (block-translation manager) cancel work still pending on this box.
+                try {
+                    box.__gestureOnRemove?.();
+                } catch {
+                    // Hook của môi trường khác.
+                }
                 box.remove();
             }
         }
@@ -313,6 +319,11 @@
     const ERROR_BOX_LINGER_MS = 5000;
 
     const removeTranslationBox = (box) => {
+        try {
+            box?.__gestureOnRemove?.();
+        } catch {
+            // Hook của môi trường khác.
+        }
         if (box?.__gestureErrorTimer) {
             window.clearTimeout(box.__gestureErrorTimer);
             box.__gestureErrorTimer = 0;
@@ -341,6 +352,13 @@
         removeStyles,
         setAppearance,
         watchOrphanBoxes,
+        // Quick-search boxes carry __gestureSourceNode too; track them in the same sweep so
+        // an SPA-removed source does not leave them orphaned on screen.
+        trackOrphanBox(box) {
+            if (!box) return;
+            ownedBoxes.add(box);
+            watchOrphanBoxes();
+        },
         // A box in its loading state; the result or error is filled in by setTranslationBox*.
         createTranslationBox({ textKey = '', targetNode = null } = {}) {
             ensureStyles();

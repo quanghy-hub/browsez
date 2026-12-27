@@ -167,16 +167,17 @@ module.exports = async ({ runTest, assert }) => {
         );
         assert.equal(fake.tabSends.length, 0);
 
-        handleFvpRelay({ to: PLAYER_KEY, from: TOP_KEY, data: { kind: 'command' } }, { ...tab, frameId: 0 });
-        assert.equal(fake.tabSends[0][0], 5, 'delivery stays inside the sender tab');
-        assert.equal(fake.tabSends[0].length, 2, 'an unknown frame gets a tab broadcast (frames drop what is not theirs)');
-        assert.equal(fake.tabSends[0][1].type, 'gesture-ext/fvp-relay-deliver');
-        assert.equal(fake.tabSends[0][1].to, PLAYER_KEY);
+        // Unknown destination key: dropped silently — never a tab-wide broadcast fallback.
+        const dropped = handleFvpRelay({ to: PLAYER_KEY, from: TOP_KEY, data: { kind: 'command' } }, { ...tab, frameId: 0 });
+        assert.equal(dropped.ok, true, 'validated message to an unknown frame is accepted-and-dropped');
+        assert.equal(fake.tabSends.length, 0, 'no tab broadcast is sent for an unknown frame key');
 
         handleFvpRelay({ to: TOP_KEY, from: PLAYER_KEY, data: { kind: 'state' } }, { ...tab, frameId: 7 });
-        assert.equal(fake.tabSends[1][2].frameId, 0, 'replies go straight to the frame that sent the command');
+        assert.equal(fake.tabSends[0][0], 5, 'delivery stays inside the sender tab');
+        assert.equal(fake.tabSends[0][1].type, 'gesture-ext/fvp-relay-deliver');
+        assert.equal(fake.tabSends[0][2].frameId, 0, 'replies go straight to the frame that sent the command');
         handleFvpRelay({ to: PLAYER_KEY, from: TOP_KEY, data: { kind: 'command' } }, { ...tab, frameId: 0 });
-        assert.equal(fake.tabSends[2][2].frameId, 7, 'later commands go straight to the player frame');
+        assert.equal(fake.tabSends[1][2].frameId, 7, 'later commands go straight to the now-registered player frame');
     });
 
     await runTest('floating iframe: fit cover/fill và xoay 90° tính từ kích thước video agent báo (không dùng object-fit)', () => {

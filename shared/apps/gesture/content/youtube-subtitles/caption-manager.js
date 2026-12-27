@@ -7,7 +7,7 @@
     const DEEP_LOOKUP_INTERVAL_MS = 2000;
 
     youtubeSubtitles.createCaptionManager = (deps) => {
-        const { state, settings, persistSettings } = deps;
+        const { state, settings, persistSettings, onVideoReplaced } = deps;
         const captionSource = () => youtubeSubtitles.captionSource;
         const timedtextSource = () => youtubeSubtitles.timedtextSource;
         const dom = () => youtubeSubtitles.dom;
@@ -221,6 +221,15 @@
                 clearSubtitles();
                 return;
             }
+            if (state.video && state.video !== video && typeof onVideoReplaced === 'function') {
+                // <video> bị thay giữa trang (quảng cáo/SPA): gắn lại sync/TTS/prefetch cho element mới
+                // TRƯỚC khi ghi state.video, nếu không bindVideoSync tưởng đã bind element này.
+                try {
+                    onVideoReplaced(video);
+                } catch (error) {
+                    console.warn('[gesture-captions] video rebind failed:', error);
+                }
+            }
             if (state.video !== video) state.video = video;
             // Một lần trích DOM duy nhất mỗi lượt render: dùng luôn làm tín hiệu native-caption bật
             // (mobile) và tái dùng cho getLiveSource thay vì quét DOM hai lần.
@@ -233,10 +242,32 @@
                 }
                 return domText;
             };
-            const buttonPressed = getNativeCaptionButton()?.getAttribute('aria-pressed') === 'true';
+            const nativeButton = getNativeCaptionButton();
+            const buttonPressed = nativeButton?.getAttribute('aria-pressed') === 'true';
             const activeTrack = captionSource().getActiveCaptionTrack(video);
             const nativeEnabled = buttonPressed || !!activeTrack || !!loadDomText();
             if (!nativeEnabled) {
+                // Player tối thiểu/embed không có nút CC (aria-pressed vắng mặt) và không có track
+                // showing: DOM trống giữa hai cue không có nghĩa là hết caption. Hiện nốt đuôi câu
+                // chưa flush rồi giữ khung trong grace window trước khi xoá.
+                if (state.lastSource && typeof captionSource().takePendingCaptionText === 'function') {
+                    const tail = captionSource().takePendingCaptionText(state.lastSource, state, Date.now(), { force: true });
+                    if (tail && tail !== state.lastRenderedSource) {
+                        state.lastCaptionActivityAt = Date.now();
+                        showChunk(tail);
+                        return;
+                    }
+                }
+                const graceMs = youtubeSubtitles.CAPTION_EMPTY_GRACE_MS || 3000;
+                if (
+                    !nativeButton &&
+                    state.lastSource &&
+                    Number.isFinite(state.lastCaptionActivityAt) &&
+                    Date.now() - state.lastCaptionActivityAt <= graceMs &&
+                    document.querySelector(youtubeSubtitles.SELECTORS.container)
+                ) {
+                    return;
+                }
                 clearSubtitles();
                 return;
             }
@@ -290,8 +321,10 @@
                 // Cue trống thoáng qua (chuyển cue, ASR re-time): giữ phụ đề đang hiện trong grace window
                 // thay vì xoá ngay (xoá ngay gây nháy + mất state chunking → dịch lại từ đầu).
                 const containerMissing = !document.querySelector(youtubeSubtitles.SELECTORS.container);
+                // lastCaptionActivityAt null (sau resetCaptionState do seek/đổi track) = đã hết hạn:
+                // không giữ lại phụ đề cũ của vị trí/track trước khi chưa có activity mới.
                 const graceExpired =
-                    Number.isFinite(state.lastCaptionActivityAt) &&
+                    !Number.isFinite(state.lastCaptionActivityAt) ||
                     Date.now() - state.lastCaptionActivityAt > (youtubeSubtitles.CAPTION_EMPTY_GRACE_MS || 3000);
                 if (containerMissing || graceExpired) {
                     dom().removeSubtitleContainer();

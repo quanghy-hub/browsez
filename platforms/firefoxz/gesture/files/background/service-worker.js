@@ -23,7 +23,7 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
         return;
     }
     GestureExtension.shared.cloudflareSync
-        .consumeSkipNextConfigChange()
+        .consumeSkipNextConfigChange(changes[STORAGE_KEY]?.newValue)
         .then((shouldSkip) => {
             if (shouldSkip) return;
             return GestureExtension.shared.cloudflareSync.scheduleAutoSync(getStoredConfig);
@@ -48,7 +48,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 sendResponse(await handlers.handleCloseCurrentTab(sender));
                 break;
             case 'gesture-ext/translate-text':
-                sendResponse(await handlers.handleTranslateText(message.payload));
+                sendResponse(await handlers.handleTranslateText(message.payload, sender));
                 break;
             case 'gesture-ext/download-data-url':
                 sendResponse(await handlers.handleDownloadDataUrl(message.payload, sender));
@@ -88,7 +88,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 break;
             case 'gesture-ext/offscreen-idle':
                 // Offscreen (dịch offline) rảnh lâu → đóng để giải phóng WASM.
-                if (!sender.tab && String(sender.url || '').includes('/offscreen/engine.html')) {
+                if (!sender.tab && String(sender.url || '').endsWith('/offscreen/engine.html')) {
                     await globalThis.BrowsezOffscreen?.closeOffscreenDocument?.();
                 }
                 sendResponse({ ok: true });

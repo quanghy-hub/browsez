@@ -45,7 +45,10 @@
 
     const sameValue = (left, right) => JSON.stringify(canonicalize(left)) === JSON.stringify(canonicalize(right));
 
-    const stripProviderApiKeys = (config) => {
+    // Cả apiKey lẫn endpoint tùy biến đều không rời máy: endpoint trên cloud sẽ
+    // quyết định nơi apiKey (được khôi phục khi pull) được gửi tới, nên endpoint
+    // do máy khác/worker bị chiếm quyền đặt vào không bao giờ được tin.
+    const stripProviderSecrets = (config) => {
         const clean = normalizeConfig(config);
         for (const service of ['translate', 'ocr']) {
             const providers = clean.apiServices?.[service]?.providers;
@@ -53,6 +56,7 @@
             for (const provider of Object.values(providers)) {
                 if (isPlainObject(provider)) {
                     provider.apiKey = '';
+                    provider.endpoint = '';
                 }
             }
         }
@@ -63,13 +67,16 @@
         const merged = normalizeConfig(remoteConfig);
         for (const service of ['translate', 'ocr']) {
             const remoteProviders = merged.apiServices?.[service]?.providers;
+            if (!isPlainObject(remoteProviders)) continue;
             const localProviders = localConfig?.apiServices?.[service]?.providers;
-            if (!isPlainObject(remoteProviders) || !isPlainObject(localProviders)) continue;
             for (const [providerId, remoteProvider] of Object.entries(remoteProviders)) {
-                if (!isPlainObject(remoteProvider) || remoteProvider.apiKey) continue;
-                const localKey = localProviders[providerId]?.apiKey;
-                if (typeof localKey === 'string' && localKey) {
-                    remoteProvider.apiKey = localKey;
+                if (!isPlainObject(remoteProvider)) continue;
+                const localProvider = isPlainObject(localProviders?.[providerId]) ? localProviders[providerId] : null;
+                // Endpoint luôn là của máy này (hoặc mặc định khi chưa từng cấu hình):
+                // khóa local chỉ được gắn lại trên chính endpoint local đó.
+                remoteProvider.endpoint = typeof localProvider?.endpoint === 'string' ? localProvider.endpoint : '';
+                if (!remoteProvider.apiKey && typeof localProvider?.apiKey === 'string' && localProvider.apiKey) {
+                    remoteProvider.apiKey = localProvider.apiKey;
                 }
             }
         }
@@ -100,7 +107,7 @@
         profile: {
             settings: {
                 schema: 1,
-                config: stripProviderApiKeys(config)
+                config: stripProviderSecrets(config)
             }
         }
     });
@@ -119,8 +126,25 @@
         return !!(state?.profiles?.[activeProfile]?.settings?.config || state?.config);
     };
 
+    // Cả hai phía đều sửa mảng so với base (vd excludedHosts, enabledProviderIds):
+    // hợp nhất bằng phép union theo thứ tự base → local → remote, khử trùng lặp,
+    // thay vì giữ nguyên bản local và làm mất phần tử máy kia vừa thêm.
+    const mergeArrayValues = (base, local, remote) => {
+        if (sameValue(local, base)) return remote;
+        if (sameValue(remote, base)) return local;
+        const seen = new Set();
+        const merged = [];
+        for (const item of [...(Array.isArray(base) ? base : []), ...local, ...remote]) {
+            const key = JSON.stringify(canonicalize(item));
+            if (seen.has(key)) continue;
+            seen.add(key);
+            merged.push(item);
+        }
+        return merged;
+    };
+
     // Merge 3 chiều theo từng khoá: khoá máy này đã sửa so với gốc chung (base) thì giữ bản máy này,
-    // còn lại lấy bản trên cloud (máy kia có thể đã sửa). Mảng coi là một giá trị nguyên khối.
+    // còn lại lấy bản trên cloud (máy kia có thể đã sửa).
     const mergeConfigs = (base, local, remote) => {
         if (!isPlainObject(local) || !isPlainObject(remote)) {
             return sameValue(local, base) ? remote : local;
@@ -139,9 +163,11 @@
             merged[key] =
                 isPlainObject(local[key]) && isPlainObject(remote[key])
                     ? mergeConfigs(baseValue, local[key], remote[key])
-                    : sameValue(local[key], baseValue)
-                      ? remote[key]
-                      : local[key];
+                    : Array.isArray(local[key]) && Array.isArray(remote[key])
+                      ? mergeArrayValues(baseValue, local[key], remote[key])
+                      : sameValue(local[key], baseValue)
+                        ? remote[key]
+                        : local[key];
         }
         return merged;
     };
@@ -155,43 +181,47 @@
         const alternateWorker = isAlternateWorker(storedSettings, settings);
         const { endpoint, headers } = assertConfigured(settings);
         // 15s abort so a hung request cannot wedge auto-sync (autoSyncRunning) forever.
+        // Timer phải sống tới khi đọc xong body: server treo giữa chừng khi trả
+        // JSON sẽ treo res.json() (và autoSyncRunning) nếu hủy timer sau headers.
         const FETCH_TIMEOUT_MS = 15000;
         const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
         const timeoutTimer = controller ? setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS) : 0;
-        let res;
+        let state;
         try {
-            res = await fetch(endpoint, {
+            const res = await fetch(endpoint, {
                 method,
                 headers,
                 body: body ? JSON.stringify(body) : undefined,
                 ...(controller ? { signal: controller.signal } : {})
             });
+
+            if (res.status === 409) {
+                const err = /** @type {Error & { status?: number }} */ (new Error('Revision conflict'));
+                err.status = 409;
+                throw err;
+            }
+            if (res.status === 401) {
+                if (!alternateWorker) await stateManager.setAuthFailed?.(true);
+                const err = /** @type {Error & { status?: number }} */ (new Error(
+                    'HTTP 401 Unauthorized: Mã API Code không chính xác hoặc không trùng khớp với SYNC_API_KEY trên Cloudflare Worker.'
+                ));
+                err.status = 401;
+                throw err;
+            }
+            if (!res.ok) {
+                throw new Error(`HTTP ${res.status}`);
+            }
+
+            if (!alternateWorker) await stateManager.setAuthFailed?.(false);
+            state = await res.json();
         } finally {
             if (timeoutTimer) clearTimeout(timeoutTimer);
         }
 
-        if (res.status === 409) {
-            const err = /** @type {Error & { status?: number }} */ (new Error('Revision conflict'));
-            err.status = 409;
-            throw err;
-        }
-        if (res.status === 401) {
-            if (!alternateWorker) await stateManager.setAuthFailed?.(true);
-            const err = /** @type {Error & { status?: number }} */ (new Error(
-                'HTTP 401 Unauthorized: Mã API Code không chính xác hoặc không trùng khớp với SYNC_API_KEY trên Cloudflare Worker.'
-            ));
-            err.status = 401;
-            throw err;
-        }
-        if (!res.ok) {
-            throw new Error(`HTTP ${res.status}`);
-        }
-
-        if (!alternateWorker) await stateManager.setAuthFailed?.(false);
-        const state = await res.json();
-        if (!alternateWorker && Number.isSafeInteger(state?.revision)) {
-            await stateManager.saveRevision(state.revision);
-        }
+        // Không lưu revision tại đây: revision chỉ được persist bởi caller sau khi
+        // áp dụng state vào cấu hình local thành công (markReady), nếu không một
+        // lần pull lỗi giữa chừng sẽ nâng revision mà config vẫn cũ và lần push
+        // sau ghi đè bản cloud chưa từng được áp dụng.
         return state;
     };
 
@@ -205,11 +235,13 @@
         const state = await requestState('GET', null, settings);
         const localConfig = await loadLocalConfigSafe();
         const config = preserveLocalApiKeys(extractConfig(state, settings.profile), localConfig);
-        await stateManager.setLocal({ [stateManager.KEYS.skipNextConfigChange]: true });
+        await (stateManager.markSkipNextConfigChange
+            ? stateManager.markSkipNextConfigChange(config)
+            : stateManager.setLocal({ [stateManager.KEYS.skipNextConfigChange]: true }));
         await ext.shared.storage.saveConfig(config);
         if (!alternateWorker) {
             await stateManager.markReady(state.revision, settings.profile);
-            await stateManager.saveBaseConfig(settings.profile, stripProviderApiKeys(config));
+            await stateManager.saveBaseConfig(settings.profile, stripProviderSecrets(config));
         }
         return { config, state };
     };
@@ -226,11 +258,13 @@
         if (hasProfileConfig(state, settings.profile)) {
             const localConfig = await loadLocalConfigSafe();
             const config = preserveLocalApiKeys(extractConfig(state, settings.profile), localConfig);
-            await stateManager.setLocal({ [stateManager.KEYS.skipNextConfigChange]: true });
+            await (stateManager.markSkipNextConfigChange
+                ? stateManager.markSkipNextConfigChange(config)
+                : stateManager.setLocal({ [stateManager.KEYS.skipNextConfigChange]: true }));
             await ext.shared.storage.saveConfig(config);
             if (!alternateWorker) {
                 await stateManager.markReady(state.revision, settings.profile);
-                await stateManager.saveBaseConfig(settings.profile, stripProviderApiKeys(config));
+                await stateManager.saveBaseConfig(settings.profile, stripProviderSecrets(config));
             }
             return { action: 'pulled', config, state };
         }
@@ -266,23 +300,32 @@
                 const latest = await requestState('GET', null, settings);
                 const base = await stateManager.loadBaseConfig(settings.profile);
                 if (base && hasProfileConfig(latest, settings.profile)) {
-                    const merged = mergeConfigs(base, stripProviderApiKeys(localConfig), stripProviderApiKeys(extractConfig(latest, settings.profile)));
+                    const merged = mergeConfigs(base, stripProviderSecrets(localConfig), stripProviderSecrets(extractConfig(latest, settings.profile)));
                     pushed = preserveLocalApiKeys(merged, localConfig);
                     mergedWithRemote = true;
                 } else {
-                    pushed = putConfig;
+                    // Không có gốc chung để merge thì không đẩy tiếp: PUT lại với
+                    // revision mới nhất sẽ ghi đè thay đổi của máy kia. Dừng và
+                    // báo xung đột để người dùng pull trước khi đẩy.
+                    const err = /** @type {Error & { status?: number }} */ (
+                        new Error('Revision conflict without a merge base; pull from cloud before pushing')
+                    );
+                    err.status = 409;
+                    throw err;
                 }
                 putConfig = pushed;
                 putSettings = { ...settings, revision: latest.revision };
             }
         }
         if (mergedWithRemote && !sameValue(pushed, localConfig)) {
-            await stateManager.setLocal({ [stateManager.KEYS.skipNextConfigChange]: true });
+            await (stateManager.markSkipNextConfigChange
+                ? stateManager.markSkipNextConfigChange(pushed)
+                : stateManager.setLocal({ [stateManager.KEYS.skipNextConfigChange]: true }));
             await ext.shared.storage.saveConfig(pushed);
         }
         if (!alternateWorker) {
             await stateManager.markReady(state.revision, settings.profile);
-            await stateManager.saveBaseConfig(settings.profile, stripProviderApiKeys(pushed));
+            await stateManager.saveBaseConfig(settings.profile, stripProviderSecrets(pushed));
         }
         return state;
     };

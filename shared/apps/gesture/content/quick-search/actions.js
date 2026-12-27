@@ -69,6 +69,65 @@
         }
     };
 
+    const MAX_IMAGE_FETCH_BYTES = 25 * 1024 * 1024;
+    const IMAGE_FETCH_TIMEOUT_MS = 30_000;
+
+    // Fetch an image counting bytes as they arrive: a huge/endless body is aborted at the cap
+    // instead of being buffered whole by blob() first, and a hung server cannot stall forever.
+    // Engines without a readable body fall back to blob() under the same signal (size still
+    // checked right after); that residual path buffers, but only where streaming is unavailable.
+    const fetchImageBlobCapped = async (url, init = {}) => {
+        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        let timer = null;
+        if (controller && typeof setTimeout === 'function') {
+            timer = setTimeout(() => {
+                try {
+                    controller.abort();
+                } catch {
+                    // AbortController của môi trường khác
+                }
+            }, IMAGE_FETCH_TIMEOUT_MS);
+        }
+        try {
+            const response = await fetch(url, { ...init, ...(controller ? { signal: controller.signal } : {}) });
+            if (!response.ok) {
+                throw new Error(`Image request failed: ${response.status}`);
+            }
+            const declaredLength = Number(response.headers?.get?.('content-length'));
+            if (Number.isFinite(declaredLength) && declaredLength > MAX_IMAGE_FETCH_BYTES) {
+                throw new Error('Image too large');
+            }
+            const reader = response.body?.getReader?.();
+            if (reader && typeof Blob !== 'undefined') {
+                const contentType = String(response.headers?.get?.('content-type') || '').split(';')[0].trim();
+                const chunks = [];
+                let total = 0;
+                for (;;) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+                    total += value?.byteLength ?? value?.length ?? 0;
+                    if (total > MAX_IMAGE_FETCH_BYTES) {
+                        try {
+                            await reader.cancel?.();
+                        } catch {
+                            // Reader đã đóng.
+                        }
+                        throw new Error('Image too large');
+                    }
+                    if (value) chunks.push(value);
+                }
+                return new Blob(chunks, contentType ? { type: contentType } : undefined);
+            }
+            const blob = await response.blob();
+            if (blob.size > MAX_IMAGE_FETCH_BYTES) {
+                throw new Error('Image too large');
+            }
+            return blob;
+        } finally {
+            if (timer !== null && typeof clearTimeout === 'function') clearTimeout(timer);
+        }
+    };
+
     // Khối đoạn văn chứa vùng chọn: box chèn sau thẻ inline (<a>, <b>, <span>) sẽ làm vỡ đoạn.
     const findTranslateBlock = (targetNode) => {
         const detected = ext.inlineTranslate?.textBlockDetector?.getTextBlock?.(targetNode)?.node;
@@ -141,6 +200,72 @@
             translateBoxes.clear();
         };
 
+        // Orphan sweep owned by this module: Inline Translate's sweep only tracks its own
+        // boxes, so a quick-search box whose source node the SPA removed would otherwise
+        // stay visible forever (registering with dom.trackOrphanBox below is a second net).
+        let translateOrphanObserver = null;
+        let translatePruneFrame = 0;
+        const stopTranslateOrphanWatcher = () => {
+            translateOrphanObserver?.disconnect?.();
+            translateOrphanObserver = null;
+            if (translatePruneFrame && typeof window.cancelAnimationFrame === 'function') {
+                window.cancelAnimationFrame(translatePruneFrame);
+                translatePruneFrame = 0;
+            }
+        };
+        const pruneDetachedTranslateBoxes = () => {
+            for (const box of [...translateBoxes]) {
+                const source = box.__gestureSourceNode;
+                if (box.isConnected === false || (source && source.isConnected === false)) {
+                    removeTranslateBox(box);
+                }
+            }
+            if (!translateBoxes.size) stopTranslateOrphanWatcher();
+        };
+        const scheduleTranslatePrune = () => {
+            if (translatePruneFrame) return;
+            if (typeof window.requestAnimationFrame === 'function') {
+                translatePruneFrame = window.requestAnimationFrame(() => {
+                    translatePruneFrame = 0;
+                    pruneDetachedTranslateBoxes();
+                });
+            } else {
+                pruneDetachedTranslateBoxes();
+            }
+        };
+        const startTranslateOrphanWatcher = () => {
+            if (translateOrphanObserver || typeof MutationObserver === 'undefined') return;
+            const target = document.body || document.documentElement;
+            if (!target) return;
+            translateOrphanObserver = new MutationObserver(scheduleTranslatePrune);
+            translateOrphanObserver.observe(target, { childList: true, subtree: true });
+        };
+
+        // Dedup + short-lived cache for repeated translates of the same selection (the 900ms
+        // suppress window alone does not stop a re-click from costing another provider call).
+        const QUICK_TRANSLATE_CACHE_TTL_MS = 30 * 60 * 1000;
+        const QUICK_TRANSLATE_CACHE_MAX = 100;
+        const quickTranslateCache = new Map();
+        const quickTranslateInFlight = new Map();
+        const getCachedQuickTranslation = (key) => {
+            const entry = quickTranslateCache.get(key);
+            if (!entry) return null;
+            if (Date.now() - entry.ts > QUICK_TRANSLATE_CACHE_TTL_MS) {
+                quickTranslateCache.delete(key);
+                return null;
+            }
+            quickTranslateCache.delete(key);
+            quickTranslateCache.set(key, entry);
+            return entry;
+        };
+        const setCachedQuickTranslation = (key, entry) => {
+            quickTranslateCache.delete(key);
+            quickTranslateCache.set(key, { ...entry, ts: Date.now() });
+            while (quickTranslateCache.size > QUICK_TRANSLATE_CACHE_MAX) {
+                quickTranslateCache.delete(quickTranslateCache.keys().next().value);
+            }
+        };
+
         let fallbackStylesInjected = false;
         const ensureTranslateStyles = () => {
             const ensureStyles = ext.inlineTranslate?.dom?.ensureStyles;
@@ -195,9 +320,14 @@
             openSearchTab,
             destroy() {
                 destroyed = true;
+                stopTranslateOrphanWatcher();
+                quickTranslateInFlight.clear();
                 removeAllTranslateBoxes();
             },
-            cleanupTranslateBoxes: removeAllTranslateBoxes,
+            cleanupTranslateBoxes: () => {
+                stopTranslateOrphanWatcher();
+                removeAllTranslateBoxes();
+            },
             async downloadImage(url, x, y) {
                 const toast = (message, duration) => ext.shared.toastCore.createToast(message, x, y, duration);
                 if (!isAllowedResourceUrl(url)) {
@@ -234,13 +364,9 @@
                 // blob: là same-origin nên attribute `download` được tôn trọng,
                 // khác với URL gốc cross-origin mà Chromium bỏ qua.
                 try {
-                    const response = await fetch(url, { credentials: credentialsForUrl(url), cache: 'force-cache' });
-                    if (!response.ok) {
-                        throw new Error(`Image request failed: ${response.status}`);
-                    }
-                    const blob = await response.blob();
+                    const blob = await fetchImageBlobCapped(url, { credentials: credentialsForUrl(url), cache: 'force-cache' });
                     const blobType = String(blob.type || '').toLowerCase().split(';')[0].trim();
-                    if (!blobType.startsWith('image/') || blobType === 'image/svg+xml' || blob.size <= 0 || blob.size > 25 * 1024 * 1024) {
+                    if (!blobType.startsWith('image/') || blobType === 'image/svg+xml' || blob.size <= 0) {
                         throw new Error('Unsupported image blob');
                     }
                     const objectUrl = URL.createObjectURL(blob);
@@ -288,10 +414,29 @@
                         offlineBudgetMs: 8000,
                         ...(controller ? { signal: controller.signal } : {})
                     };
-                    const detailed =
-                        typeof translateDetailed === 'function'
-                            ? await translateDetailed(text, options)
-                            : { translatedText: await translate(text, options), provider: '', fallbackReason: '' };
+                    let detailed = getCachedQuickTranslation(text);
+                    if (!detailed) {
+                        let pending = quickTranslateInFlight.get(text);
+                        if (!pending) {
+                            pending = (async () =>
+                                typeof translateDetailed === 'function'
+                                    ? await translateDetailed(text, options)
+                                    : { translatedText: await translate(text, options), provider: '', fallbackReason: '' })();
+                            quickTranslateInFlight.set(text, pending);
+                            const clearPending = () => {
+                                if (quickTranslateInFlight.get(text) === pending) quickTranslateInFlight.delete(text);
+                            };
+                            pending.then(clearPending, clearPending);
+                        }
+                        detailed = await pending;
+                        if (detailed?.translatedText && detailed.translatedText !== text) {
+                            setCachedQuickTranslation(text, {
+                                translatedText: detailed.translatedText,
+                                provider: detailed?.provider || '',
+                                fallbackReason: detailed?.fallbackReason || ''
+                            });
+                        }
+                    }
                     const result = detailed?.translatedText || '';
                     const provider = detailed?.provider || '';
                     const fallbackReason = detailed?.fallbackReason || '';
@@ -377,7 +522,9 @@
                     }
                     translateBoxes.add(box);
                     content.textContent = result;
+                    startTranslateOrphanWatcher();
                     // The orphan observer only runs while boxes exist; tell it about this one.
+                    ext.inlineTranslate?.dom?.trackOrphanBox?.(box);
                     ext.inlineTranslate?.dom?.watchOrphanBoxes?.();
                 } catch (error) {
                     if (destroyed || error?.name === 'AbortError') return;
@@ -429,14 +576,11 @@
 
                 const copyFromUrl = async (imageUrl) => {
                     const isDataUrl = /^data:/i.test(String(imageUrl || ''));
-                    const response = await fetch(
+                    const blob = await fetchImageBlobCapped(
                         imageUrl,
                         isDataUrl ? undefined : { credentials: credentialsForUrl(imageUrl), cache: 'force-cache' }
                     );
-                    if (!response.ok) {
-                        throw new Error(`Image request failed: ${response.status}`);
-                    }
-                    await copyBlob(await response.blob());
+                    await copyBlob(blob);
                 };
 
                 const copyFromBackground = async () => {

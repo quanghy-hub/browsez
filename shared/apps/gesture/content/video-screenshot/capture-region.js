@@ -194,10 +194,18 @@
                 if (!window.innerWidth || !window.innerHeight || !image.naturalWidth || !image.naturalHeight) {
                     return;
                 }
-                const scaleX = image.naturalWidth / window.innerWidth;
-                const scaleY = image.naturalHeight / window.innerHeight;
-                const sx = Math.min(image.naturalWidth - 1, Math.max(0, Math.round(region.left * scaleX)));
-                const sy = Math.min(image.naturalHeight - 1, Math.max(0, Math.round(region.top * scaleY)));
+                // captureVisibleTab frames the *visual* viewport: under pinch-zoom the
+                // pointer/layout coords must be shifted by the visual offset and scaled
+                // by visual (not layout) size. Falls back to layout size at scale 1.
+                const visualViewport = window.visualViewport;
+                const viewportWidth = visualViewport?.width || window.innerWidth;
+                const viewportHeight = visualViewport?.height || window.innerHeight;
+                const offsetX = visualViewport?.offsetLeft || 0;
+                const offsetY = visualViewport?.offsetTop || 0;
+                const scaleX = image.naturalWidth / viewportWidth;
+                const scaleY = image.naturalHeight / viewportHeight;
+                const sx = Math.min(image.naturalWidth - 1, Math.max(0, Math.round((region.left - offsetX) * scaleX)));
+                const sy = Math.min(image.naturalHeight - 1, Math.max(0, Math.round((region.top - offsetY) * scaleY)));
                 const sw = Math.min(image.naturalWidth - sx, Math.max(1, Math.round(region.width * scaleX)));
                 const sh = Math.min(image.naturalHeight - sy, Math.max(1, Math.round(region.height * scaleY)));
 
@@ -245,9 +253,13 @@
                     }
                 }
 
-                fallbackDownload(url, filename);
-                if (isObjectUrl) {
-                    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+                try {
+                    fallbackDownload(url, filename);
+                } finally {
+                    // Revoke even if the download threw (previously leaked on that path).
+                    if (isObjectUrl) {
+                        window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+                    }
                 }
             } finally {
                 restoreFloatingUi(hiddenFloatingUi);

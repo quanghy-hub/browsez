@@ -11,36 +11,43 @@
     } = ext.shared.config;
     const { collectFields, applyPatches } = ext.ui.popupFieldMap;
 
+    // A fallback dummy from safeGetElementById is a plain object tagged 'DIV'
+    // (real controls are INPUT/SELECT/TEXTAREA). A dummy must never write its
+    // defaults (checked:false, value:'') over stored config on a platform build
+    // that stripped that control — same guard as the forum toggle below.
+    const isRealControl = (el) =>
+        !!el && !(typeof el.tagName === 'string' && el.tagName.toUpperCase() === 'DIV');
+
     // Ghi thẳng vào gestures.desktop hoặc gestures.mobile tùy platform đang chọn
     // trong popup, thay vì merge chung như applyGestureSettings trước đây.
     const applyPlatformGestureSettings = (next, platform, els) => {
         const gestureConfig = next.gestures[platform];
-        gestureConfig.enabled = els.featureGesturesEnabled.checked;
+        if (isRealControl(els.featureGesturesEnabled)) gestureConfig.enabled = els.featureGesturesEnabled.checked;
         gestureConfig.lpress = {
-            enabled: els.gLpEnabled.checked,
-            mode: els.gLpMode.value,
-            ms: Number(els.gLpMs.value)
+            enabled: isRealControl(els.gLpEnabled) ? els.gLpEnabled.checked : gestureConfig.lpress?.enabled,
+            mode: isRealControl(els.gLpMode) ? els.gLpMode.value : gestureConfig.lpress?.mode,
+            ms: isRealControl(els.gLpMs) ? Number(els.gLpMs.value) : gestureConfig.lpress?.ms
         };
         gestureConfig.closeTab = {
-            enabled: els.gCloseTabEnabled.checked,
-            ms: Number(els.gCloseTabMs.value)
+            enabled: isRealControl(els.gCloseTabEnabled) ? els.gCloseTabEnabled.checked : gestureConfig.closeTab?.enabled,
+            ms: isRealControl(els.gCloseTabMs) ? Number(els.gCloseTabMs.value) : gestureConfig.closeTab?.ms
         };
 
         if (platform === 'desktop') {
             gestureConfig.rclick = {
-                enabled: els.gRcEnabled.checked,
-                mode: els.gRcMode.value
+                enabled: isRealControl(els.gRcEnabled) ? els.gRcEnabled.checked : gestureConfig.rclick?.enabled,
+                mode: isRealControl(els.gRcMode) ? els.gRcMode.value : gestureConfig.rclick?.mode
             };
             gestureConfig.pager = {
-                enabled: els.gPagerEnabled.checked,
-                hops: Number(els.gPagerHops.value)
+                enabled: isRealControl(els.gPagerEnabled) ? els.gPagerEnabled.checked : gestureConfig.pager?.enabled,
+                hops: isRealControl(els.gPagerHops) ? Number(els.gPagerHops.value) : gestureConfig.pager?.hops
             };
         } else {
             gestureConfig.edge = {
-                enabled: els.gEdgeEnabled.checked,
-                side: els.gEdgeSide.value,
-                width: Number(els.gEdgeWidth.value),
-                speed: Number(els.gEdgeSpeed.value)
+                enabled: isRealControl(els.gEdgeEnabled) ? els.gEdgeEnabled.checked : gestureConfig.edge?.enabled,
+                side: isRealControl(els.gEdgeSide) ? els.gEdgeSide.value : gestureConfig.edge?.side,
+                width: isRealControl(els.gEdgeWidth) ? Number(els.gEdgeWidth.value) : gestureConfig.edge?.width,
+                speed: isRealControl(els.gEdgeSpeed) ? Number(els.gEdgeSpeed.value) : gestureConfig.edge?.speed
             };
         }
 
@@ -55,36 +62,48 @@
             if (!config) return config;
 
             const platform = els.gPlatform?.value === 'mobile' ? 'mobile' : 'desktop';
-            const next = deepClone(normalizeConfig(config));
+            // Base snapshot the form was rendered from: the 3-way merge at write
+            // time (below) keys off this to tell popup edits from external ones.
+            const base = deepClone(normalizeConfig(config));
+            const next = deepClone(base);
             applyPlatformGestureSettings(next, platform, els);
-            let nextScoped = activeHost ? setHostExcluded(next, activeHost, els.hostBlacklistToggle.checked) : next;
-            nextScoped = activeHost ? setGestureHostExcluded(nextScoped, activeHost, els.gestureBlockHostToggle.checked) : nextScoped;
-            nextScoped = activeHost
-                ? setVideoFloatingBackgroundSeekExcluded(nextScoped, activeHost, els.videoFloatingBackgroundSeekBlocked.checked)
-                : nextScoped;
+            let nextScoped =
+                activeHost && isRealControl(els.hostBlacklistToggle)
+                    ? setHostExcluded(next, activeHost, els.hostBlacklistToggle.checked)
+                    : next;
+            nextScoped =
+                activeHost && isRealControl(els.gestureBlockHostToggle)
+                    ? setGestureHostExcluded(nextScoped, activeHost, els.gestureBlockHostToggle.checked)
+                    : nextScoped;
+            nextScoped =
+                activeHost && isRealControl(els.videoFloatingBackgroundSeekBlocked)
+                    ? setVideoFloatingBackgroundSeekExcluded(nextScoped, activeHost, els.videoFloatingBackgroundSeekBlocked.checked)
+                    : nextScoped;
 
             const patches = collectFields(fieldMap, fieldMapElements);
             applyPatches(nextScoped, patches);
 
-            if (nextScoped.apiServices.translate.providers[els.apiTranslateProvider.value]) {
-                nextScoped.apiServices.translate.providers[els.apiTranslateProvider.value].apiKey = els.apiTranslateApiKey.value.trim();
-            }
-            if (nextScoped.apiServices.translate.providers[els.apiTranslateFallbackProvider.value]) {
-                nextScoped.apiServices.translate.providers[els.apiTranslateFallbackProvider.value].apiKey =
-                    els.apiTranslateFallbackApiKey.value.trim();
-            }
-            if (nextScoped.apiServices.ocr.providers[els.apiOcrProvider.value]) {
-                nextScoped.apiServices.ocr.providers[els.apiOcrProvider.value].apiKey = els.apiOcrApiKey.value.trim();
-            }
-            if (nextScoped.apiServices.ocr.providers[els.apiOcrFallbackProvider.value]) {
-                nextScoped.apiServices.ocr.providers[els.apiOcrFallbackProvider.value].apiKey = els.apiOcrFallbackApiKey.value.trim();
-            }
+            const applyApiKey = (service, selectEl, keyEl) => {
+                if (!isRealControl(selectEl) || !isRealControl(keyEl)) return;
+                const provider = nextScoped.apiServices[service].providers[selectEl.value];
+                if (provider) provider.apiKey = keyEl.value.trim();
+            };
+            applyApiKey('translate', els.apiTranslateProvider, els.apiTranslateApiKey);
+            applyApiKey('translate', els.apiTranslateFallbackProvider, els.apiTranslateFallbackApiKey);
+            applyApiKey('ocr', els.apiOcrProvider, els.apiOcrApiKey);
+            applyApiKey('ocr', els.apiOcrFallbackProvider, els.apiOcrFallbackApiKey);
             nextScoped.inlineTranslate.provider = nextScoped.apiServices.translate.activeProvider;
 
             nextScoped.googleSearch.enabled = nextScoped.googleSearch?.enabled !== false;
-            nextScoped.quickSearch.enabledProviderIds = els.quickSearchProviderIds.filter(
-                (providerId) => els.quickSearchProviderInputs[providerId]?.checked
-            );
+            // A dummy (stripped) provider checkbox reads checked:false and would
+            // drop that provider from the list; keep its stored state instead.
+            const storedProviderIds = Array.isArray(nextScoped.quickSearch?.enabledProviderIds)
+                ? nextScoped.quickSearch.enabledProviderIds
+                : [];
+            nextScoped.quickSearch.enabledProviderIds = els.quickSearchProviderIds.filter((providerId) => {
+                const input = els.quickSearchProviderInputs[providerId];
+                return isRealControl(input) ? !!input.checked : storedProviderIds.includes(providerId);
+            });
 
             let normalized = nextScoped;
             // Only a real <input> counts: on mobile the element is absent (null) and a
@@ -103,6 +122,23 @@
                 });
             }
 
+            // Write through updateConfig so a concurrent write from another realm
+            // (service worker / content / cloud pull) is detected via the storage
+            // write token and we re-merge onto the latest draft instead of blindly
+            // overwriting it with this stale snapshot. 3-way merge (base → local
+            // popup edits, remote = latest stored): keys the popup did not change
+            // take the remote value, keys it changed keep the popup value.
+            // Residual limit: if a field was changed on BOTH sides since render,
+            // the popup (local) value wins — same rule as cloud mergeConfigs.
+            if (storage && typeof storage.updateConfig === 'function') {
+                const mergeConfigs = ext.shared.cloudflareSyncApi?.mergeConfigs;
+                return await storage.updateConfig((draft) => {
+                    if (!mergeConfigs) return normalized;
+                    const remote = normalizeConfig(draft);
+                    if (JSON.stringify(remote) === JSON.stringify(base)) return normalized;
+                    return normalizeConfig(mergeConfigs(base, normalized, remote));
+                });
+            }
             return await storage.saveConfig(normalized);
         }
     };

@@ -75,8 +75,14 @@
             iframe.classList?.remove('fvp-rotated-side');
             if (ctx.iframeOrigStyle === null) iframe.removeAttribute('style');
             else iframe.setAttribute('style', ctx.iframeOrigStyle);
-            // Without moveBefore the frame reloads on the way back, so its agent (and key) is replaced.
-            if (!restoreNode(iframe, ctx.iframeOrigPar, ctx.iframePh)) ctx.iframeFrameKeys.delete(iframe);
+            // An iframe the page itself removed (detached, no parent) must not be resurrected into
+            // the page on the new route; drop it and its placeholder instead. One still parented to
+            // the wrapper (only the shell was detached) restores normally.
+            if (!iframe.isConnected && !iframe.parentNode) {
+                iframe.remove();
+                ctx.iframePh?.remove?.();
+                ctx.iframeFrameKeys.delete(iframe);
+            } else if (!restoreNode(iframe, ctx.iframeOrigPar, ctx.iframePh)) ctx.iframeFrameKeys.delete(iframe);
             setPageGuardMode(false);
             ctx.floatedIframeKey = '';
             if (!clearRefs) return;

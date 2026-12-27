@@ -22,6 +22,11 @@
         const toggleTranslationAtPoint = async (x, y) => {
             // Chặn tại điểm nghẽn này thì mọi đường kích hoạt (phím tắt, vuốt, chạm 3 ngón) đều tắt theo.
             if (getSettings?.()?.enabled === false) return;
+            // Forget (and abort) pending entries whose node the SPA already removed, so a
+            // recycled node is not blocked by a stale active entry until reload.
+            for (const pendingNode of [...activeNodes]) {
+                if (pendingNode?.isConnected === false) abortTranslation(pendingNode);
+            }
             const hit = dom.hitTestTextBlock(x, y);
             if (!hit || !dom.hasMeaningfulText(hit.text) || hit.node?.isConnected === false) {
                 return;
@@ -45,6 +50,9 @@
             const box = dom.createTranslationBox({ textKey, targetNode: hit.node });
             box.__gestureTextKey = textKey;
             dom.insertTranslationBox(hit.node, box);
+            // Orphan sweep / removeAll fires this hook when the box disappears, cancelling
+            // the pending request instead of leaking the entry until it settles.
+            box.__gestureOnRemove = () => abortTranslation(hit.node);
             try {
                 box.addEventListener?.('click', () => abortTranslation(hit.node));
             } catch {

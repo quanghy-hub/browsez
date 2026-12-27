@@ -19,18 +19,49 @@
     // content script) không được đóng tab người dùng hay mở tab dưới danh nghĩa trang chủ. Chrome chỉ
     // gắn frameId số cho message từ content script, nên message từ extension page (không có frameId)
     // vẫn đi qua như trước.
-    const isTopFrameSender = (sender) => typeof sender?.frameId !== 'number' || sender.frameId === 0;
+    // Fail closed: a tab sender whose frameId is missing/non-numeric is NOT the top frame.
+    // Extension pages (no tab, no frameId) and direct internal calls (no sender) still pass.
+    const isTopFrameSender = (sender) => {
+        if (sender?.frameId === 0) return true;
+        if (!sender?.tab && sender?.frameId === undefined) return true;
+        return false;
+    };
+
+    // Valid sender for non-top-frame handlers: any numeric frameId, or an extension
+    // page / direct internal call (no tab, no frameId). Malformed frameId fails closed.
+    const hasValidSenderFrame = (sender) => {
+        if (sender === undefined) return true;
+        if (typeof sender?.frameId === 'number') return true;
+        return !sender?.tab && sender?.frameId === undefined;
+    };
+
+    // Valid sender for fetch-image-data-url (non-privileged; any frame may fetch, the
+    // cookie decision is made from sender.url origin equality inside the handler).
+    // Real Chrome/Firefox content-script senders ALWAYS carry a numeric frameId plus a
+    // url, and page JS cannot construct a sender object at all (the browser supplies it
+    // to onMessage), so a tab+url sender with frameId ABSENT is unreachable from a real
+    // web-page sender — it is the shape of direct/internal callers and test harnesses.
+    // A frameId that is present but malformed (string/null/object) still fails closed.
+    const hasValidFetchSender = (sender) => {
+        if (sender === undefined) return true;
+        if (typeof sender?.frameId === 'number') return true;
+        if (sender?.frameId !== undefined) return false;
+        if (!sender?.tab) return true;
+        return typeof sender?.url === 'string' && sender.url.length > 0;
+    };
 
     const handleOpenTab = async (payload, sender) => {
-        if (!isTopFrameSender(sender)) {
-            return { ok: false, error: 'Only the top frame can open tabs' };
-        }
+        // Payload validation first (grants nothing): malformed URLs are rejected for any
+        // sender; the top-frame privilege check still gates the actual tab creation below.
         const url = payload?.url;
         if (!url) {
             return { ok: false, error: 'Missing url' };
         }
         if (!isWebUrl(url)) {
             return { ok: false, error: 'Unsupported url' };
+        }
+        if (!isTopFrameSender(sender)) {
+            return { ok: false, error: 'Only the top frame can open tabs' };
         }
 
         const active = payload?.mode === 'fg';
@@ -80,11 +111,32 @@
         }
     };
 
-    const handleTranslateText = async (payload) => {
+    const MAX_TRANSLATE_TEXT_CHARS = 32768;
+    const MAX_TRANSLATE_META_CHARS = 64;
+
+    const handleTranslateText = async (payload, sender) => {
+        if (!hasValidSenderFrame(sender)) {
+            return { ok: false, error: 'Invalid sender' };
+        }
+        if (payload?.text != null && typeof payload.text !== 'string') {
+            return { ok: false, error: 'Missing text for translation' };
+        }
         const text = String(payload?.text ?? '').trim();
         if (!text) {
             return { ok: false, error: 'Missing text for translation' };
         }
+        if (text.length > MAX_TRANSLATE_TEXT_CHARS) {
+            return { ok: false, error: 'Text too long for translation' };
+        }
+        for (const meta of [payload?.targetLanguage, payload?.sourceLanguage, payload?.provider]) {
+            if (meta != null && (typeof meta !== 'string' || meta.length > MAX_TRANSLATE_META_CHARS)) {
+                return { ok: false, error: 'Invalid translation request' };
+            }
+        }
+        const offlineBudgetMs =
+            typeof payload?.offlineBudgetMs === 'number' && Number.isFinite(payload.offlineBudgetMs)
+                ? Math.min(Math.max(payload.offlineBudgetMs, 0), 10000)
+                : undefined;
 
         const registry = ext.background.apiServiceRegistry;
         let targetLanguage = payload?.targetLanguage ?? registry.detectTargetLanguage(text);
@@ -104,7 +156,7 @@
                 text,
                 sourceLanguage: detectedSource,
                 targetLanguage,
-                budgetMs: payload?.offlineBudgetMs
+                budgetMs: offlineBudgetMs
             });
             if (offlineText) {
                 provider = 'bergamot-offline';
@@ -139,7 +191,7 @@
                           text,
                           sourceLanguage: detectedSource,
                           targetLanguage,
-                          budgetMs: payload?.offlineBudgetMs
+                          budgetMs: offlineBudgetMs
                       })
                     : '';
                 if (!retryText) {
@@ -205,24 +257,60 @@
         return mime.startsWith('image/') && mime !== 'image/svg+xml';
     };
 
+    const MAX_DATA_URL_CHARS = 4 * Math.ceil((25 * 1024 * 1024) / 3) + 64;
+
     const handleDownloadDataUrl = async (payload, sender) => {
         if (!isTopFrameSender(sender)) {
             return { ok: false, error: 'Only the top frame can download files' };
         }
         const url = String(payload?.url ?? '').trim();
-        const filename = String(payload?.filename ?? '').trim();
         if (!url) {
             return { ok: false, error: 'Missing url for download' };
         }
         // Content script chỉ tải dữ liệu nó tự tạo (ảnh chụp, ảnh đã lấy về) dưới dạng data URL.
-        // Chỉ nhận ảnh không phải SVG: `data:text/html`, `data:image/svg+xml` hay `data:application/*` có thể chứa mã chạy được.
-        if (!/^data:image\//i.test(url) || /^data:image\/svg\+xml\b/i.test(url)) {
+        // Strict allowlist (không chỉ prefix `data:image/`): chỉ các image mime không chạy được mã,
+        // dạng base64, và payload base64 hợp lệ. SVG/html/application đều bị loại.
+        const dataMatch = /^data:(image\/(?:png|jpeg|gif|webp|bmp|avif|x-icon|vnd\.microsoft\.icon));base64,([A-Za-z0-9+/]+={0,2})$/i.exec(url);
+        if (!dataMatch) {
             return { ok: false, error: 'Unsupported download url' };
         }
+        const mime = dataMatch[1].toLowerCase();
+        const b64 = dataMatch[2];
+        if (b64.replace(/=+$/, '').length % 4 === 1 || url.length > MAX_DATA_URL_CHARS) {
+            return { ok: false, error: 'Unsupported download url' };
+        }
+        const extForMime = {
+            'image/png': '.png',
+            'image/jpeg': '.jpg',
+            'image/gif': '.gif',
+            'image/webp': '.webp',
+            'image/bmp': '.bmp',
+            'image/avif': '.avif',
+            'image/x-icon': '.ico',
+            'image/vnd.microsoft.icon': '.ico'
+        };
+        // Không tin filename/extension của caller: bỏ đường dẫn, sanitize như domUtils
+        // (file này chạy trong SW không nạp dom-utils nên dùng bản mirror cục bộ), rồi ép
+        // extension khớp mime đã kiểm chứng ở trên.
+        const sanitizeDownloadName = (value) =>
+            String(value || '')
+                .split(/[\\/]+/)
+                .pop()
+                // eslint-disable-next-line no-control-regex
+                .replace(/[\u0000-\u001f\u007f]+/g, '')
+                .replace(/[<>:/\\|?"]+/g, '_')
+                .replace(/\s+/g, ' ')
+                .trim()
+                .replace(/[. ]+$/g, '')
+                .slice(0, 200)
+                .replace(/[. ]+$/g, '');
+        const rawName = sanitizeDownloadName(payload?.filename);
+        const baseName = (rawName ? rawName.replace(/\.[^.]*$/, '') : '') || 'image';
+        const safeFilename = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(baseName) ? `_${baseName}${extForMime[mime]}` : `${baseName}${extForMime[mime]}`;
 
         const downloadId = await chrome.downloads.download({
             url,
-            filename: filename || undefined,
+            filename: safeFilename,
             saveAs: false
         });
         return { ok: true, downloadId };
@@ -279,13 +367,44 @@
         return { tooLarge: false, buffer: merged.buffer };
     };
 
+    const fetchImageInFlight = new Map();
+    const MAX_FETCH_IMAGE_IN_FLIGHT_PER_SENDER = 8;
+
     const handleFetchImageDataUrl = async (payload, sender) => {
+        // Sender/commitment limits consistent with neighbours: a tab sender must carry a
+        // numeric frameId (sub-frames may fetch images, but malformed senders fail closed),
+        // and at most a few fetches per sender may be in flight at once.
+        if (!hasValidFetchSender(sender)) {
+            return { ok: false, error: 'Invalid sender' };
+        }
+        const senderKey = String(sender?.tab?.id ?? sender?.url ?? 'unknown');
+        const inFlight = fetchImageInFlight.get(senderKey) || 0;
+        if (inFlight >= MAX_FETCH_IMAGE_IN_FLIGHT_PER_SENDER) {
+            return { ok: false, error: 'Too many image requests' };
+        }
+        fetchImageInFlight.set(senderKey, inFlight + 1);
+        try {
+            return await handleFetchImageDataUrlInner(payload, sender);
+        } finally {
+            const remaining = (fetchImageInFlight.get(senderKey) || 1) - 1;
+            if (remaining <= 0) fetchImageInFlight.delete(senderKey);
+            else fetchImageInFlight.set(senderKey, remaining);
+        }
+    };
+
+    const handleFetchImageDataUrlInner = async (payload, sender) => {
         const url = String(payload?.url ?? '').trim();
         if (!url) {
             return { ok: false, error: 'Missing image url' };
         }
+        if (url.length > MAX_DATA_URL_CHARS) {
+            return { ok: false, error: 'Image too large' };
+        }
         const target = parseUrl(url);
         if (!target || !['http:', 'https:', 'data:'].includes(target.protocol)) {
+            return { ok: false, error: 'Unsupported image url' };
+        }
+        if ((target.protocol === 'http:' || target.protocol === 'https:') && url.length > 8192) {
             return { ok: false, error: 'Unsupported image url' };
         }
 
@@ -407,7 +526,8 @@
 
     const handleCaptureVisibleTab = async (sender) => {
         // Chỉ frame chính được chụp cả tab: iframe (kể cả iframe bên thứ ba có content script) thì không.
-        if (typeof sender.frameId === 'number' && sender.frameId !== 0) {
+        // Fail closed khi frameId thiếu/không phải số trên sender có tab (qua isTopFrameSender).
+        if (!isTopFrameSender(sender)) {
             return { ok: false, error: 'Only the top frame can capture the tab' };
         }
         const windowId = sender.tab?.windowId;
@@ -445,8 +565,8 @@
 
     // Floating video: relay a message between the content scripts of one tab's frames (see
     // content/video-floating/frame-channel.js). Frames are addressed by random routing keys; the
-    // frame each key belongs to is learned from its own sends, and an unknown key is broadcast to the
-    // tab (every frame drops what is not addressed to it), so a restarted worker keeps working.
+    // frame each key belongs to is learned from its own sends; an unknown key is dropped (no
+    // tab-wide broadcast, which would leak the payload to unrelated third-party frames).
     const FVP_FRAME_KEY_PATTERN = /^[0-9a-f]{32}$/;
     const FVP_MAX_KEYS_PER_TAB = 64;
     const FVP_MAX_KEYS_PER_FRAME = 16;
@@ -525,9 +645,15 @@
             tabMap.set(from, sender.frameId);
         }
         const frameId = tabMap.get(to);
+        if (typeof frameId !== 'number') {
+            // Unknown routing key: drop instead of tab-wide broadcast, which would leak the
+            // payload to every frame in the tab (incl. third-party iframes). The message was
+            // validated and the sender's own key registered above, so this is handled-but-
+            // undeliverable: report ok (callers are fire-and-forget) without sending anything.
+            return { ok: true };
+        }
         const message = { type: 'gesture-ext/fvp-relay-deliver', to, from, data };
-        const delivery =
-            typeof frameId === 'number' ? chrome.tabs.sendMessage(tabId, message, { frameId }) : chrome.tabs.sendMessage(tabId, message);
+        const delivery = chrome.tabs.sendMessage(tabId, message, { frameId });
         Promise.resolve(delivery).catch(() => {
             // The frame is gone or never had our content script.
         });

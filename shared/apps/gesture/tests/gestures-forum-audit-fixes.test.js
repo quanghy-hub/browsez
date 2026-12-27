@@ -1133,7 +1133,9 @@ module.exports = async ({ runTest, assert }) => {
         env.clock.advance(1100);
         const link = anchor('https://other.test/post');
         env.emit('mousedown', makeEvent({ button: 2, clientX: 10, clientY: 10, target: link, composedPath: () => [link, env.body] }));
-        assert.equal(env.opened.length, 1);
+        assert.equal(env.opened.length, 0, 'mousedown alone must not open a tab (right-drag must stay native)');
+        env.emit('contextmenu', makeEvent({ button: 2, pointerType: 'mouse', clientX: 10, clientY: 10, target: link, composedPath: () => [link, env.body] }));
+        assert.equal(env.opened.length, 1, 'contextmenu opens the tab and sets the rcHandled latch');
 
         env.clock.advance(1100);
         const menuEvent = makeEvent({ button: 0, pointerType: '', clientX: 10, clientY: 10, target: link, composedPath: () => [link, env.body] });

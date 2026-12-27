@@ -100,11 +100,36 @@
         };
     };
 
+    // Selection trong shadow DOM không hiện qua window.getSelection(); lấy qua shadow root
+    // chứa target nếu có, không thì rơi về selection của document như cũ.
+    const getSelectionForTarget = (target) => {
+        try {
+            const root = target?.getRootNode?.();
+            if (root && root !== document && typeof root.getSelection === 'function') {
+                const shadowSelection = root.getSelection();
+                if (shadowSelection && shadowSelection.rangeCount > 0) return shadowSelection;
+            }
+        } catch {
+            // Shadow root không mở được selection: dùng selection document bên dưới.
+        }
+        return window.getSelection?.() || document.getSelection?.();
+    };
+
+    const getDeepActiveElement = () => {
+        let element = document.activeElement;
+        try {
+            while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement;
+        } catch {
+            // Shadow root không truy cập được: giữ element hiện tại.
+        }
+        return element;
+    };
+
     const buildContentEditableSelectionSnapshot = (target) => {
         if (!target?.isContentEditable) {
             return null;
         }
-        const selection = window.getSelection?.();
+        const selection = getSelectionForTarget(target);
         if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
             return null;
         }
@@ -135,7 +160,7 @@
         const selection = window.getSelection?.();
         const target = query.isEditableTarget(preferredTarget)
             ? preferredTarget
-            : query.getEditableTarget(document.activeElement) || query.getEditableTarget(selection?.anchorNode) || null;
+            : query.getEditableTarget(getDeepActiveElement()) || query.getEditableTarget(selection?.anchorNode) || null;
 
         if (!target) {
             return null;
@@ -156,8 +181,23 @@
         if (!snapshot?.target?.isConnected) {
             return false;
         }
+        // Range đã tách khỏi cây (framework render lại node chữ giống hệt đúng vị trí cũ):
+        // key theo node-path vẫn khớp nhưng range trỏ vào cây chết, không được báo thành công.
+        if (snapshot.range) {
+            if (snapshot.range.startContainer?.isConnected === false || snapshot.range.endContainer?.isConnected === false) {
+                return false;
+            }
+        }
         const current = getEditableSelectionSnapshot(snapshot.target);
-        return !!current && current.target === snapshot.target && current.key === snapshot.key && current.text === snapshot.text;
+        if (!current || current.target !== snapshot.target || current.key !== snapshot.key || current.text !== snapshot.text) {
+            return false;
+        }
+        // Node identity: selection hiện tại phải nằm trên đúng các node của snapshot.
+        if (snapshot.range && current.range) {
+            if (snapshot.range.startContainer !== current.range.startContainer) return false;
+            if (snapshot.range.endContainer !== current.range.endContainer) return false;
+        }
+        return true;
     };
 
     ext.shared.selectionSnapshot = {

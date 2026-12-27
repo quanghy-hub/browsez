@@ -50,12 +50,18 @@
     };
 
     videoScreenshot.fallbackDownload = (url, filename) => {
+        const parent = document.body || document.documentElement;
+        if (!parent) return false;
         const link = document.createElement('a');
         link.href = url;
         link.download = filename;
         link.rel = 'noopener';
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
+        parent.appendChild(link);
+        try {
+            link.click();
+        } finally {
+            link.remove();
+        }
+        return true;
     };
 })();

@@ -73,7 +73,13 @@
         const FEED_HANDOFF_MS = 3000;
         let floatedStoppedAt = -Infinity;
         const onFloatedVideoStopped = (event) => {
-            if (event.target && event.target === ctx.curVid) floatedStoppedAt = performance.now();
+            if (!event.target || event.target !== ctx.curVid) return;
+            // A pause the user themselves requested (center-play / wrapper tap, stamped by
+            // ui-controls.togglePlayback) is not a feed handoff: the next clip starting nearby
+            // must not steal the box from a clip the user deliberately paused.
+            const lastUserPauseAt = ctx.state?.lastUserPauseAt || 0;
+            if (event.type === 'pause' && performance.now() - lastUserPauseAt < 2000) return;
+            floatedStoppedAt = performance.now();
         };
         const isFeedHandoff = () => !!ctx.curVid?.paused && performance.now() - floatedStoppedAt < FEED_HANDOFF_MS;
 

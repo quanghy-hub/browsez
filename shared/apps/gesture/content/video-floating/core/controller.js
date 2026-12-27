@@ -208,7 +208,12 @@
         let domReady = false;
         let destroyed = false;
         function initDom() {
-            if (destroyed || domReady || !document.body) return;
+            if (destroyed || !document.body) return;
+            if (domReady) {
+                // Already bound; only re-attach shell nodes the host page removed (see shell.js).
+                shell.ensureInitialized(menu.menuVideoIcon);
+                return;
+            }
             domReady = true;
             shell.ensureInitialized(menu.menuVideoIcon);
             gesturesHandler.setupWrapperGestures();

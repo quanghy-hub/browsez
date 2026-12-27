@@ -1,7 +1,7 @@
 (() => {
     const ext = globalThis.GestureExtension;
 
-    const createMemoryCache = ({ maxSize = 200 } = {}) => {
+    const createMemoryCache = ({ maxSize = 200, ttlMs = Infinity } = {}) => {
         const store = new Map();
         const trim = () => {
             while (store.size > maxSize) {
@@ -13,6 +13,12 @@
             get(key) {
                 if (!store.has(key)) return undefined;
                 const entry = store.get(key);
+                // TTL-aware: an expired entry is a miss (and evicted), not a stale hit.
+                // Default Infinity keeps existing callers that gate by age themselves unchanged.
+                if (Number.isFinite(ttlMs) && Number.isFinite(entry?.ts) && Date.now() - entry.ts > ttlMs) {
+                    store.delete(key);
+                    return undefined;
+                }
                 store.delete(key);
                 store.set(key, entry);
                 return entry;
@@ -51,7 +57,7 @@
      */
     const translateDetailed = async (
         text,
-        { cache, provider, targetLanguage, cleanResult = false, offlineBudgetMs, sourceLanguage, signal } = {}
+        { cache, cacheTtlMs, provider, targetLanguage, cleanResult = false, offlineBudgetMs, sourceLanguage, signal } = {}
     ) => {
         throwIfAborted(signal);
         const key = String(text || '').trim();
@@ -71,7 +77,21 @@
 
         if (cache) {
             const cached = cache.get(cacheKey);
-            if (cached?.result) {
+            // Direct consumers may pass cacheTtlMs: honour entry age here too, not only
+            // caches created with ttlMs or callers that peek-check themselves.
+            const cacheExpired =
+                cached?.result &&
+                Number.isFinite(cacheTtlMs) &&
+                Number.isFinite(cached.ts) &&
+                Date.now() - cached.ts > cacheTtlMs;
+            if (cacheExpired) {
+                try {
+                    cache.delete?.(cacheKey);
+                } catch {
+                    // Cache không có delete: entry hết hạn chỉ bị bỏ qua ở lượt này.
+                }
+            }
+            if (cached?.result && !cacheExpired) {
                 return {
                     text: key,
                     translatedText: cached.result,

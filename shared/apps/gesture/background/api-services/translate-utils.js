@@ -219,6 +219,9 @@
         if (host === 'localhost' || host === '127.0.0.1' || host === '::1' || host.endsWith('.localhost') || host.endsWith('.local')) {
             return true;
         }
+        // Single-label names ("router", "nas") are intranet-only, never public endpoints.
+        if (!host.includes('.') && !host.includes(':')) return true;
+        if (/\.(home|corp|lan|internal|intranet|private)$/.test(host)) return true;
         if (host.includes(':')) {
             const halves = host.split('::');
             if (halves.length > 2) return true;
@@ -262,6 +265,10 @@
             if (isV4Mapped || isNat64) {
                 return isLocalOrPrivateEndpointHost(`${words[6] >> 8}.${words[6] & 0xff}.${words[7] >> 8}.${words[7] & 0xff}`);
             }
+            // 6to4 2002::/16 embeds an IPv4 in words[1..2]; private embeds count as private.
+            if (words[0] === 0x2002) {
+                return isLocalOrPrivateEndpointHost(`${words[1] >> 8}.${words[1] & 0xff}.${words[2] >> 8}.${words[2] & 0xff}`);
+            }
             return words[0] === 0x0064 && words[1] === 0xff9b && words[2] === 1;
         }
         if (!/^[0-9.]+$/.test(host)) return false;
@@ -277,6 +284,11 @@
         return a >= 224;
     };
 
+    // Residual SSRF limit (cannot be fully fixed from a service worker): these checks are
+    // hostname-literal only. A public name whose DNS answer is a private address (or that
+    // rebinds between check and connect) cannot be detected here — the SW has no DNS API
+    // and fetch() cannot pin the resolved IP. The checks below still block every literal /
+    // canonicalized internal target, and every redirect hop is revalidated the same way.
     const resolveProviderEndpoint = (endpoint, defaultUrl) => {
         const trimmed = String(endpoint || '').trim();
         if (!trimmed) return defaultUrl;
@@ -392,6 +404,84 @@
         }
     };
 
+    const MAX_PROVIDER_REDIRECTS = 3;
+
+    const assertPublicHttpsUrl = (value) => {
+        let parsed;
+        try {
+            parsed = new URL(String(value));
+        } catch {
+            throw new Error('Provider redirect blocked: invalid endpoint');
+        }
+        if (parsed.protocol !== 'https:' || isLocalOrPrivateEndpointHost(parsed.hostname)) {
+            throw new Error('Provider redirect blocked: non-public endpoint');
+        }
+        return parsed;
+    };
+
+    const stripAuthorizationHeader = (headers) => {
+        if (!headers) return headers;
+        if (typeof Headers === 'function' && headers instanceof Headers) {
+            const copy = new Headers(headers);
+            copy.delete('authorization');
+            return copy;
+        }
+        if (Array.isArray(headers)) return headers.filter(([k]) => String(k).toLowerCase() !== 'authorization');
+        if (typeof headers === 'object') {
+            const copy = {};
+            for (const [k, v] of Object.entries(headers)) {
+                if (String(k).toLowerCase() !== 'authorization') copy[k] = v;
+            }
+            return copy;
+        }
+        return headers;
+    };
+
+    // Provider fetch with manual redirect handling: 'follow' would happily re-issue the
+    // request (incl. the DeepL Authorization header and POST body) to a redirected
+    // internal host. Each hop is revalidated as a public https URL; only 307/308 keep a
+    // non-GET method/body, and Authorization is stripped on cross-origin hops.
+    const fetchWithRedirectValidation = async (url, options = {}, timeoutMs, timeoutMessage) => {
+        const totalMs = Math.max(1, Number(timeoutMs) || 1);
+        const deadline = Date.now() + totalMs;
+        let currentUrl = String(url);
+        assertPublicHttpsUrl(currentUrl);
+        let currentOptions = { ...options };
+        for (let hop = 0; hop <= MAX_PROVIDER_REDIRECTS; hop += 1) {
+            const remaining = deadline - Date.now();
+            if (remaining <= 0) throw new Error(timeoutMessage, { cause: new Error('Provider fetch timed out') });
+            const response = await fetchWithTimeout(currentUrl, { ...currentOptions, redirect: 'manual' }, remaining, timeoutMessage);
+            if (response?.type === 'opaqueredirect') {
+                throw new Error('Provider redirect blocked');
+            }
+            const status = Number(response?.status) || 0;
+            if (!(status >= 300 && status < 400)) {
+                if (response?.url) assertPublicHttpsUrl(response.url);
+                return response;
+            }
+            const location = response.headers?.get?.('location');
+            if (!location || hop === MAX_PROVIDER_REDIRECTS) {
+                throw new Error(`Provider redirect blocked: HTTP ${status}`);
+            }
+            let nextUrl;
+            try {
+                nextUrl = new URL(location, currentUrl);
+            } catch {
+                throw new Error('Provider redirect blocked: invalid location');
+            }
+            assertPublicHttpsUrl(nextUrl.toString());
+            const method = String(currentOptions.method || 'GET').toUpperCase();
+            if (status !== 307 && status !== 308 && method !== 'GET' && method !== 'HEAD') {
+                throw new Error(`Provider redirect blocked: HTTP ${status} for ${method}`);
+            }
+            if (nextUrl.origin !== new URL(currentUrl).origin) {
+                currentOptions = { ...currentOptions, headers: stripAuthorizationHeader(currentOptions.headers) };
+            }
+            currentUrl = nextUrl.toString();
+        }
+        throw new Error('Provider redirect blocked: too many redirects');
+    };
+
     ext.background = ext.background || {};
     ext.background.translateUtils = {
         parseGoogleTranslateResponse,
@@ -410,6 +500,7 @@
         GOOGLE_TRANSLATE_CHUNK_LIMIT,
         TRANSLATE_TOTAL_TIMEOUT_MS,
         fetchWithTimeout,
+        fetchWithRedirectValidation,
         resolveProviderEndpoint,
         TRANSLATE_API_TIMEOUT_MS
     };

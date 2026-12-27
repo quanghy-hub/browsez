@@ -76,16 +76,40 @@
         copyImage: '▣'
     });
 
+    // Lone surrogates (from a split \uD83D\uDE00 pair or a hostile text node) make
+    // encodeURIComponent throw URIError; drop them, keep valid surrogate pairs intact.
+    quickSearch.stripLoneSurrogates = (value) => {
+        const text = String(value || '');
+        let result = '';
+        for (let index = 0; index < text.length; index += 1) {
+            const code = text.charCodeAt(index);
+            if (code >= 0xd800 && code <= 0xdbff) {
+                const next = text.charCodeAt(index + 1);
+                if (next >= 0xdc00 && next <= 0xdfff) {
+                    result += text[index] + text[index + 1];
+                    index += 1;
+                }
+                continue;
+            }
+            if (code >= 0xdc00 && code <= 0xdfff) {
+                continue;
+            }
+            result += text[index];
+        }
+        return result;
+    };
+
     quickSearch.encodeQuery = (value) =>
         encodeURIComponent(
-            String(value || '')
+            quickSearch
+                .stripLoneSurrogates(value)
                 .trim()
                 .replace(/\s+/g, ' ')
         );
     quickSearch.buildProviderUrl = (template, { text, imageUrl }) =>
         String(template || '')
             .replaceAll('{{q}}', quickSearch.encodeQuery(text || ''))
-            .replaceAll('{{img}}', encodeURIComponent(imageUrl || ''));
+            .replaceAll('{{img}}', encodeURIComponent(quickSearch.stripLoneSurrogates(imageUrl || '')));
 
     // Suy diễn phần mở rộng file ảnh cho tên file tải về: ưu tiên MIME thật
     // (từ data URL / blob), sau đó đến đuôi file trên URL, cuối cùng mặc định jpg.

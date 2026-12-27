@@ -21,11 +21,12 @@
             utils.throwIfAborted(signal);
             url.searchParams.set('q', chunk.text);
             url.searchParams.set('langpair', `${langpairSource}|${targetLanguage}`);
-            const response = await utils.fetchWithTimeout(
+            // Manual redirects with per-hop public-https revalidation ('follow' could
+            // bounce the request to an internal host). See translate-utils.
+            const response = await (utils.fetchWithRedirectValidation || utils.fetchWithTimeout)(
                 url.toString(),
                 {
                     method: 'GET',
-                    redirect: 'follow',
                     ...(signal ? { signal } : {})
                 },
                 utils.TRANSLATE_API_TIMEOUT_MS,
@@ -52,7 +53,7 @@
             throw new Error('DeepL requires API key');
         }
 
-        const response = await utils.fetchWithTimeout(
+        const response = await (utils.fetchWithRedirectValidation || utils.fetchWithTimeout)(
             buildDeepLEndpoint(providerSettings.endpoint),
             {
                 method: 'POST',

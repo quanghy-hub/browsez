@@ -33,7 +33,11 @@
                 wrapperSwitchDir = 0;
             };
 
+            let wheelSeekVideo = null;
             const switchFromWrapper = (dir) => {
+                // Any switch invalidates an in-flight wheel-seek base (see onSeek keying below).
+                wheelSeekBase = null;
+                wheelSeekVideo = null;
                 if (ctx.floatedIframe) {
                     postToFloatedIframe?.({ command: dir > 0 ? 'next-video' : 'prev-video' });
                     return;
@@ -50,6 +54,13 @@
                     const iframeState = ctx.floatedIframe ? ctx.iframePlaybackState : null;
                     const duration = iframeState ? iframeState.duration || 0 : ctx.curVid?.duration || 0;
                     if (!duration) return;
+                    // Key the base to the current target: a switch inside the same wheel gesture
+                    // (vertical wheel or touch) must restart from the new video's position.
+                    const seekTarget = iframeState ? ctx.floatedIframe : ctx.curVid;
+                    if (wheelSeekVideo !== seekTarget) {
+                        wheelSeekVideo = seekTarget;
+                        wheelSeekBase = null;
+                    }
                     if (wheelSeekBase === null) wheelSeekBase = (iframeState ? iframeState.currentTime : ctx.curVid.currentTime) || 0;
                     const nextTime = clamp(wheelSeekBase + offset, 0, duration);
                     if (iframeState) postToFloatedIframe?.({ command: 'seek-to-ratio', ratio: nextTime / duration });

@@ -82,6 +82,9 @@
 
             const step = (time) => {
                 const element = getEdgeElement();
+                // Trang vô hạn append nội dung giữa cử chỉ: đích vượt max đã cache thì đọc lại
+                // scrollHeight (rẻ, chỉ khi bị clamp) thay vì kẹt ở đáy cũ tới lần nhấc ngón sau.
+                if (state.edge.targetScrollTop > getMaxScrollTop(element)) refreshMaxScrollTop(element);
                 const target = clampCachedScrollTop(state.edge.targetScrollTop, element);
                 if (reducedMotion) {
                     element.scrollTop = target;
@@ -152,7 +155,9 @@
                     return;
                 }
                 const previous = element.scrollTop;
-                element.scrollTop = clampCachedScrollTop(previous + (velocity * deltaTime) / 1000, element);
+                const nextTop = previous + (velocity * deltaTime) / 1000;
+                if (nextTop > getMaxScrollTop(element)) refreshMaxScrollTop(element);
+                element.scrollTop = clampCachedScrollTop(nextTop, element);
                 if (element.scrollTop === previous) {
                     state.momentumRAF = null;
                     state.momentumTime = 0;

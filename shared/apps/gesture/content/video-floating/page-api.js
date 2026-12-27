@@ -96,14 +96,34 @@
         if (/[\s\u0000-\u001f\u007f]/.test(url)) return false;
         try {
             const parsed = new URL(url);
-            return (parsed.protocol === 'https:' || parsed.protocol === 'http:') && !!parsed.hostname;
+            return (parsed.protocol === 'https:' || parsed.protocol === 'http:') && !!parsed.hostname && !parsed.username && !parsed.password;
         } catch {
             return false;
         }
     };
+    // Exact payload keys per bridge command: a forged message smuggling extra fields
+    // (e.g. a url on destroy-hls) is malformed for that command and ignored. This cannot
+    // authenticate the sender (see residual note above), it only narrows the forgeable shape.
+    const BRIDGE_PAYLOAD_KEYS = {
+        'fvp-page-get-quality': new Set(['source', 'type']),
+        'fvp-page-set-quality': new Set(['source', 'type', 'item']),
+        'fvp-page-attach-hls': new Set(['source', 'type', 'url']),
+        'fvp-page-destroy-hls': new Set(['source', 'type']),
+        'fvp-page-suspend-guards': new Set(['source', 'type']),
+        'fvp-page-seek': new Set(['source', 'type', 'time', 'ratio']),
+        'fvp-page-guard-mode': new Set(['source', 'type', 'active'])
+    };
+    const hasOnlyBridgeKeys = (data) => {
+        const allowed = BRIDGE_PAYLOAD_KEYS[data.type];
+        return !!allowed && Object.keys(data).every((key) => allowed.has(key));
+    };
     window.addEventListener('message', (e) => {
         if (!e || !e.data || typeof e.data !== 'object' || Array.isArray(e.data)) return;
         if (e.source !== window || e.data.source !== FVP_IFRAME_BRIDGE) return;
+        // Same-window legitimate posters report this window's origin; a foreign origin
+        // (e.g. a sandboxed/opaque poster) is never a legitimate bridge sender.
+        if (e.origin && e.origin !== 'null' && e.origin !== location.origin) return;
+        if (!hasOnlyBridgeKeys(e.data)) return;
         if (typeof e.data.type !== 'string') return;
         if (e.data.type === 'fvp-page-get-quality') {
             handleGetQuality();

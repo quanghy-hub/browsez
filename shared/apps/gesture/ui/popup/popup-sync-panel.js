@@ -87,9 +87,25 @@
      * @param {(config: object) => void} deps.setConfig — updates config state
      * @param {() => void} deps.render — re-renders the entire popup
      * @param {() => Promise|null} deps.getPendingSave — returns pending save promise if any
+     * @param {() => Promise<void>} [deps.flushPendingSave] — flushes the debounced autosave timer and drains in-flight saves
      * @returns {{ renderSyncSettings, loadBackupStatus }}
      */
-    const initSyncPanel = ({ getConfig, setConfig, render, getPendingSave }) => {
+    const initSyncPanel = ({ getConfig, setConfig, render, getPendingSave, flushPendingSave }) => {
+        // Drain pending popup saves before replacing the config (pull/verify/
+        // switch): a still-armed 250ms autosave timer would otherwise save the
+        // re-rendered form afterwards and discard the typed edit. Prefer the
+        // flushing helper (clears the timer too); fall back to the drain loop
+        // over getPendingSave for callers that only provide that.
+        const drainPendingPopupSave = async () => {
+            if (typeof flushPendingSave === 'function') {
+                await flushPendingSave();
+                return;
+            }
+            let pendingSave;
+            while ((pendingSave = typeof getPendingSave === 'function' ? getPendingSave() : null)) {
+                await pendingSave;
+            }
+        };
         // Settings saves from typing are debounced (300ms trailing) and serialized
         // through a promise chain, so rapid keystrokes cannot race each other.
         const SYNC_SAVE_DEBOUNCE_MS = 300;
@@ -129,14 +145,10 @@
             isSwitchingProfile = true;
             setProfileRadiosDisabled(true);
             try {
-                // Await any in-flight popup save before switching: its finally may
-                // start a queued re-save (queuedSave in popup.js), which installs a
-                // fresh pendingSave, so loop until none remains. Snapshotting the
+                // Drain popup saves before switching (see drainPendingPopupSave):
+                // a finishing save may queue a re-save, and snapshotting the
                 // config before this await would write stale data back below.
-                let pendingSave;
-                while ((pendingSave = typeof getPendingSave === 'function' ? getPendingSave() : null)) {
-                    await pendingSave;
-                }
+                await drainPendingPopupSave();
                 const syncSettings = await cloudflareSync.loadSettings();
                 const currentProfile = syncSettings.profile;
                 if (currentProfile === nextProfileId) return;
@@ -222,6 +234,7 @@
             setBackupStatus('Verifying Worker connection...');
             try {
                 await flushPendingSyncSave();
+                await drainPendingPopupSave();
                 const result = await cloudflareSync.bootstrapProfile(getSyncSettingsFromControls());
                 if (result.config) {
                     setConfig(result.config);
@@ -248,10 +261,7 @@
                     return;
                 }
                 await flushPendingSyncSave();
-                const pending = getPendingSave();
-                if (pending) {
-                    await pending;
-                }
+                await drainPendingPopupSave();
                 const currentConfig = getConfig();
                 if (!currentConfig) {
                     setBackupStatus('Push failed: settings are still loading', 'err');
@@ -272,6 +282,7 @@
             setBackupStatus('Pulling from cloud...');
             try {
                 await flushPendingSyncSave();
+                await drainPendingPopupSave();
                 const result = await cloudflareSync.pullConfig(getSyncSettingsFromControls());
                 setConfig(result.config);
                 render();

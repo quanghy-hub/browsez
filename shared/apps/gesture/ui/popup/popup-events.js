@@ -93,6 +93,10 @@
             registerAutoSave(safeGetElementById('youtube-subtitles-tts-voice'), 'change');
             registerAutoSave(safeGetElementById('youtube-subtitles-tts-rate'), 'change', { restoreWhenEmpty: true });
             registerAutoSave(safeGetElementById('youtube-subtitles-tts-duck'), 'change', { restoreWhenEmpty: true });
+            // Number inputs also save on input (debounced by scheduleAutoSave), so
+            // dismissing the popup without a blur-commit does not lose the edit.
+            registerAutoSave(safeGetElementById('youtube-subtitles-tts-rate'), 'input', { skipWhenEmpty: true });
+            registerAutoSave(safeGetElementById('youtube-subtitles-tts-duck'), 'input', { skipWhenEmpty: true });
 
             // Platform selector: nạp lại giá trị gestures của platform mới chọn
             // (desktop/mobile có config độc lập), không cần lưu config.
@@ -183,6 +187,7 @@
                 els.gEdgeSpeed
             ].forEach((control) => {
                 registerAutoSave(control, 'change', { restoreWhenEmpty: true });
+                registerAutoSave(control, 'input', { skipWhenEmpty: true });
             });
 
             // Quick search provider checkboxes

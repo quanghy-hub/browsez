@@ -144,10 +144,10 @@ module.exports = async ({ runTest, assert }) => {
 
         bridge.reportVideos({ force: true });
         const counts = parentWindow.posted.filter((entry) => entry.message.type === 'fvp-iframe-videos');
-        assert.ok(counts.length > 0, 'video count and key are reported to the embedding page');
+        assert.ok(counts.length > 0, 'video count is reported to the embedding page');
         assert.ok(
-            counts.every((entry) => entry.targetOrigin === 'https://embedder.test' && entry.message.key === channel.key),
-            'unsolicited reports go only to the referrer origin'
+            counts.every((entry) => entry.targetOrigin === 'https://embedder.test' && entry.message.key === undefined),
+            'unsolicited reports go only to the referrer origin and never carry the routing key (key only answers a verified parent hello)'
         );
 
         parentWindow.posted.length = 0;
@@ -217,8 +217,15 @@ module.exports = async ({ runTest, assert }) => {
         assert.equal(video.style.objectFit, undefined);
         assert.equal(video.style.transform, undefined);
 
-        const key = parentWindow.posted.find((entry) => entry.message.type === 'fvp-iframe-videos')?.message.key;
-        assert.ok(videoFloating.isFrameKey(key), 'the agent announced its routing key');
+        // Unsolicited announces must not carry the key; obtain it via the verified parent hello handshake.
+        assert.equal(
+            parentWindow.posted.find((entry) => entry.message.type === 'fvp-iframe-videos')?.message.key,
+            undefined,
+            'unsolicited announce does not disclose the routing key'
+        );
+        sandbox.emit('message', { source: parentWindow, origin: 'https://embedder.test', data: { type: 'fvp-iframe-hello' } });
+        const key = parentWindow.posted.find((entry) => entry.message.key)?.message.key;
+        assert.ok(videoFloating.isFrameKey(key), 'the agent reveals its routing key to a verified parent hello');
         const html = sandbox.document.documentElement;
         fake.deliver(key, TOP_KEY, { kind: 'command', command: 'set-floating-active', active: true, replyTo: TOP_KEY, root: key });
         assert.ok(html.classList.contains('fvp-iframe-floating'));

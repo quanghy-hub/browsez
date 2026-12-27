@@ -31,7 +31,8 @@
         let isFloatingActive = false;
         // Inline object-fit/object-position overridden while floated, restored when the frame is put back
         // (with Element.moveBefore the document survives the round trip, so nothing may leak).
-        const forcedVideoStyles = new Map();
+        // WeakMap: detached videos are not retained; they need no style restoration once gone.
+        const forcedVideoStyles = new WeakMap();
 
         const ensureCenterStyle = () => {
             if (document.getElementById('fvp-iframe-center-style')) return;
@@ -68,7 +69,9 @@
             }
         };
         const releaseForcedVideoStyles = () => {
-            forcedVideoStyles.forEach((saved, video) => {
+            document.querySelectorAll('video').forEach((video) => {
+                const saved = forcedVideoStyles.get(video);
+                if (!saved) return;
                 try {
                     saved.forEach(([prop, value, priority]) => {
                         if (value) video.style.setProperty(prop, value, priority);
@@ -77,8 +80,30 @@
                 } catch {
                     void 0;
                 }
+                forcedVideoStyles.delete(video);
             });
-            forcedVideoStyles.clear();
+        };
+
+        // Videos created/swapped in after activation must get the forced styles too; watch additions
+        // (childList only, so restyling never retriggers) while floating is active.
+        let forcedStyleObserver = null;
+        const observeForcedVideos = () => {
+            if (forcedStyleObserver || typeof MutationObserver !== 'function' || !document.body) return;
+            forcedStyleObserver = new MutationObserver((records) => {
+                const addedVideo = records.some((record) =>
+                    [...record.addedNodes].some(
+                        (node) =>
+                            node?.tagName === 'VIDEO' ||
+                            (typeof node?.querySelector === 'function' && node.querySelector('video'))
+                    )
+                );
+                if (addedVideo) forceContainOnVideos();
+            });
+            forcedStyleObserver.observe(document.documentElement, { childList: true, subtree: true });
+        };
+        const stopObservingForcedVideos = () => {
+            forcedStyleObserver?.disconnect();
+            forcedStyleObserver = null;
         };
 
         // A reloaded embed (moved without Element.moveBefore) may show its own big play button; click it
@@ -109,6 +134,7 @@
             isFloatingActive = active;
             autoPlayTimers.splice(0).forEach(clearTimeout);
             if (!active) {
+                stopObservingForcedVideos();
                 document.documentElement?.classList?.remove('fvp-iframe-floating');
                 document.getElementById('fvp-iframe-center-style')?.remove();
                 releaseForcedVideoStyles();
@@ -118,6 +144,7 @@
             ensureCenterStyle();
             document.documentElement?.classList?.add('fvp-iframe-floating');
             forceContainOnVideos();
+            observeForcedVideos();
             suspendPlayerCap();
             if (reloaded) {
                 tryAutoPlayEmbed();
@@ -185,6 +212,7 @@
             const video = event.target;
             if (!(video instanceof HTMLMediaElement) || !video.isConnected) return;
             videoManager.setActiveIframeVideo(video);
+            if (isFloatingActive) forceContainOnVideos();
             messageBridge.postIframeState();
         };
         window.addEventListener('play', onVideoPlay, true);

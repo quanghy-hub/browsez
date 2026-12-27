@@ -120,25 +120,27 @@ module.exports = async ({ runTest, assert }) => {
         const link = anchor('https://other.test/post');
         const md = makeEvent({ button: 2, clientX: 10, clientY: 10, target: link, composedPath: () => [link, env.body] });
         env.emit('mousedown', md);
-        assert.equal(env.opened.length, 1);
-        await wait(30); // setTimeout 0 cũ đã kịp gỡ cờ
+        assert.equal(env.opened.length, 0, 'mousedown alone no longer opens (contextmenu is the opener now)');
         const cm = makeEvent({ button: 2, pointerType: 'mouse', clientX: 10, clientY: 10, target: link, composedPath: () => [link, env.body] });
         env.emit('contextmenu', cm);
-        assert.equal(env.opened.length, 1, 'late contextmenu after long hold must not open second tab');
+        assert.equal(env.opened.length, 1, 'first contextmenu opens and sets the latch');
+        await wait(30);
+        env.emit('contextmenu', cm);
+        assert.equal(env.opened.length, 1, 'repeated contextmenu while latch holds must not open second tab');
         env.emit('pointerdown', makeEvent({ button: 0, pointerType: 'mouse', clientX: 1, clientY: 1, target: env.body, composedPath: () => [env.body] }));
         await wait(350); // qua cửa sổ suppress 300ms của openTab để guard() không chặn
         env.emit('contextmenu', makeEvent({ button: 2, pointerType: 'mouse', clientX: 10, clientY: 10, target: link, composedPath: () => [link, env.body] }));
         assert.equal(env.opened.length, 2, 'after next pointerdown latch is cleared');
     });
 
-    await runTest('desktop-fixes 161: pager tích lũy hops (gồm repeat), chỉ navigate một lần khi timer bắn', async () => {
+    await runTest('desktop-fixes 161: pager bỏ qua key-repeat (chỉ distinct press tích lũy), chỉ navigate một lần khi timer bắn', async () => {
         const env = createDesktop();
         env.emit('keydown', keyDown(env, 'ArrowRight'));
         env.emit('keydown', keyDown(env, 'ArrowRight', { repeat: true }));
         env.emit('keydown', keyDown(env, 'ArrowRight', { repeat: true }));
         assert.deepEqual(env.goPageCalls, [], 'no navigation before debounce fires');
         await wait(240);
-        assert.deepEqual(env.goPageCalls, [[1, 3, false]]);
+        assert.deepEqual(env.goPageCalls, [[1, 1, false]], 'held-key repeats must not accumulate hops toward first/last page');
     });
 
     await runTest('desktop-fixes 137: ArrowRight trên slider/tablist hoặc khi có selection thì không lật trang', () => {
@@ -252,7 +254,8 @@ module.exports = async ({ runTest, assert }) => {
         const child = new FakeElement('path'); child.parent = svgA;
         const found = getValidLink({ composedPath: () => [child, svgA, env.body] });
         assert.equal(found, svgA);
-        assert.equal(found.href, 'https://victim.test/svg-post');
+        assert.equal(found.getAttribute('href'), '/svg-post', 'SVG href recognized via getAttribute without mutating the host anchor');
+        assert.deepEqual(found.href, { baseVal: '/svg-post' }, 'host SVG anchor href object is left untouched');
     });
 
     await runTest('desktop-fixes 71: pager indicator aria-live polite và style tôn trọng prefers-reduced-motion', () => {

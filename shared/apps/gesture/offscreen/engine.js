@@ -219,10 +219,18 @@
                 }
                 sendResponse({ ok: false, error: 'Hành động không hỗ trợ' });
             } catch (error) {
-                sendResponse({ ok: false, error: String(error?.message || error) });
+                // Port có thể đã chết (SW bỏ cuộc sau timeout): sendResponse ném ở đây
+                // sẽ reject taskChain và kẹt mọi task sau — nuốt lỗi gửi.
+                try {
+                    sendResponse({ ok: false, error: String(error?.message || error) });
+                } catch {
+                    void 0;
+                }
             } finally {
                 globalThis.GestureOffscreenIdle.end();
             }
+        }).catch(() => {
+            // Phòng thủ cuối: một task lỗi không bao giờ được đầu độc chuỗi cho các task sau.
         });
         return true; // phản hồi bất đồng bộ
     });

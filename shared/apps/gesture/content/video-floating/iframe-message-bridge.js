@@ -63,13 +63,20 @@
 
         const getTotalCount = () => ownVideoCount + [...childFrames.values()].reduce((sum, entry) => sum + entry.count, 0);
 
-        const announceTo = (targetOrigin, count) => {
+        const announceTo = (targetOrigin, count, { includeKey = false } = {}) => {
             try {
-                // Never leak the routing key to an opaque/'*' origin: a wildcard hello reply is
-                // count-only. Receivers tolerate a missing key (top controller updates count
-                // without adopting a key; a parent bridge simply cannot route to this frame
-                // until a keyed report arrives on a known origin).
-                const payload = targetOrigin === '*' ? { type: 'fvp-iframe-videos', count } : { type: 'fvp-iframe-videos', count, key: channel.key };
+                // Never leak the routing key to page context unsolicited: the embedding page's
+                // own scripts share the parent window and could read a key broadcast to the
+                // referrer origin. Keyed reports are sent only when the verified parent window
+                // explicitly asks (fvp-iframe-hello, includeKey) and never to '*'.
+                // Residual: even then the key travels over postMessage in the parent window, so
+                // parent page scripts can still read it — MAIN-world postMessage cannot be made
+                // confidential; what this prevents is key disclosure to pages that never asked
+                // and to wildcard/opaque origins. Receivers tolerate a missing key (count-only).
+                const payload =
+                    includeKey && targetOrigin !== '*'
+                        ? { type: 'fvp-iframe-videos', count, key: channel.key }
+                        : { type: 'fvp-iframe-videos', count };
                 window.parent.postMessage(payload, targetOrigin);
             } catch {
                 // Parent may be gone while the iframe is unloading.
@@ -145,7 +152,14 @@
                 return;
             }
             if (session && (session.replyTo !== origin.replyTo || session.root !== origin.root)) return;
-            if (!session) session = origin;
+            if (!session) {
+                // Validate first-command session adoption: only a direct command from the
+                // controller itself (from === replyTo) may establish the session. A forwarded
+                // command (from is an intermediate bridge) must arrive after set-floating-active
+                // already established the session, or it is ignored instead of hijacking it.
+                if (origin.from !== origin.replyTo) return;
+                session = origin;
+            }
 
             const video = videoManager.getCurrentIframeVideo();
             if (!video) {
@@ -214,7 +228,7 @@
             const replyTo = videoFloating.isFrameKey(data.replyTo) ? data.replyTo : from;
             const root = videoFloating.isFrameKey(data.root) ? data.root : channel.key;
             if (!videoFloating.isFrameKey(replyTo)) return;
-            handleCommand(command, data, { replyTo, root });
+            handleCommand(command, data, { replyTo, root, from });
         };
 
         let lastQualityForwardAt = 0;
@@ -241,7 +255,7 @@
                 // The parent asks for our routing key (it floated us, or it never got a report).
                 if (event.source !== window.parent) return;
                 const origin = event.origin && event.origin !== 'null' ? event.origin : '*';
-                announceTo(origin, getTotalCount());
+                announceTo(origin, getTotalCount(), { includeKey: true });
                 return;
             }
 

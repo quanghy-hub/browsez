@@ -16,9 +16,9 @@
 
         // Một ký tự có dấu đơn lẻ ('café', 'Pokémon') chưa đủ bằng chứng tiếng Việt để ép đích 'en':
         // cần từ mang dấu riêng của tiếng Việt (đ/ơ/ư/ạ…), stopword tiếng Việt có dấu,
-        // isMostlyVietnamese khi helper có sẵn, hoặc ≥2 ký tự có dấu thuộc ≥2 từ khác nhau.
+        // hoặc isMostlyVietnamese khi helper có sẵn — chỉ đếm ký tự có dấu thì nhầm lẫn
+        // ngoại ngữ Latinh khác ("café résumé") nên không dùng làm bằng chứng.
         const VIETNAMESE_DISTINCT_PATTERN = /[đăơưạảặẳẵằắậẩẫầấẹẻẽệểễềếịỉĩọỏộổỗồốợởỡờớụủũựửữừứỳỵỷỹ]/iu;
-        const VIETNAMESE_ACCENTED_GLOBAL = /[àáảãạăằắẳẵặâầấẩẫậđèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵ]/giu;
         const VIETNAMESE_STOPWORDS = new Set(
             'tôi bạn chào không được là có và của người này đó thì mà sẽ đã đang hơn với cho từ một các những khi'.split(' ')
         );
@@ -29,9 +29,10 @@
             const words = (value.match(/\p{L}+/gu) || []).map((word) => word.toLowerCase());
             if (words.some((word) => VIETNAMESE_DISTINCT_PATTERN.test(word))) return true;
             if (words.some((word) => VIETNAMESE_STOPWORDS.has(word))) return true;
-            const accentedChars = value.match(VIETNAMESE_ACCENTED_GLOBAL) || [];
-            const accentedWords = words.filter((word) => VIETNAMESE_CHAR_PATTERN.test(word)).length;
-            return accentedChars.length >= 2 && accentedWords >= 2;
+            // Accent count alone is not evidence: French/Spanish words ("café résumé")
+            // would pass it. Require a distinct-Vietnamese marker, a stopword, or the
+            // langDetect helper above (which itself requires a distinct/common marker).
+            return false;
         };
         let activeController = null;
         let lastProvider = getSettings().provider;

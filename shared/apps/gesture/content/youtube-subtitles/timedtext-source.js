@@ -141,6 +141,11 @@
             url.searchParams.set('fmt', 'json3');
             url.searchParams.set('lang', lang);
             url.searchParams.delete('tlang');
+            // Bỏ tham số segment live: giữ nguyên sq/seq khiến fetch candidate (không có segment đó)
+            // trượt/rỗng, trong khi bản đầy đủ không cần chúng.
+            url.searchParams.delete('sq');
+            url.searchParams.delete('seq');
+            url.searchParams.delete('live');
             if (kind) url.searchParams.set('kind', kind);
             else url.searchParams.delete('kind');
             return url.toString();
@@ -170,24 +175,66 @@
         }
         const events = Array.isArray(payload?.events) ? payload.events : [];
         const parsed = events
-            .map((event) => {
+            .flatMap((event) => {
                 // Không có mốc bắt đầu thì không đặt được cue (Number(null) = 0 sẽ đặt sai chỗ).
                 const startMs = event?.tStartMs == null ? NaN : Number(event.tStartMs);
-                if (!Number.isFinite(startMs)) return null;
+                if (!Number.isFinite(startMs)) return [];
                 const durationMs = Number(event?.dDurationMs);
-                // ASR có event chỉ chứa '\n' (đệm xuống dòng khi append): rỗng sau normalize nên bỏ.
-                const rawText = Array.isArray(event?.segs)
-                    ? event.segs.map((seg) => seg?.utf8 ?? seg?.text ?? '').join('')
-                    : (event?.utf8 ?? event?.text ?? '');
-                const text = normalizeCueText(rawText);
-                if (!text) return null;
-                const startTime = startMs / 1000;
-                const endTime = startTime + (Number.isFinite(durationMs) && durationMs > 0 ? durationMs / 1000 : 0);
-                return { startTime, endTime, text };
+                const eventEndMs = startMs + (Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 0);
+                if (!Array.isArray(event?.segs)) {
+                    const text = normalizeCueText(event?.utf8 ?? event?.text ?? '');
+                    return text ? [{ startTime: startMs / 1000, endTime: eventEndMs / 1000, text }] : [];
+                }
+                // json3 ASR: mỗi seg có tOffsetMs riêng trong event dài (~2s). Gom chữ theo từng mốc
+                // offset và tách cue tại mốc đó, nếu không cả cụm từ hiện/đọc sớm ngay từ đầu event.
+                const groups = [];
+                for (const seg of event.segs) {
+                    const raw = seg?.utf8 ?? seg?.text ?? '';
+                    if (!normalizeCueText(raw)) {
+                        // Seg chỉ toàn khoảng trắng: giữ lại làm dấu nối từ trong group hiện tại
+                        // (bỏ hẳn sẽ dính chữ: 'Hello'+'world'); chưa có group (event đệm '\n') thì bỏ.
+                        const current = groups[groups.length - 1];
+                        if (current) current.rawText += String(raw);
+                        continue;
+                    }
+                    const offsetMs = seg?.tOffsetMs == null ? NaN : Number(seg.tOffsetMs);
+                    const hasOffset = Number.isFinite(offsetMs);
+                    const last = groups[groups.length - 1];
+                    if (!last || (hasOffset && offsetMs > last.offsetMs)) {
+                        groups.push({ offsetMs: hasOffset ? offsetMs : (last?.offsetMs ?? 0), rawText: String(raw) });
+                    } else {
+                        last.rawText += String(raw);
+                    }
+                }
+                return groups
+                    .map((group, index) => {
+                        const segStartMs = startMs + group.offsetMs;
+                        const next = groups[index + 1];
+                        const segEndMs = next ? startMs + next.offsetMs : eventEndMs;
+                        return {
+                            startTime: segStartMs / 1000,
+                            endTime: (segEndMs > segStartMs ? segEndMs : segStartMs) / 1000,
+                            text: normalizeCueText(group.rawText)
+                        };
+                    })
+                    .filter((cue) => cue.text);
             })
-            .filter(Boolean)
             .sort((a, b) => a.startTime - b.startTime);
         return annotateEffectiveEnds(parsed);
+    };
+
+    // Gộp một segment live mới vào transcript đã có thay vì thay thế: tua lại (DVR) và TTS theo
+    // transcript vẫn thấy các segment trước. Trùng startTime thì bản mới (segment sau) thắng.
+    const mergeCues = (existing, incoming) => {
+        const byStartTime = new Map();
+        for (const cue of [...(existing || []), ...(incoming || [])]) {
+            const startTime = Number(cue?.startTime);
+            const text = normalizeCueText(cue?.text);
+            if (!Number.isFinite(startTime) || !text) continue;
+            byStartTime.set(startTime, { startTime, endTime: Number(cue?.endTime), text });
+        }
+        const merged = [...byStartTime.values()].sort((a, b) => a.startTime - b.startTime);
+        return annotateEffectiveEnds(merged);
     };
 
     const setCuesForVideo = (videoId, cues, meta = {}) => {
@@ -301,11 +348,11 @@
             if (captured.get(videoId)?.url === urlParts.url) continue;
             const track = { ...urlParts, capturedAt: Date.now() };
             remember(captured, videoId, track);
-            // Đổi track (lang/kind/tlang) hoặc segment live mới: bỏ cues cũ để không đóng băng nội dung cũ.
+            // Đổi track (lang/kind/tlang): bỏ cues cũ để không đóng băng nội dung cũ. Segment live
+            // mới của CÙNG track thì giữ cues đã có — ensureCuesForVideo gộp segment mới vào.
             const cached = cache.get(videoId);
             const trackChanged = cached && (cached.sourceKey ?? cached.trackKey) !== trackKeyOf(track);
-            const segmentChanged = cached && isLiveOrSegmentUrl(track.url) && cached.url !== toJson3Url(track.url);
-            if (trackChanged || segmentChanged) cache.delete(videoId);
+            if (trackChanged) cache.delete(videoId);
             notifyCaptureChange(videoId, track);
         }
     };
@@ -423,23 +470,27 @@
             }
         }
 
+        // Segment live của cùng track: giữ cues cũ trong lúc tải và gộp kết quả vào, không thay thế.
+        const previousCues =
+            segmentChanged && (current?.sourceKey ?? current?.trackKey) === sourceKey ? [...(current?.cues || [])] : [];
         // sourceKey: track player đang gọi (để biết khi nào đổi track); trackKey: track thật sự đã lấy cue (có thể là track gốc).
-        const entry = { cues: [], fetchedAt: Date.now(), failed: false, pending: null, trackKey: sourceKey, sourceKey, url };
+        const entry = { cues: previousCues, fetchedAt: Date.now(), failed: false, pending: null, trackKey: sourceKey, sourceKey, url };
         remember(cache, videoId, entry);
         entry.pending = loadCues(track, url, loadController?.signal).then(
             ({ cues, trackKey }) => {
                 // Trong lúc tải, track đã đổi hoặc cache đã bị xoá: không ghi đè kết quả mới hơn,
                 // và không trả cues của track cũ cho caller — trả cues hiện tại (hoặc rỗng).
                 if (cache.get(videoId) === entry) {
-                    Object.assign(entry, { cues, trackKey, fetchedAt: Date.now(), pending: null });
-                    return cues;
+                    const merged = previousCues.length ? mergeCues(previousCues, cues) : cues;
+                    Object.assign(entry, { cues: merged, trackKey, fetchedAt: Date.now(), pending: null });
+                    return merged;
                 }
                 return getCachedCues(videoId);
             },
             () => {
                 if (cache.get(videoId) === entry) {
-                    Object.assign(entry, { cues: [], fetchedAt: Date.now(), failed: true, pending: null });
-                    return [];
+                    Object.assign(entry, { cues: previousCues, fetchedAt: Date.now(), failed: true, pending: null });
+                    return previousCues;
                 }
                 return getCachedCues(videoId);
             }

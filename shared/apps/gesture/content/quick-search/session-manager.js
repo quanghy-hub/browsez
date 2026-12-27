@@ -227,6 +227,13 @@
                 hideImageBubble();
                 return;
             }
+            // SPA recycled this <img> to a new src: the open bubble's buttons close over the
+            // old session object, so re-show actions with a fresh session instead of only
+            // repositioning (otherwise Lens/Save/OCR/Copy act on the previous image).
+            if (url !== session.url) {
+                updateImageSession(session.image, anchor, url);
+                return;
+            }
             state.imageSession = { ...session, url, x: anchor.x, y: anchor.y };
             bubbleManager.getImageBubble()?.reposition(anchor.x, anchor.y);
         };

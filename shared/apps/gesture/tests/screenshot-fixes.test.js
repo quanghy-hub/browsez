@@ -220,10 +220,10 @@ module.exports = async ({ runTest }) => {
         });
 
         onKeyDown(ev(el('INPUT'), { code: 'F8' }));
-        assert.equal(calls.stop, 0, 'typing F8 in an input does not stop recording');
+        assert.equal(calls.stop, 1, 'F8 stops recording even from editable focus (stop must stay reachable)');
 
         onKeyDown(ev(el('DIV'), { code: 'F8' }));
-        assert.equal(calls.stop, 1, 'F8 outside editable stops recording');
+        assert.equal(calls.stop, 2, 'F8 outside editable stops recording');
 
         onKeyDown(ev(el('DIV'), { code: 'F4', repeat: true }));
         assert.equal(calls.region, 0, 'held key (repeat) does not re-enter region mode');

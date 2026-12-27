@@ -64,6 +64,18 @@
         };
         // Shadow-DOM events are retargeted to the host at window; use the real target.
         const realTargetOf = (event) => event.composedPath?.()[0] || event.target;
+        const isMediaTarget = (el) => {
+            let node = el;
+            if (node?.nodeType === 3) node = node.parentElement;
+            if (!node || node.nodeType !== 1) return false;
+            const tag = String(node.tagName || '').toUpperCase();
+            if (['IMG', 'VIDEO', 'PICTURE', 'FIGURE', 'CANVAS', 'SVG', 'AUDIO', 'EMBED', 'OBJECT'].includes(tag)) return true;
+            try {
+                return !!node.closest?.('img,video,picture,figure,canvas,svg,audio,embed,object');
+            } catch {
+                return false;
+            }
+        };
         const linkHref = (link) => {
             if (!link) return '';
             if (typeof link.href === 'string' && link.href) return link.href;
@@ -232,6 +244,17 @@
                 clearTapStart();
                 return;
             }
+            // Từ hai ngón tay trở lên (pinch): huỷ edge-scroll/long-press/tap của ngón đang
+            // được theo dõi, không để ngón còn lại sau khi một ngón nhấc lên nối tiếp edge cũ.
+            // Touchmove của ngón lạ (id không khớp) không được huỷ cử chỉ của ngón đang theo dõi.
+            // Phần touchmove ngón đầu đã preventDefault trước khi ngón hai chạm đất thì không undo được.
+            if (touchList.length !== 1) {
+                const tracksTouchInList = (trackedId) => trackedId === undefined || !!findTouchById(touchList, trackedId);
+                if (state.lp.active && tracksTouchInList(state.lp.identifier)) cancelLongPress();
+                if (state.edge.active && tracksTouchInList(state.edge.identifier)) resetEdgeGesture();
+                clearTapStart();
+                return;
+            }
 
             if (state.lp.active) {
                 const lpTouch =
@@ -340,6 +363,15 @@
         const onTouchEnd = (event) => {
             const matchesId = (trackedId) =>
                 trackedId === undefined || !event.changedTouches || hasTouchId(event.changedTouches, trackedId);
+            // Còn ngón khác đang chạm (pinch dở): chỉ huỷ theo dõi khi ngón kết thúc chính là
+            // ngón đang được theo dõi; ngón lạ nhấc lên thì giữ nguyên long-press/edge/tap của
+            // ngón còn lại. Không đánh giá double-tap khi vẫn còn ngón chạm.
+            if (event.touches && event.touches.length > 0) {
+                if (state.lp.active && matchesId(state.lp.identifier)) cancelLongPress();
+                if (state.edge.active && matchesId(state.edge.identifier)) resetEdgeGesture();
+                if (state.tap.start && matchesId(state.tap.start.identifier)) clearTapStart();
+                return;
+            }
 
             if (state.lp.active && matchesId(state.lp.identifier)) {
                 cancelLongPress();
@@ -389,7 +421,7 @@
                 }
                 return false;
             })();
-            if (hasSelection || isTextNodeTarget) {
+            if (hasSelection || isTextNodeTarget || isMediaTarget(target)) {
                 state.tap.last = null;
                 return;
             }

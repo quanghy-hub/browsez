@@ -117,6 +117,19 @@
         editableSelectionPanelText.textContent = text;
         panel.style.display = 'block';
         applyEditableSelectionPanelPosition(anchor);
+        // The panel sits at the end of <html>: without focus a keyboard user tabs past the
+        // whole page to reach it. Focus actionable states (offer/result/error) so Tab/Enter
+        // land here; coarse pointers (touch) keep focus in the field instead.
+        if (actionable && document.activeElement !== panel) {
+            const coarsePointer = window.matchMedia?.('(pointer: coarse)')?.matches;
+            if (!coarsePointer) {
+                try {
+                    panel.focus({ preventScroll: true });
+                } catch {
+                    panel.focus?.();
+                }
+            }
+        }
     };
 
     inlineTranslate.editableSelectionPanel = {

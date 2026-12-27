@@ -3,6 +3,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 
+// NOTE: this bundler only works on a built `dist/<platform>/gesture/` copy —
+// the `shared/*-kit` inputs are copied there by build-platform (kit-copy),
+// they do not exist in the source tree. From the repo root, build with:
+//   node shared/scripts/build-platform.mjs --platform=chromez --app=gesture
+// and run tests with:
+//   node shared/scripts/test-apps.mjs --app=gesture
+
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIST_DIR = path.join(ROOT_DIR, 'dist');
 // Pin the banner time to SOURCE_DATE_EPOCH (set by pack-mobile.mjs) so rebuilds are byte-identical.
@@ -10,6 +17,7 @@ const BUILD_TIME = new Date(process.env.SOURCE_DATE_EPOCH ? Number(process.env.S
 
 // Một nền tảng có thể bỏ cả tính năng khỏi bundle: overlay đặt `build-excludes.json` ở gốc app, ví dụ
 // {"excludePrefixes": ["content/forum/"]}. Source vẫn nằm trong thư mục (test nạp trực tiếp) nhưng không vào bundle.
+const validatedExcludePrefixes = new Set();
 function loadExcludedPrefixes() {
     const file = path.join(ROOT_DIR, 'build-excludes.json');
     if (!fs.existsSync(file)) return [];
@@ -17,9 +25,21 @@ function loadExcludedPrefixes() {
     if (!Array.isArray(excludePrefixes) || excludePrefixes.some((prefix) => typeof prefix !== 'string' || !prefix)) {
         throw new Error('build-excludes.json: excludePrefixes must be an array of non-empty strings');
     }
+    // Fail the build on a typo'd prefix: a prefix matching nothing would
+    // silently ship the feature the platform meant to exclude. Prefixes are
+    // validated once per process: after a dist build removes the loose files,
+    // a watch-mode rebuild must not re-fail on the (already removed) path.
+    for (const prefix of excludePrefixes) {
+        if (validatedExcludePrefixes.has(prefix)) continue;
+        if (!fs.existsSync(path.join(ROOT_DIR, prefix))) {
+            throw new Error(`build-excludes.json: exclude prefix matches nothing under app root (typo?): ${prefix}`);
+        }
+        validatedExcludePrefixes.add(prefix);
+    }
     return excludePrefixes;
 }
-const EXCLUDED_PREFIXES = loadExcludedPrefixes();
+// `let`: watch-mode rebuilds re-load prefixes so editing build-excludes.json applies without a restart.
+let EXCLUDED_PREFIXES = loadExcludedPrefixes();
 
 const ISOLATED_FILES = [
     'shared/namespace.js',
@@ -319,12 +339,23 @@ function buildCssBundle(fileList, outputFileName) {
     console.log(`\x1b[32m✔ Built ${outputFileName}\x1b[0m (${sizeKb} KB) in ${duration}ms`);
 }
 
+// NOTE: loose source files under excluded prefixes intentionally stay in the
+// dist tree. Excluded prefixes only affect bundle inclusion; the dist-based
+// test harness loads loose sources directly (e.g. content/forum on mobile),
+// so deleting them here would break the test gate on excluded platforms.
+
 let buildRunning = false;
+let rebuildQueued = false;
 async function build() {
-    if (buildRunning) return;
+    if (buildRunning) {
+        // Queue one follow-up instead of dropping changes made mid-build.
+        rebuildQueued = true;
+        return;
+    }
     buildRunning = true;
     console.log('\x1b[36mBuilding Gesture Extension content bundles...\x1b[0m');
     try {
+        EXCLUDED_PREFIXES = loadExcludedPrefixes();
         const swImportCount = validateSwImports();
         console.log(`\x1b[36m✔ Service worker imports validated (${swImportCount} files).\x1b[0m`);
         await buildBundle(ISOLATED_FILES, 'content-bundle.js');
@@ -336,25 +367,36 @@ async function build() {
         process.exit(1);
     } finally {
         buildRunning = false;
+        if (rebuildQueued) {
+            rebuildQueued = false;
+            void build();
+        }
     }
 }
 
 if (process.argv.includes('--watch')) {
     void build();
-    console.log('\x1b[35mWatching for changes in shared/ and content/...\x1b[0m');
-    const watchDirs = ['shared', 'content'].map((d) => path.join(ROOT_DIR, d));
+    console.log('\x1b[35mWatching for changes in shared/, content/ and background/...\x1b[0m');
+    const watchDirs = ['shared', 'content', 'background'].map((d) => path.join(ROOT_DIR, d));
     let debounceTimer = null;
+    const scheduleRebuild = (filename) => {
+        clearTimeout(debounceTimer);
+        debounceTimer = setTimeout(() => {
+            console.log(`\x1b[33mFile changed: ${filename}. Rebuilding...\x1b[0m`);
+            void build();
+        }, 100);
+    };
     watchDirs.forEach((dir) => {
         if (fs.existsSync(dir)) {
             fs.watch(dir, { recursive: true }, (eventType, filename) => {
                 if (!filename || (!filename.endsWith('.js') && !filename.endsWith('.css'))) return;
-                clearTimeout(debounceTimer);
-                debounceTimer = setTimeout(() => {
-                    console.log(`\x1b[33mFile changed: ${filename}. Rebuilding...\x1b[0m`);
-                    void build();
-                }, 100);
+                scheduleRebuild(filename);
             });
         }
+    });
+    // build-excludes.json sits at the app root (outside the watched dirs).
+    fs.watch(ROOT_DIR, { recursive: false }, (eventType, filename) => {
+        if (filename === 'build-excludes.json') scheduleRebuild(filename);
     });
 } else {
     void build();

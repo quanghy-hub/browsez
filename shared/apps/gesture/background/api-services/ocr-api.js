@@ -56,6 +56,9 @@
             .replace(/\.+$/, '');
         if (!host) return true;
         if (LOOPBACK_HOSTS.has(host) || host.endsWith('.localhost') || host.endsWith('.local')) return true;
+        // Single-label names ("router", "nas") and intranet suffixes are never public hosts.
+        if (!host.includes('.') && !host.includes(':')) return true;
+        if (/\.(home|corp|lan|internal|intranet|private)$/.test(host)) return true;
         if (host.includes(':')) {
             const words = expandIpv6Words(host);
             if (!words) return true;
@@ -67,6 +70,10 @@
             if (words[0] === 0x2001 && words[1] === 0x0db8) return true;
             const isV4Mapped = words.slice(0, 5).every((w) => w === 0) && words[5] === 0xffff;
             const isNat64WellKnown = words[0] === 0x0064 && words[1] === 0xff9b && words.slice(2, 6).every((w) => w === 0);
+            // 6to4 2002::/16 embeds an IPv4 in words[1..2]; a private embed is internal.
+            if (words[0] === 0x2002) {
+                return isInternalHost(`${words[1] >> 8}.${words[1] & 0xff}.${words[2] >> 8}.${words[2] & 0xff}`);
+            }
             if (isV4Mapped || isNat64WellKnown) {
                 const v4 = `${words[6] >> 8}.${words[6] & 0xff}.${words[7] >> 8}.${words[7] & 0xff}`;
                 return isInternalHost(v4);
@@ -102,6 +109,12 @@
     };
 
     // http cho ảnh công khai là chấp nhận được (nhiều site cũ vẫn serve ảnh http), nhưng đích nội bộ thì không.
+    // Residual SSRF limit (mitigated, not fully fixable in a service worker): isInternalHost is
+    // hostname-literal only. A public hostname resolving (DNS) to a private address, or rebinding
+    // between check and connect, cannot be detected — the SW has no DNS API and fetch() cannot pin
+    // the resolved IP, so an attacker hostname pointing at 127.0.0.1 remains an OCR oracle limited
+    // to image bytes (already per-hop redirect-revalidated, size/mime capped). Literal/canonicalized
+    // internal targets and every redirect hop are blocked before any byte is read.
     const isAllowedImageUrl = (value) => {
         let url;
         try {
@@ -274,6 +287,9 @@
             buildOcrEndpoint(ocrSettings.endpoint),
             {
                 method: 'POST',
+                // Manual: a 'follow' redirect could re-POST the image (and apikey form field)
+                // to a redirected internal host; a 3xx becomes a plain HTTP error below.
+                redirect: 'manual',
                 body: formData
             },
             OCR_API_TIMEOUT_MS,

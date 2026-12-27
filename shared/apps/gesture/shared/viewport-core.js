@@ -36,11 +36,13 @@
     const normalizeFixedLayout = ({
         layout,
         fallbackLayout,
+        margin = 8,
         minWidth = 0,
         minHeight = 0,
-        maxWidth = Math.max(minWidth, window.innerWidth),
-        maxHeight = Math.max(minHeight, window.innerHeight),
-        margin = 8
+        // Mặc định trừ margin hai bên: width bằng trọn innerWidth thì mép phải tràn ra ngoài
+        // đúng bằng margin dù vị trí đã clamp. Caller truyền maxWidth rõ ràng giữ nguyên ý định đó.
+        maxWidth = Math.max(minWidth, window.innerWidth - 2 * margin),
+        maxHeight = Math.max(minHeight, window.innerHeight - 2 * margin)
     }) => {
         const fallbackWidth = parsePx(fallbackLayout?.width, minWidth);
         const fallbackHeight = parsePx(fallbackLayout?.height, minHeight);

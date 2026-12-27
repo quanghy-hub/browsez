@@ -201,10 +201,14 @@
             ? config.youtubeSubtitles.containerAlignment
             : 'left';
         // Khung chưa từng được kéo thì bám theo player; vị trí khác mặc định cũ (5%, 70px) nghĩa là đã kéo tay.
+        // Chỉ suy ra như vậy khi config đầu vào không khai báo containerPinned: nếu người dùng
+        // đã chọn explicit false (bỏ ghim) thì tôn trọng, nếu không việc bỏ ghim ở vị trí khác
+        // mặc định sẽ bị đảo ngược thành true ở mọi lần load/save.
+        const explicitContainerPinned = rawConfig?.youtubeSubtitles?.containerPinned;
         config.youtubeSubtitles.containerPinned =
-            config.youtubeSubtitles.containerPinned === true ||
-            config.youtubeSubtitles.containerPosition.x !== '5%' ||
-            config.youtubeSubtitles.containerPosition.y !== '70px';
+            typeof explicitContainerPinned === 'boolean'
+                ? explicitContainerPinned
+                : config.youtubeSubtitles.containerPosition.x !== '5%' || config.youtubeSubtitles.containerPosition.y !== '70px';
         config.youtubeSubtitles.enabled = !!config.youtubeSubtitles.enabled;
         config.youtubeSubtitles.ttsEnabled = config.youtubeSubtitles.ttsEnabled === true;
         config.youtubeSubtitles.ttsVoice =

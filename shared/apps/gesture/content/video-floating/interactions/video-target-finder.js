@@ -91,17 +91,44 @@
 
         const getVideo = () => detector().getFullscreenMedia() || getFloatingActiveVideo() || detector().getDirectVideos()[0] || null;
 
+        // A visible (or floated) target only: hidden/offscreen players (narration/ad <audio> with
+        // no rendered box) must not hijack wheel/arrows anywhere on the page. Elements without a
+        // rendered box count as hidden, except inside the floating wrapper.
+        const isVisibleSeekTarget = (media) => {
+            if (!media?.isConnected) return false;
+            if (media.closest?.('#fvp-wrapper')) return true;
+            try {
+                const style = window.getComputedStyle?.(media);
+                if (style && (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0')) return false;
+            } catch {
+                /* ignore */
+            }
+            const rect = utils().getRect?.(media) || media.getBoundingClientRect?.();
+            if (!rect || !(rect.width > 0 || rect.height > 0)) return false;
+            const vw = window.innerWidth || 0;
+            const vh = window.innerHeight || 0;
+            if (vw > 0 && vh > 0 && (rect.right <= 0 || rect.bottom <= 0 || rect.left >= vw || rect.top >= vh)) return false;
+            return true;
+        };
+
         // Audio and YouTube Music have nothing to point at, so they are the target anywhere on the page,
         // but only while they play: a paused element must not swallow ordinary scrolling and arrow keys.
         const getPlayingBackgroundAudio = () => {
             if (location.hostname.includes('music.youtube.com')) {
                 const media = getVideo();
-                return media && !media.paused ? media : null;
+                return media && !media.paused && isVisibleSeekTarget(media) ? media : null;
             }
             return (
                 utils()
                     .queryAllDeep('audio')
-                    .find((audio) => audio.isConnected && !audio.paused && Number.isFinite(audio.duration) && audio.duration > 0) || null
+                    .find(
+                        (audio) =>
+                            audio.isConnected &&
+                            !audio.paused &&
+                            Number.isFinite(audio.duration) &&
+                            audio.duration > 0 &&
+                            isVisibleSeekTarget(audio)
+                    ) || null
             );
         };
 

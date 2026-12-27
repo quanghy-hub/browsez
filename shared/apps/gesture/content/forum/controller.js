@@ -22,15 +22,34 @@
         let observerActive = false;
         let applyingLayout = false;
         let lastSyncedCacheKey = '';
+        let detectionRetryTimer = null;
+        let detectionAttempts = 0;
+        let activated = false;
 
         // Cờ đánh dấu layout đang tự dời node: observer bỏ qua các mutation do chính layout gây ra.
+        // MutationObserver luôn giao bản ghi ở microtask sau, nên cờ đặt-tắt đồng bộ vô tác dụng với
+        // mutation của chính mình. Ngắt observer trước khi dời node và nối lại sau khi kèm takeRecords()
+        // để vứt bản ghi tự gây ra; cờ sync chỉ còn là lớp chạn phụ cho observer chưa được tạo.
         const withApplyingLayout = (fn) => {
             const previous = applyingLayout;
+            const wasObserving = !!observer && observerActive;
+            if (wasObserving) observer.disconnect();
             applyingLayout = true;
             try {
                 return fn();
             } finally {
                 applyingLayout = previous;
+                if (wasObserving && observer && !destroyed) {
+                    try {
+                        observer.takeRecords?.();
+                    } catch {
+                        // Observer giả lập không có takeRecords: bỏ qua, cờ applyingLayout đã reset.
+                    }
+                    if (document.body) {
+                        observer.observe(document.body, { childList: true, subtree: true });
+                        observerActive = true;
+                    }
+                }
             }
         };
 
@@ -110,12 +129,26 @@
             return innerWidth >= currentConfig.minWidth;
         };
 
-        const canMutationAffectForumLayout = (node) => {
-            if (!(node instanceof Element)) return false;
+        const elementMatchesLayout = (element) => {
+            if (!(element instanceof Element)) return false;
             return selectors.some(({ container, items }) => {
-                if (node.matches?.(container) || node.matches?.(items)) return true;
-                return !!node.querySelector?.(container) || !!node.querySelector?.(items);
+                try {
+                    return !!element.matches?.(container) || !!element.matches?.(items);
+                } catch {
+                    return false;
+                }
             });
+        };
+
+        // Chỉ xét node trực tiếp + mutation.target/cha trực tiếp, không quét querySelector cả cây con
+        // của mọi node trong batch (trang dài + quảng cáo xoay khiến phần quét đó rất đắt). Giới hạn còn
+        // lại: một fragment chèn sâu chứa container ở tầng dưới không bị phát hiện qua đường này.
+        const canMutationAffectForumLayout = (node, mutationTarget) => {
+            if (elementMatchesLayout(mutationTarget)) return true;
+            if (mutationTarget instanceof Element && elementMatchesLayout(mutationTarget.parentElement)) return true;
+            if (!(node instanceof Element)) return false;
+            if (elementMatchesLayout(node)) return true;
+            return elementMatchesLayout(node.parentElement);
         };
 
         const setObserverActive = (enabled) => {
@@ -189,6 +222,7 @@
             }
 
             const applied = applyMasonry();
+            ensureObserver();
             setObserverActive(true);
             if (applied || document.readyState === 'complete') {
                 showContent();
@@ -235,6 +269,7 @@
             if (absorbNewPosts() > 0) showContent();
 
             const applied = applyMasonry();
+            ensureObserver();
             setObserverActive(true);
             if (applied) {
                 showContent();
@@ -250,10 +285,10 @@
                 if (!shouldActivate()) return;
                 const hasRelevantMutation = mutations.some((mutation) => {
                     for (const node of mutation.addedNodes) {
-                        if (canMutationAffectForumLayout(node)) return true;
+                        if (canMutationAffectForumLayout(node, mutation.target)) return true;
                     }
                     for (const node of mutation.removedNodes) {
-                        if (canMutationAffectForumLayout(node)) return true;
+                        if (canMutationAffectForumLayout(node, mutation.target)) return true;
                     }
                     return false;
                 });
@@ -279,17 +314,31 @@
             }
         };
 
-        const start = () => {
-            if (initialized) return;
-            initialized = true;
-            // Tells the early-hide script it must not hide the page any more.
-            forum.started = true;
+        // Thử lại phát hiện XenForo có giới hạn (20 lần x 500ms) cho trang SPA/Turbo biến thành
+        // XF sau khi load; onConfigChange cũng gọi lại để kích hoạt muộn khi đã đủ điều kiện.
+        const scheduleDetectionRetry = () => {
+            if (destroyed || activated || detectionRetryTimer != null) return;
+            if (detectionAttempts >= 20) detectionAttempts = 0;
+            detectionRetryTimer = window.setTimeout(() => {
+                detectionRetryTimer = null;
+                if (destroyed || activated) return;
+                if (isXenForoDocument()) {
+                    activate();
+                    return;
+                }
+                detectionAttempts += 1;
+                if (detectionAttempts < 20) scheduleDetectionRetry();
+            }, 500);
+        };
 
-            if (!isXenForoDocument()) {
-                ext.forumEarlyStyle.remove();
-                return;
+        const activate = () => {
+            if (destroyed || activated) return;
+            activated = true;
+            detectionAttempts = 0;
+            if (detectionRetryTimer != null) {
+                clearTimeout(detectionRetryTimer);
+                detectionRetryTimer = null;
             }
-
             syncCache();
             if (currentConfig.enabled) {
                 injectStyles();
@@ -313,6 +362,20 @@
             }
         };
 
+        const start = () => {
+            if (initialized) return;
+            initialized = true;
+            // Tells the early-hide script it must not hide the page any more.
+            forum.started = true;
+
+            if (!isXenForoDocument()) {
+                ext.forumEarlyStyle.remove();
+                scheduleDetectionRetry();
+                return;
+            }
+            activate();
+        };
+
         if (document.readyState === 'loading') {
             domReadyHandler = () => {
                 domReadyHandler = null;
@@ -328,7 +391,14 @@
                 if (destroyed || !initialized) return;
                 const previousKey = JSON.stringify(currentConfig);
                 currentConfig = getForumConfig(nextConfig, location.host);
-                if (!isXenForoDocument()) return;
+                if (!isXenForoDocument()) {
+                    scheduleDetectionRetry();
+                    return;
+                }
+                if (!activated) {
+                    activate();
+                    return;
+                }
                 if (JSON.stringify(currentConfig) === previousKey) return;
                 syncCache();
                 refresh();
@@ -343,6 +413,8 @@
                 earlyStyleRemovalTimer = null;
                 clearTimeout(startTimer);
                 startTimer = null;
+                clearTimeout(detectionRetryTimer);
+                detectionRetryTimer = null;
                 removeLifecycleListeners();
                 removeMasonry();
                 setObserverActive(false);
