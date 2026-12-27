@@ -272,7 +272,7 @@ test('dragging the icon size slider previews live but saves once, on commit', as
 
 /* ========== (6) FAVICON PREVIEW IS DEBOUNCED ========== */
 
-test('typing a URL previews both favicons once, after a pause', async (t) => {
+test('typing a URL with the chrome source picked never sends the hostname to Google/icon.horse', async (t) => {
   mockGlobal(t, 'chrome', { runtime: { id: 'extension-id' } });
   mockGlobal(t, 'document', {
     activeElement: null,
@@ -333,14 +333,16 @@ test('typing a URL previews both favicons once, after a pause', async (t) => {
   assert.equal(fetchCalls, 0, 'no preview request before debounce');
 
   await tick(260);
-  assert.equal(refreshes, 1, 'one preview after the typing pause');
-  assert.equal(fetchCalls, 2, 'Google S2 + icon.horse preview cycle runs once after debounce');
-  assert.equal(
+  // Audit fix: the preview cycle (which loads BOTH previews) only runs when the user
+  // explicitly picked the Google source. With chrome picked, typing must not send the
+  // hostname to Google/icon.horse at all, and must not flip the picked source.
+  assert.equal(refreshes, 0, 'no preview cycle runs for the chrome source');
+  assert.equal(fetchCalls, 0, 'no Google S2 / icon.horse request after the typing pause');
+  assert.notEqual(
     googlePreview.src,
     'https://www.google.com/s2/favicons?domain=example.com&sz=128'
   );
-  assert.match(chromePreview.src, /^chrome-extension:\/\/extension-id\/_favicon\//);
-  assert.equal(inputs[0].value, FAVICON_SOURCES.google);
+  assert.equal(inputs.find((input) => input.checked)?.value, FAVICON_SOURCES.chrome, 'picked source stays chrome');
 });
 
 /* ========== NEW LINKS DEFAULT TO GOOGLE S2 ========== */

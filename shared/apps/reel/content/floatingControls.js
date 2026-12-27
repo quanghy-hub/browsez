@@ -37,8 +37,18 @@ Reel.initUi = function () {
   // Real click handlers: the mouse path is intercepted in index.js (the
   // buttons are click-through), but a keyboard Enter/Space activates the
   // focused <button> directly.
-  Reel.downloadBtn.addEventListener("click", () => Reel.triggerDownload());
-  Reel.mpvBtn.addEventListener("click", () => Reel.triggerPlayMpv());
+  // Same user-activation gate as the guarded mouse path in index.js:
+  // a page script's synthetic .click() (isTrusted === false) must not
+  // trigger download/mpv for the hover-only activeVideo. Real keyboard
+  // Enter/Space activation is trusted.
+  Reel.downloadBtn.addEventListener("click", (event) => {
+    if (!event?.isTrusted) return;
+    Reel.triggerDownload();
+  });
+  Reel.mpvBtn.addEventListener("click", (event) => {
+    if (!event?.isTrusted) return;
+    Reel.triggerPlayMpv();
+  });
   Reel.svgIcon = Reel.downloadBtn.querySelector("svg");
   Reel.mpvIcon = Reel.mpvBtn.querySelector("svg");
   Reel.container.appendChild(Reel.downloadBtn);

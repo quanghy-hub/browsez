@@ -1,6 +1,7 @@
 import json
 import os
 import subprocess
+import threading
 
 from runtime import CACHE_DIR, YTDLP_BIN, YTDLP_COMMON_ARGS, log_event, native_env, resolve_executable
 from url_tools import is_tiktok_url, normalize_optional_url
@@ -118,17 +119,86 @@ def run_ytdlp_info(url, cookie_file="", extra_args=None):
         url,
     ]
     log_event("running yt-dlp metadata request")
-    res = subprocess.run(
-        cmd,
-        capture_output=True,
-        text=True,
-        check=True,
-        env=native_env(),
-        timeout=YTDLP_INFO_TIMEOUT_SECONDS,
-    )
-    # Bound retained output: huge metadata/error text must not balloon
-    # memory or leak into responses/logs (sanitized at the boundary).
+    res = _run_bounded(cmd, timeout=YTDLP_INFO_TIMEOUT_SECONDS)
     return parse_first_json_line(_bound_text(getattr(res, "stdout", "")))
+
+
+class _BoundedSink:
+    """Drains a pipe keeping at most `limit` bytes; the rest is discarded
+    as it arrives, so memory stays capped regardless of child output."""
+
+    def __init__(self, limit):
+        self.limit = max(0, int(limit))
+        self.data = bytearray()
+
+    def drain(self, stream):
+        try:
+            while True:
+                chunk = stream.read(8192)
+                if not chunk:
+                    break
+                room = self.limit - len(self.data)
+                if room > 0:
+                    self.data += chunk[:room]
+        except (OSError, ValueError):
+            pass
+        finally:
+            try:
+                stream.close()
+            except OSError:
+                pass
+
+    def text(self):
+        return bytes(self.data).decode("utf-8", errors="replace")
+
+
+def _run_bounded(cmd, timeout=YTDLP_INFO_TIMEOUT_SECONDS):
+    """subprocess.run(check=True) equivalent with streaming-bounded capture.
+
+    capture_output=True buffers unbounded output in memory first and
+    _bound_text slices afterwards (OOM/hang on huge stdout or stderr,
+    including the error path); here each pipe is drained by a thread
+    into a capped sink and discarded beyond the cap.
+    """
+    stdout_sink = _BoundedSink(MAX_YTDLP_OUTPUT_BYTES)
+    stderr_sink = _BoundedSink(64 * 1024)
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=native_env(),
+    )
+    threads = [
+        threading.Thread(target=stdout_sink.drain, args=(proc.stdout,), daemon=True),
+        threading.Thread(target=stderr_sink.drain, args=(proc.stderr,), daemon=True),
+    ]
+    for thread in threads:
+        thread.start()
+    try:
+        returncode = proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+        for thread in threads:
+            thread.join(timeout=2)
+        raise subprocess.TimeoutExpired(
+            cmd, timeout, output=stdout_sink.text(), stderr=stderr_sink.text()
+        ) from None
+    for thread in threads:
+        thread.join(timeout=5)
+    stdout_text = stdout_sink.text()
+    stderr_text = stderr_sink.text()
+    if returncode != 0:
+        raise subprocess.CalledProcessError(
+            returncode, cmd, output=stdout_text, stderr=stderr_text
+        )
+    return subprocess.CompletedProcess(cmd, returncode, stdout=stdout_text, stderr=stderr_text)
 
 
 def parse_first_json_line(output):

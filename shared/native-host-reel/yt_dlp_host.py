@@ -4,7 +4,7 @@ import sys
 import job_manager
 from cli_status import check_cli_status
 from cookie_jar import export_cookies, remove_cookie_file
-from download_dispatcher import open_save_folder, run_download
+from download_dispatcher import _parse_auto_fallback, fallback_chain, open_save_folder, run_download
 from mpv_player import play_url
 from runtime import (
     DOWNLOADERS,
@@ -121,8 +121,16 @@ def handle_retry_job(message):
     url = normalize_source(state.get("url"), "download", downloader)
     if isinstance(url, dict):
         return url
-    if switching and state.get("status") in job_manager.ACTIVE_STATUSES:
+    # Never spawn a second runner on the same job/save-dir/output
+    # template: two yt-dlp --continue writers corrupt one .part file.
+    # Plain retry/resume of an active job stop-firsts too (previously
+    # only engine-switch stopped, and its stop result was ignored);
+    # then poll until the old runner/child are actually gone. A job in
+    # a terminal/paused state with no live runner passes instantly.
+    if state.get("status") in job_manager.ACTIVE_STATUSES:
         job_manager.stop_job(job_id, pause=True)
+    if not job_manager.wait_for_job_runner_stopped(job_id):
+        return {"status": "error", "message": "Previous runner is still stopping; try again in a moment"}
     retry_message = {
         "save_dir": state.get("save_dir_label", "Downloads"),
         "format_value": "best" if switching and downloader != "ytdlp" else state.get("format_val", "best"),
@@ -148,8 +156,15 @@ def handle_retry_job(message):
 def cookie_urls(message, action, downloader, url, fallback_url):
     """The pages whose sites' cookies a request may use."""
     safe_downloader = normalize_downloader(downloader)
-    if action == "download" and safe_downloader not in COOKIE_DOWNLOADERS:
-        return []
+    if action == "download":
+        # Export when ANY candidate (not just the primary) reads cookies:
+        # a gopeed/n-m3u8dl-re primary falls back to cookie-reading
+        # engines, and cookie-less fallbacks fail with 403.
+        engines = {safe_downloader}
+        if _parse_auto_fallback(message.get("auto_fallback", 1) if isinstance(message, dict) else 1):
+            engines.update(fallback_chain(safe_downloader, url))
+        if not (engines & COOKIE_DOWNLOADERS):
+            return []
     page_url = normalize_optional_url(message.get("page_url", "")) if isinstance(message, dict) else ""
     return [
         item for item in (url, fallback_url, page_url)

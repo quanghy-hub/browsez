@@ -37,6 +37,72 @@ export function createPushOps(ctx) {
   } = ctx;
   const state = ctx.state;
 
+  function isStorageReadFailed() {
+    try {
+      if (getState()?.storageReadFailed) return true;
+    } catch {
+      /* ignore */
+    }
+    if (state.storageReadFailed) return true;
+    try {
+      if (typeof ctx.isStorageReadFailed === 'function' && ctx.isStorageReadFailed()) return true;
+      if (typeof ctx.getStorageReadFailed === 'function' && ctx.getStorageReadFailed()) return true;
+    } catch {
+      /* ignore */
+    }
+    return false;
+  }
+
+  function currentConfigKey() {
+    try {
+      const cap = typeof ctx.captureSyncEpoch === 'function' ? ctx.captureSyncEpoch() : null;
+      if (cap?.configKey) return cap.configKey;
+    } catch {
+      /* fall through */
+    }
+    try {
+      const config = getSyncSettings(dom);
+      let profileId = '';
+      try {
+        profileId = getState()?.profileId || '';
+      } catch {
+        profileId = '';
+      }
+      return `${config.workerUrl}\u0000${config.apiCode}\u0000${profileId}`;
+    } catch {
+      return '';
+    }
+  }
+
+  // Pending edits are tied to the config fingerprint they were created
+  // under. When that identity no longer matches the current config, the
+  // pending snapshot must never be pushed to the new Worker/API code:
+  // drop it (and its timers) instead of leaking it cross-account. Edits
+  // made after the switch carry the new fingerprint and are kept.
+  // Residual limit: the fingerprint is in-memory; a persisted pending
+  // flag reloaded in a new session has no fingerprint and is treated as
+  // belonging to the then-current config.
+  function dropStalePending(pushedEpoch = undefined, opEpoch = null) {
+    const current = currentConfigKey();
+    if (!current) return false;
+    const pendingKey = state.pendingConfigKey || '';
+    let stale = !!pendingKey && pendingKey !== current;
+    if (!stale && opEpoch?.configKey && opEpoch.configKey !== current) {
+      stale = pushedEpoch === undefined || state.pendingEpoch === pushedEpoch;
+    }
+    if (!stale) return false;
+    state.hasPendingLocalChanges = false;
+    state.pendingConfigKey = current;
+    clearTimeout(state.autoSyncTimer);
+    state.autoSyncTimer = null;
+    clearTimeout(state.retryTimer);
+    state.retryTimer = null;
+    state.syncReady = false;
+    saveSyncReady(false);
+    saveSyncPending(false);
+    return true;
+  }
+
   function attachOnlineListener() {
     if (state.onlineListenerAttached) return;
     if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
@@ -80,15 +146,41 @@ export function createPushOps(ctx) {
     // push themselves, so only the backup-restore flag blocks here.)
     if (state.isBackupRestoring) return null;
     if (state.disposed) return null;
+    if (isStorageReadFailed()) {
+      if (showStatus) {
+        setSyncStatus(
+          '✗ Push blocked: local storage read failed — reload the tab before syncing.',
+          'err'
+        );
+      }
+      return null;
+    }
+    if (dropStalePending()) return null;
+    // Probe via saveData: the store returns false when its initial read
+    // failed, even where getState() does not surface that flag.
+    if (saveData({ skipAutoSync: true }) === false) {
+      if (showStatus) {
+        setSyncStatus(
+          '✗ Push blocked: local storage read failed — reload the tab before syncing.',
+          'err'
+        );
+      }
+      return null;
+    }
     persistCurrentProfile();
     if (showStatus) setSyncStatus('Pushing to B...');
 
     state.isPushing = true;
     const opEpoch = captureEpoch(ctx, state);
+    if (state.hasPendingLocalChanges) {
+      state.pendingConfigKey =
+        opEpoch.configKey || currentConfigKey() || state.pendingConfigKey || '';
+    }
     const pushedEpoch = state.pendingEpoch;
     let run;
     run = (async () => {
       let updated;
+      let saveBlocked = false;
       try {
         const config = getSyncSettings(dom);
         updated = await pushCloudflareState(
@@ -98,6 +190,7 @@ export function createPushOps(ctx) {
           getRevision()
         );
         if (isStale(ctx, opEpoch) || state.disposed) {
+          dropStalePending(pushedEpoch, opEpoch);
           return updated;
         }
         applyRemoteState(updated);
@@ -111,11 +204,22 @@ export function createPushOps(ctx) {
           saveSyncPending(true);
         } else if (state.pendingEpoch === pushedEpoch) {
           state.hasPendingLocalChanges = false;
+          state.pendingConfigKey = '';
           saveSyncPending(false);
         }
-        saveData({ skipAutoSync: true });
+        if (saveData({ skipAutoSync: true }) === false) saveBlocked = true;
+        if (saveBlocked) {
+          state.hasPendingLocalChanges = true;
+          state.syncReady = false;
+          saveSyncReady(false);
+          saveSyncPending(true);
+        }
         refreshSettingsControls();
       } catch (err) {
+        if (isStale(ctx, opEpoch) || state.disposed) {
+          dropStalePending(pushedEpoch, opEpoch);
+          return null;
+        }
         if (isTransientSyncError(err)) scheduleRetry();
         throw err;
       } finally {
@@ -123,7 +227,10 @@ export function createPushOps(ctx) {
         if (state.activePushPromise === run) state.activePushPromise = null;
       }
 
-      if (isStale(ctx, opEpoch) || state.disposed) return updated;
+      if (isStale(ctx, opEpoch) || state.disposed) {
+        dropStalePending(pushedEpoch, opEpoch);
+        return updated;
+      }
 
       if (updated?.syncConflict) {
         scheduleAutoSync(CONFLICT_RETRY_MS);
@@ -133,10 +240,22 @@ export function createPushOps(ctx) {
       }
 
       if (showStatus) {
-        setSyncStatus(
-          `✓ ${describeSyncResult(updated)} · ${revisionText(updated?.revision)} · ${formatSyncStamp()}`,
-          'ok'
-        );
+        if (saveBlocked) {
+          setSyncStatus(
+            '✗ Synced state could not be saved locally (storage read/write failed).',
+            'err'
+          );
+        } else if (updated?.syncConflict) {
+          setSyncStatus(
+            `${describeSyncResult(updated)} · ${revisionText(updated?.revision)} · ${formatSyncStamp()}`,
+            'err'
+          );
+        } else if (updated) {
+          setSyncStatus(
+            `✓ ${describeSyncResult(updated)} · ${revisionText(updated?.revision)} · ${formatSyncStamp()}`,
+            'ok'
+          );
+        }
       }
       return updated;
     })();
@@ -149,10 +268,31 @@ export function createPushOps(ctx) {
     // worker intentionally rejects PUT /backup/a with 405. So "sync now"
     // only needs to push the current local state to the cloud.
     const opEpoch = captureEpoch(ctx, state);
+    if (isStorageReadFailed()) {
+      setSyncStatus(
+        '✗ Sync blocked: local storage read failed — reload the tab before syncing.',
+        'err'
+      );
+      return null;
+    }
     setSyncStatus('Syncing cloud state… Backup A is managed daily on the server.');
     await flushPendingPush();
     const updated = await pushToCloudflare(true);
-    if (isStale(ctx, opEpoch)) return updated;
+    if (isStale(ctx, opEpoch) || state.disposed) return updated;
+    if (!updated) {
+      setSyncStatus(
+        '✗ Sync did not complete — nothing was pushed. Check sync settings and try again.',
+        'err'
+      );
+      return updated;
+    }
+    if (updated.syncConflict) {
+      setSyncStatus(
+        `✗ Cloud was busy (conflict) — merged data will sync, retrying push · ${revisionText(updated?.revision)} · ${formatSyncStamp()}`,
+        'err'
+      );
+      return updated;
+    }
     setSyncStatus(
       `✓ Cloud state synced · ${revisionText(updated?.revision)} · Backup A is managed daily on the server · ${formatSyncStamp()}`,
       'ok'
@@ -170,6 +310,7 @@ export function createPushOps(ctx) {
   // Loops (bounded) so edits made during an in-flight push are flushed too.
   async function flushPendingPush() {
     if (state.isBackupRestoring) return false;
+    if (isStorageReadFailed()) return false;
     let didPush = false;
     for (let pass = 0; pass < MAX_FLUSH_PASSES; pass++) {
       if (state.activePushPromise) {
@@ -187,6 +328,7 @@ export function createPushOps(ctx) {
         if (!hasUnpushedChanges()) break;
         // Epoch advanced or changes remain: fall through and push again.
       }
+      if (dropStalePending()) return didPush;
       if (!hasUnpushedChanges()) break;
       const config = getSyncSettings(dom);
       if (!config.workerUrl || !config.apiCode) break;
@@ -215,6 +357,7 @@ export function createPushOps(ctx) {
 
   function scheduleRetry() {
     if (state.disposed) return;
+    if (isStorageReadFailed()) return;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       attachOnlineListener();
       return;
@@ -234,6 +377,8 @@ export function createPushOps(ctx) {
     if (state.disposed) return;
     state.pendingEpoch += 1; // New (or not-yet-confirmed) local edits exist.
     state.hasPendingLocalChanges = true;
+    state.pendingConfigKey = currentConfigKey() || state.pendingConfigKey || '';
+    if (isStorageReadFailed()) return;
     clearTimeout(state.autoSyncTimer);
     state.autoSyncTimer = null;
     const config = getSyncSettings(dom);
@@ -277,6 +422,13 @@ export function createPushOps(ctx) {
       try {
         const updated = await pushToCloudflare(false);
         if (!updated || state.disposed) return;
+        if (updated.syncConflict) {
+          setSyncStatus(
+            `${describeSyncResult(updated)} · ${revisionText(updated?.revision)} · ${formatSyncStamp()}`,
+            'err'
+          );
+          return;
+        }
         setSyncStatus(
           `✓ ${describeSyncResult(updated)} · ${revisionText(updated?.revision)} · ${formatSyncStamp()}`,
           'ok'

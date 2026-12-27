@@ -128,7 +128,7 @@ Reel.getDownloaderHint = function (downloader) {
     gopeed:
       "Gopeed dùng cho file trực tiếp/CDN đa luồng (và link magnet/torrent từ popup).",
     "n-m3u8dl-re":
-      "N_m3u8DL-RE chuyên tải stream .m3u8/.mpd nhanh; tự fallback về yt-dlp nếu chưa cài.",
+      "N_m3u8DL-RE chuyên tải stream .m3u8/.mpd nhanh; cần cài sẵn, nếu chưa có hãy chọn Auto/yt-dlp.",
   };
   return (
     hints[downloader] ||

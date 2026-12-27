@@ -6,11 +6,17 @@
 export function createBackHistory({ enabled, onCloseModal, onCloseSettings, onExitEditMode }) {
   const stack = [];
   let skippedPopstates = 0;
+  // Monotonic per-entry sequence so popstate direction is observable:
+  // landing on a higher-seq entry is Forward, lower is Back.
+  let seqCounter = 0;
+  let lastSeq = 0;
 
   function push(kind) {
     if (!enabled || stack.includes(kind)) return;
     try {
-      history.pushState({ browsezView: kind }, '');
+      seqCounter += 1;
+      history.pushState({ browsezView: kind, browsezSeq: seqCounter }, '');
+      lastSeq = seqCounter;
       stack.push(kind);
     } catch (_) {
       // Not fatal: the overlay still works, Back just will not close it.
@@ -39,10 +45,23 @@ export function createBackHistory({ enabled, onCloseModal, onCloseSettings, onEx
 
   if (typeof window !== 'undefined') {
     window.addEventListener('popstate', (event) => {
+      const landedSeq = Number(event?.state?.browsezSeq);
+      const hasSeq = Number.isSafeInteger(landedSeq);
       if (skippedPopstates > 0) {
         skippedPopstates -= 1;
+        if (hasSeq) lastSeq = landedSeq;
+        else if (!event?.state?.browsezView) lastSeq = 0;
         return;
       }
+      // Forward landing on a stale (already-closed) browsezView entry must
+      // not pop/close the current top overlay: going Forward revisits entries
+      // Back already consumed. Only Back (seq decreasing) closes overlays.
+      if (hasSeq && landedSeq > lastSeq) {
+        lastSeq = landedSeq;
+        return;
+      }
+      if (hasSeq) lastSeq = landedSeq;
+      else if (!event?.state?.browsezView) lastSeq = 0;
       // event.state is the entry we landed ON. When it names a view that is
       // still on the stack, everything above it was closed by this Back;
       // truncate those stale entries so the stack matches the browser.

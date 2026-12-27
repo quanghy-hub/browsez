@@ -24,7 +24,12 @@ const FOCUS_TARGETS = [
   }
 ];
 
-const MAX_MODAL_DEFERRALS = 20;
+// Safety valve only: the real bound is time + element existence (below),
+// so a modal that stays open a long time no longer drops the restore
+// after ~20 frames. 1000 synchronous retries still terminates in tests
+// with an immediately-invoking schedule stub.
+const MAX_MODAL_DEFERRALS = 1000;
+const MODAL_DEFER_MS = 10000;
 
 /** Escapes a value for use inside a double-quoted attribute selector. */
 function escapeAttrValue(value) {
@@ -77,8 +82,9 @@ function safeQuerySelector(scope, selector) {
  * Silent when the target is gone (the item was deleted, the group removed).
  *
  * While a modal dialog is open the restore is deferred (retried on the next
- * scheduled frame, up to a bounded number of times) instead of stealing
- * focus from the dialog or being dropped outright.
+ * scheduled frame) instead of stealing focus from the dialog or being
+ * dropped outright. Retrying is bounded by a time deadline and by the
+ * target element existing, not by a fixed frame count.
  *
  * @param {{ selector: string } | null | undefined} target
  * @param {{ root?: any, schedule?: (task: () => void) => void }} [options]
@@ -88,11 +94,12 @@ export function restoreFocus(
   { root, schedule = (task) => requestAnimationFrame(task) } = {}
 ) {
   if (!target?.selector) return;
+  const deadline = Date.now() + MODAL_DEFER_MS;
   const attempt = (deferralsLeft) => {
     const scope = root ?? (typeof document !== 'undefined' ? document : null);
     if (!scope) return;
     if (safeQuerySelector(scope, '.modal-overlay:not(.hidden)')) {
-      if (deferralsLeft <= 0) return;
+      if (deferralsLeft <= 0 || Date.now() >= deadline) return;
       try {
         schedule(() => attempt(deferralsLeft - 1));
       } catch {

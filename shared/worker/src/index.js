@@ -19,7 +19,11 @@ import {
 } from './storage.js';
 import { stateWriteRejection } from './models.js';
 import { RateLimiter } from './rate-limiter.js';
-import { FAVICON_RATE_LIMIT_MAX_REQUESTS, handleFaviconRequest } from './favicon.js';
+import {
+  FAVICON_RATE_LIMIT_MAX_REQUESTS,
+  handleFaviconRequest,
+  normalizeFaviconDomain,
+} from './favicon.js';
 
 export { RateLimiter };
 
@@ -120,6 +124,14 @@ export default {
       if (!(await isAuthorized(request, env))) {
         await checkRateLimit(authFailureKey, env, { max: AUTH_FAILURE_LIMIT });
         return errorResponse('Unauthorized', 401);
+      }
+      // Validate before spending the favicon budget; auth ordering above is
+      // unchanged. handleFaviconRequest re-validates as defense in depth.
+      if (request.method !== 'GET') {
+        return errorResponse('Method not allowed', 405);
+      }
+      if (!normalizeFaviconDomain(url.searchParams.get('domain'))) {
+        return errorResponse('Invalid domain', 400);
       }
       if (await checkRateLimit(`favicon:${clientIp}`, env, { max: FAVICON_RATE_LIMIT_MAX_REQUESTS })) {
         return tooManyRequests();

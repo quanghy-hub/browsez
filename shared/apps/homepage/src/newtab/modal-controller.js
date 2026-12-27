@@ -5,8 +5,7 @@ import {
   getDefaultFaviconSource,
   getFaviconUrl,
   isHttpUrl,
-  normalizeFaviconSource,
-  supportsChromeFavicon
+  normalizeFaviconSource
 } from '../shared/utils/link-utils.js';
 import { createDialogFocus } from './dialog-focus.js';
 import { createFaviconSourcePicker } from './favicon-source-picker.js';
@@ -110,6 +109,11 @@ export function createModalController({
       stopFaviconPreview();
       return;
     }
+    // The picker refresh() loads BOTH previews, including the Google S2 one.
+    // Only run it when the user actually picked the Google source; with the
+    // browser (`_favicon/`) source selected, typing a URL must not send its
+    // hostname to Google/icon.horse at all.
+    if (faviconPicker.getSelected() !== FAVICON_SOURCES.google) return;
     stopFaviconPreview();
     faviconPreviewTimer = setTimeout(() => {
       faviconPreviewTimer = null;
@@ -198,11 +202,9 @@ export function createModalController({
         inputGroup.value = pickSafeGroup(link.parent);
         faviconPicker.setSelected(link.faviconSource);
         faviconSourceOptions.classList.remove('hidden');
-        // On Firefox, avoid leaking chrome-source hostnames to Google S2 just by opening Edit Link.
-        if (
-          supportsChromeFavicon() ||
-          normalizeFaviconSource(link.faviconSource) === FAVICON_SOURCES.google
-        ) {
+        // Avoid leaking chrome-source hostnames to Google S2 just by opening
+        // Edit Link: refresh previews only for an explicit Google source.
+        if (normalizeFaviconSource(link.faviconSource) === FAVICON_SOURCES.google) {
           faviconPicker.refresh(link.url);
         }
         editingLinkId = link._id;
@@ -244,7 +246,10 @@ export function createModalController({
     inputUrl.value = url;
     inputName.value = title || (url ? autoTitle(url) : '');
     inputGroup.value = resolveSelectedGroup(group);
-    if (isPreviewableHttpUrl(url.trim())) {
+    if (
+      isPreviewableHttpUrl(url.trim()) &&
+      getPickedFaviconSource(getDefaultFaviconSource()) === FAVICON_SOURCES.google
+    ) {
       Promise.resolve(faviconPicker.refresh(url.trim())).catch(() => {});
     }
     inputUrl.focus();
@@ -343,7 +348,12 @@ export function createModalController({
       reportSaveFailure(inputEl, err);
       return false;
     };
-    const succeed = () => {
+    // saveData() resolves false (sync or async) when the write failed
+    // (quota, storageReadFailed — those paths also fire onSaveError but
+    // never throw here). Treat false exactly like a throw: roll back and
+    // keep the modal open with its error state so a retry cannot duplicate.
+    const succeed = (value) => {
+      if (value === false) return fail(new Error('saveData reported failure'));
       closeModal();
       render();
       return true;
@@ -357,7 +367,7 @@ export function createModalController({
     if (result && typeof result.then === 'function') {
       return result.then(succeed, fail);
     }
-    return succeed();
+    return succeed(result);
   }
 
   function isPreviewableHttpUrl(value) {
@@ -547,7 +557,7 @@ export function createModalController({
     if (
       (modalMode === 'edit-link' || modalMode === 'add-link') &&
       isPreviewableHttpUrl(inputUrl.value.trim()) &&
-      (supportsChromeFavicon() || faviconPicker.getSelected() === FAVICON_SOURCES.google)
+      faviconPicker.getSelected() === FAVICON_SOURCES.google
     ) {
       scheduleFaviconPreview(inputUrl.value.trim());
     }

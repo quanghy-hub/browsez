@@ -342,6 +342,10 @@ export function createFaviconController({
       if (!(force && existingPending.force !== true)) return;
     }
     const pendingRecord = { force: force === true, promise: null };
+    // Request-generation guard: a forced refresh supersedes the in-flight
+    // record in pendingByKey, so a slower superseded fetch must not write
+    // its (stale) result over the fresher forced refresh when it lands.
+    const isCurrent = () => pendingByKey.get(pendingKey) === pendingRecord;
 
     const pending = (
       faviconSource === FAVICON_SOURCES.google
@@ -349,6 +353,7 @@ export function createFaviconController({
         : fetchFaviconDataUrl(urls, { force })
     )
       .then(({ dataUrl, sourceUrl, edgeVersion }) => {
+        if (!isCurrent()) return;
         const nextVersion = Number.isFinite(edgeVersion) && edgeVersion > 0 ? edgeVersion : 0;
         const entry = {
           dataUrl,
@@ -360,6 +365,7 @@ export function createFaviconController({
         updateVisibleImages(key, dataUrl, target);
       })
       .catch((err) => {
+        if (!isCurrent()) return;
         const cached = getFaviconCache()[key];
         if (cached?.dataUrl?.startsWith?.('data:')) {
           // Keep the cached icon: a failed refresh (offline, CORS, 404) must

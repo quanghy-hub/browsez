@@ -278,6 +278,9 @@ def build_download_request(message, url, downloader):
         output_template = saved_template
     elif page_title:
         base_name = truncate_utf8_bytes(unique_output_basename(save_dir, page_title), 192).rstrip(" .")
+        # Escape any residual '%' (%% = literal in yt-dlp templates) so
+        # page-title text can never inject %(field)s conversions.
+        base_name = base_name.replace("%", "%%")
         output_template = f"{base_name}.%(ext)s"
     else:
         # Stable template (no %(epoch)s) so paused/stopped downloads resume the exact .part file.

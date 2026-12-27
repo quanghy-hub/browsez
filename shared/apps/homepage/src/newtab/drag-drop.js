@@ -458,10 +458,12 @@ export function bindDragDrop({
   function onDrop(e) {
     if (!isEditMode() || !e.dataTransfer) return;
     const types = dataTransferTypes(e);
-    const typesKnown = !!(types && types.length);
-    const hasLinkType = !typesKnown || types.includes(LINK_ID_TYPE);
-    const hasGroupType = !typesKnown || types.includes(GROUP_TYPE);
-    const hasPinnedType = !typesKnown || types.includes(PINNED_GROUP_TYPE);
+    // Real browsers always populate dataTransfer.types on drop; without it
+    // a drop cannot be trusted (getData alone may answer any type), so ignore.
+    if (!types || !types.length) return;
+    const hasLinkType = types.includes(LINK_ID_TYPE);
+    const hasGroupType = types.includes(GROUP_TYPE);
+    const hasPinnedType = types.includes(PINNED_GROUP_TYPE);
 
     // Handle dropped pinned group header
     const header = closest(e.target, '.pinned-group-header');
@@ -492,8 +494,8 @@ export function bindDragDrop({
     // types; with no `types` list a lazy getData double would otherwise
     // answer every type with the link id.
     if (!hasLinkType) return;
-    if (typesKnown && hasGroupType && getTransferData(e, GROUP_TYPE)) return;
-    if (typesKnown && hasPinnedType && getTransferData(e, PINNED_GROUP_TYPE)) return;
+    if (hasGroupType && getTransferData(e, GROUP_TYPE)) return;
+    if (hasPinnedType && getTransferData(e, PINNED_GROUP_TYPE)) return;
 
     // Handle dropped links (internal drags only)
     const item = closest(e.target, '.link-item');

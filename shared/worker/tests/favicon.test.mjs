@@ -236,12 +236,8 @@ test('parseImageDimensions reads binary headers and rejects unsafe SVG/HTML', ()
     contentType: 'image/jpeg',
     isSvg: false,
   });
-  assert.deepEqual(parseImageDimensions(makeAvif(), 'image/avif'), {
-    width: 128,
-    height: 128,
-    contentType: 'image/avif',
-    isSvg: false,
-  });
+  // A bare AVIF ftyp box carries no dimensions; the parser must not fabricate 128x128.
+  assert.equal(parseImageDimensions(makeAvif(), 'image/avif'), null);
 
   const cleanSvg = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"></svg>');
   assert.deepEqual(parseImageDimensions(cleanSvg, 'image/svg+xml'), {

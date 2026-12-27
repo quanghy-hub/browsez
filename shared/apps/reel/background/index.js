@@ -7,7 +7,11 @@ import {
   MEDIA_URL_PATTERNS,
 } from "./media.js";
 import { sendToNativeHost } from "./native.js";
-import { buildNativeRequest, isExtensionPageSender } from "./nativeRequest.js";
+import {
+  buildNativeRequest,
+  isExtensionPageSender,
+  isContentScriptSender,
+} from "./nativeRequest.js";
 
 const EXTENSION_BASE_URL = chrome.runtime.getURL("");
 const DOWNLOADS_URL = chrome.runtime.getURL("downloads.html");
@@ -86,6 +90,12 @@ function isPrivateOrReservedIpv6(hostname) {
   return false;
 }
 
+// SSRF hardening for the auto header probe: lexical/hostname checks only
+// (private/reserved IP literals, localhost/internal suffixes, no userinfo,
+// redirect hops revalidated). Residual limit (mitigated, not fixed): an MV3
+// worker has no DNS API, so a public hostname resolving/rebinding to a
+// private address cannot be detected here; HEAD + credentials:"omit" +
+// short timeout bound the impact.
 function isBlockedProbeHost(hostname) {
   if (!hostname || typeof hostname !== "string") return true;
   const host = hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
@@ -94,6 +104,8 @@ function isBlockedProbeHost(hostname) {
   if (host.endsWith(".local")) return true;
   if (host === "localdomain" || host.endsWith(".localdomain")) return true;
   if (host === "broadcasthost") return true;
+  // Internal/LAN suffixes, matching the fetch-image URL checks elsewhere.
+  if (/\.(home|corp|lan|internal|intranet|private)$/.test(host)) return true;
   if (host.includes(":")) return isPrivateOrReservedIpv6(host);
   if (host.includes(".")) {
     const nums = parseIpv4(host);
@@ -410,7 +422,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message?.action === "open_downloads_window") {
-    if (!fromExtensionPage) {
+    // Extension pages (popup/downloads) OR this extension's own top-frame
+    // content script (the download modal, whose sender.url is the web
+    // page). Scoped to this action only; page scripts cannot send.
+    const fromContentScript = isContentScriptSender(sender, chrome.runtime.id);
+    if (!fromExtensionPage && !fromContentScript) {
       sendResponse({ success: false, error: "Extension page only" });
       return false;
     }

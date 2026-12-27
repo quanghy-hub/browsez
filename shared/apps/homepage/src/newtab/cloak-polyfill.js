@@ -54,8 +54,10 @@
 
   function ensureBridge(obj) {
     if (!obj || typeof obj !== 'object') return obj;
-    if (patchedSet.has(obj)) return obj;
+    // Proxy lookup first: the raw target is also in patchedSet, so checking
+    // patchedSet first would return the unbridged object on the second call.
     if (proxyByTarget.has(obj)) return proxyByTarget.get(obj);
+    if (patchedSet.has(obj)) return obj;
     try {
       if (typeof obj.setMediaContentSettingsAllowed !== 'function' && canAssign(obj, 'setMediaContentSettingsAllowed')) {
         obj.setMediaContentSettingsAllowed = stub;
@@ -87,7 +89,17 @@
     /CloakJavaScriptBridge[\s\S]*?setMediaContentSettingsAllowed\s*(?:\(\))?\s*is not a function/;
 
   function isKnownCloakBridgeError(msg) {
-    return CLOAK_BRIDGE_ERROR.test(String(msg || ''));
+    const text = String(msg || '');
+    if (CLOAK_BRIDGE_ERROR.test(text)) return true;
+    // Other engines phrase the same missing-method failure differently:
+    // "undefined is not an object (evaluating '...CloakJavaScriptBridge.
+    // setMediaContentSettingsAllowed')", "Cannot read properties of
+    // undefined (reading 'setMediaContentSettingsAllowed')", etc.
+    const mentionsBridge = text.includes('CloakJavaScriptBridge');
+    const mentionsMethod = text.includes('setMediaContentSettingsAllowed');
+    const looksLikeMissingAccess =
+      /is not a function|not an object|reading\s+['"]|evaluating\s+['"]|cannot read propert/i.test(text);
+    return mentionsBridge && mentionsMethod && looksLikeMissingAccess;
   }
 
   let stored = window.CloakJavaScriptBridge ? ensureBridge(window.CloakJavaScriptBridge) : emptyBridge;

@@ -14,6 +14,11 @@ import sys
 import time
 import uuid
 
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - non-POSIX fallback
+    fcntl = None
+
 import runtime
 from runtime import ensure_private_dir, log_event, native_env, write_private_file
 
@@ -27,6 +32,12 @@ MAX_JOB_LOG_BYTES = MAX_LOG_FILE_BYTES
 STOP_TERM_TIMEOUT_SECONDS = 0.6
 STOP_KILL_TIMEOUT_SECONDS = 0.6
 REMOVE_WAIT_TIMEOUT_SECONDS = 1.0
+STOP_WAIT_TIMEOUT_SECONDS = 5.0
+# Finished-job retention: terminal jobs older than this (or beyond the count
+# cap) are pruned on list/create so logs/state cannot grow without bound.
+FINISHED_JOB_TTL_SECONDS = 7 * 24 * 60 * 60
+MAX_FINISHED_JOBS = 100
+TERMINAL_STATUSES = {"done", "failed", "stopped"}
 
 
 def _safe_float(value, default=0.0):
@@ -102,10 +113,86 @@ def read_job_state(job_id):
         return None
 
 
-def write_job_state(job_id, state):
+def _job_lock_path(job_id):
+    state_path, _, _ = job_paths(job_id)
+    return os.path.join(os.path.dirname(state_path), f"{validate_job_id(job_id)}.lock")
+
+
+class _JobStateLock:
+    """Exclusive cross-process lock serialising check-then-write of job state.
+
+    The lock file is never replaced (unlike the state JSON, which is
+    atomically renamed), so flock on it genuinely serialises the manager
+    (host process) against detached runners. Best-effort where flock is
+    unavailable: writers then proceed unlocked as before.
+    """
+
+    def __init__(self, job_id):
+        self._path = _job_lock_path(job_id)
+        self._fd = None
+
+    def __enter__(self):
+        if fcntl is not None:
+            try:
+                self._fd = os.open(self._path, os.O_CREAT | os.O_RDWR, 0o600)
+                fcntl.flock(self._fd, fcntl.LOCK_EX)
+            except OSError:
+                if self._fd is not None:
+                    os.close(self._fd)
+                    self._fd = None
+        return self
+
+    def __exit__(self, *_exc):
+        if self._fd is not None:
+            try:
+                fcntl.flock(self._fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+            os.close(self._fd)
+            self._fd = None
+        return False
+
+
+def _write_job_state_unlocked(job_id, state):
     state_path, _, _ = job_paths(job_id)
     state["updated_at"] = time.time()
     write_private_file(state_path, json.dumps(state, ensure_ascii=False))
+
+
+def write_job_state(job_id, state):
+    with _JobStateLock(job_id):
+        _write_job_state_unlocked(job_id, state)
+
+
+def write_job_state_if_current(job_id, state):
+    """Runner state write: re-verify run_id and merge manager-owned fields
+    under the state lock, atomically with the replace. Returns False (a
+    no-op) when a newer run owns the job or the job is gone, so a stale
+    runner can neither clobber the new run nor resurrect a removed job.
+    stop_requested/pause_requested/status=paused|stopped written by
+    stop_job() survive this write; a SIGKILLed runner therefore leaves
+    stop intent on disk for the reconciler instead of a lost update.
+    """
+    with _JobStateLock(job_id):
+        current = read_job_state(job_id)
+        run_id = str(state.get("run_id", ""))
+        if run_id:
+            if current is None:
+                return False
+            if str(current.get("run_id", "")) not in ("", run_id):
+                return False
+        if current:
+            for field in ("stop_requested", "pause_requested"):
+                if current.get(field):
+                    state[field] = True
+            if current.get("deleted"):
+                state["deleted"] = True
+                state["stop_requested"] = True
+            if (current.get("stop_requested")
+                    and current.get("status") in ("paused", "stopped")):
+                state["status"] = current["status"]
+        _write_job_state_unlocked(job_id, state)
+        return True
 
 
 def read_log_tail(log_path, max_bytes=MAX_LOG_TAIL_BYTES, max_lines=MAX_LOG_TAIL_LINES):
@@ -114,22 +201,16 @@ def read_log_tail(log_path, max_bytes=MAX_LOG_TAIL_BYTES, max_lines=MAX_LOG_TAIL
     try:
         size = os.path.getsize(log_path)
         _budget = max(0, int(max_bytes)) if isinstance(max_bytes, (int, float)) else MAX_LOG_TAIL_BYTES
+        # Read only the caller's budget from the end of the file. Reading
+        # must never rewrite the log: the previous 1MB truncation raced
+        # with runner appends and, fed by a 10KB list budget, shrank
+        # runaway logs to 10KB on plain list_jobs. The runner already
+        # caps appends at MAX_LOG_FILE_BYTES, so disk stays bounded
+        # without this read path mutating the file.
         with open(log_path, "rb") as file:
             if size > _budget:
                 file.seek(size - _budget)
-            raw = file.read()
-        if size > MAX_LOG_FILE_BYTES:
-            # Runaway log: keep only the tail on disk so it cannot grow the
-            # file indefinitely between runner appends.
-            keep = raw[-1024 * 1024:] if len(raw) > 1024 * 1024 else raw
-            try:
-                with open(log_path, "r+b") as file:
-                    file.truncate(0)
-                    file.seek(0)
-                    file.write(keep)
-            except OSError:
-                pass
-            raw = keep
+            raw = file.read(_budget) if _budget else b""
         chunk = raw.decode("utf-8", errors="replace")
         lines = chunk.splitlines()
         return "\n".join(lines[-max_lines:]) if max_lines else ""
@@ -181,11 +262,25 @@ def reconcile_state(job_id, state):
     runner_pid = state.get("runner_pid")
     if isinstance(runner_pid, int) and is_job_runner_pid(runner_pid, job_id):
         return state
-    # Grace window right after spawn before ps catches up.
-    age = time.time() - _safe_float(state.get("created_at"), 0.0)
-    if age < 2.0 and is_pid_alive(runner_pid):
+    # Grace window right after spawn. State is written with
+    # runner_pid=None before Popen (and on resume created_at is the
+    # original), so a pid-less job touched recently (created OR updated)
+    # is still starting, never a runner that "exited".
+    now = time.time()
+    touched = max(
+        _safe_float(state.get("created_at"), 0.0),
+        _safe_float(state.get("updated_at"), 0.0),
+    )
+    if runner_pid is None and now - touched < 2.0:
         return state
-    state["status"] = "stopped" if state.get("stop_requested") else "failed"
+    if now - touched < 2.0 and is_pid_alive(runner_pid):
+        return state
+    if state.get("pause_requested"):
+        state["status"] = "paused"
+    elif state.get("stop_requested"):
+        state["status"] = "stopped"
+    else:
+        state["status"] = "failed"
     if not state.get("error") and state["status"] == "failed":
         state["error"] = "Background runner exited unexpectedly"
     state["progress"] = state.get("progress")
@@ -244,6 +339,18 @@ def start_background_job(spec, existing_job_id="", reset_progress=False):
     _, spec_path, log_path = job_paths(job_id)
     now = time.time()
     previous = read_job_state(job_id) if safe_existing else None
+    if previous and not wait_for_job_runner_stopped(job_id):
+        # Never spawn a second runner on the same job/save-dir/output
+        # template: two yt-dlp --continue writers corrupt one .part file.
+        # The caller must stop the old runner first (retry/switch paths
+        # do); refuse rather than race it.
+        return {
+            "status": "error",
+            "job_id": job_id,
+            "message": "Previous runner is still stopping; try again in a moment",
+        }
+    if not safe_existing:
+        _prune_finished_jobs()
     # Every start/resume/switch is a new run. The old runner (if it is still
     # shutting down) checks this id before writing state or log, so it can
     # never overwrite the state of the run that replaced it.
@@ -384,6 +491,9 @@ def _iter_all_job_ids():
 
 def list_jobs():
     entries = _iter_job_entries()
+    pruned = _prune_finished_jobs(entries)
+    if pruned:
+        entries = [entry for entry in entries if entry[2] not in pruned]
     items = []
     # Only the newest MAX_JOBS_LIST jobs pay reconcile/log costs.
     for _created, _mtime, job_id, state in entries[:MAX_JOBS_LIST]:
@@ -437,6 +547,72 @@ def _is_zombie_pid(pid):
 
 def _pid_still_running(pid):
     return is_pid_alive(pid) and not _is_zombie_pid(pid)
+
+
+def wait_for_job_runner_stopped(job_id, timeout=STOP_WAIT_TIMEOUT_SECONDS):
+    """True once no identity-verified runner / live child pid remains.
+
+    A missing state (removed/cleared) counts as stopped. Pids are
+    re-read each poll because a dying runner rewrites state as it exits.
+    """
+    deadline = time.monotonic() + max(0.0, timeout)
+    while True:
+        state = read_job_state(job_id)
+        if not state:
+            return True
+        runner_pid = state.get("runner_pid")
+        child_pid = state.get("child_pid")
+        runner_alive = (
+            isinstance(runner_pid, int) and not isinstance(runner_pid, bool)
+            and is_job_runner_pid(runner_pid, job_id)
+        )
+        child_alive = (
+            isinstance(child_pid, int) and not isinstance(child_pid, bool)
+            and _pid_still_running(child_pid)
+        )
+        if not runner_alive and not child_alive:
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.05)
+
+
+def _remove_job_files(job_id):
+    for path in job_paths(job_id):
+        remove_quietly(path)
+    try:
+        remove_quietly(_job_lock_path(job_id))
+    except Exception:
+        pass
+    try:
+        remove_quietly(os.path.join(os.path.dirname(job_paths(job_id)[0]), f"{job_id}.runner.lock"))
+    except Exception:
+        pass
+
+
+def _prune_finished_jobs(entries=None):
+    """Remove terminal jobs past the TTL / beyond the count cap.
+
+    Paused jobs are resumable and never pruned. Returns removed job ids.
+    """
+    if entries is None:
+        entries = _iter_job_entries()
+    now = time.time()
+    terminal = []  # (finished_at, job_id), oldest first
+    for created_at, mtime, job_id, state in entries:
+        if state.get("status") not in TERMINAL_STATUSES:
+            continue
+        finished = _safe_float(state.get("finished_at"), 0.0)
+        if not finished:
+            finished = _safe_float(state.get("updated_at"), 0.0) or mtime or created_at
+        terminal.append((finished, job_id))
+    terminal.sort()
+    doomed = {job_id for finished, job_id in terminal if now - finished > FINISHED_JOB_TTL_SECONDS}
+    if len(terminal) > MAX_FINISHED_JOBS:
+        doomed.update(job_id for _finished, job_id in terminal[:len(terminal) - MAX_FINISHED_JOBS])
+    for job_id in doomed:
+        _remove_job_files(job_id)
+    return doomed
 
 
 def _wait_for_pids_dead(pids, timeout):
@@ -562,8 +738,7 @@ def remove_job(job_id):
             if not alive_runner and not alive_child:
                 break
             time.sleep(0.05)
-    for path in job_paths(safe_id):
-        remove_quietly(path)
+    _remove_job_files(safe_id)
     return {"status": "success", "job_id": safe_id}
 
 
@@ -573,8 +748,7 @@ def clear_finished_jobs():
     for _created, _mtime, job_id, state in _iter_job_entries():
         state = reconcile_state(job_id, state)
         if state.get("status") not in ACTIVE_STATUSES:
-            for path in job_paths(job_id):
-                remove_quietly(path)
+            _remove_job_files(job_id)
             removed += 1
     return {"status": "success", "removed": removed}
 

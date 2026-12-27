@@ -49,7 +49,10 @@ def sanitize_filename(name):
     if not name or isinstance(name, (list, dict, set, tuple)):
         return ""
     name = strip_control_chars(name)
-    name = re.sub(r'[\\/:*?"<>|]+', " ", name)
+    # '%' is stripped too: a title interpolated into a yt-dlp output
+    # template (f"{base}.%(ext)s") must not inject template fields like
+    # %(title)s or traversal via %-expressions.
+    name = re.sub(r'[\\/:*?"<>|%]+', " ", name)
     name = re.sub(r"\s+", " ", name).strip(" .")
     name = _truncate_utf8_bytes(name, MAX_FILENAME_BYTES).strip(" .")
     return name

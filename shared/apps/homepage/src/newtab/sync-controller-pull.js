@@ -37,6 +37,42 @@ export function createPullOps(ctx) {
     return typeof ctx.isStaleSyncEpoch === 'function' ? ctx.isStaleSyncEpoch(cap) : false;
   }
 
+  function isStorageReadFailed() {
+    try {
+      if (typeof ctx.getState === 'function' && ctx.getState()?.storageReadFailed) return true;
+    } catch {
+      /* ignore */
+    }
+    if (state.storageReadFailed) return true;
+    try {
+      if (typeof ctx.isStorageReadFailed === 'function' && ctx.isStorageReadFailed()) return true;
+    } catch {
+      /* ignore */
+    }
+    return false;
+  }
+
+  // Joining a bootstrap started under an older config must not leave
+  // syncReady=false (or true) under the new config: re-check the identity
+  // captured when that bootstrap started, and restart under the current
+  // config if it changed while it ran.
+  function joinBootstrap() {
+    const joining = state.activeBootstrapPromise;
+    const startCap = state.activeBootstrapEpoch || captureEpoch();
+    return joining.then((isReady) => {
+      if (state.disposed) return false;
+      if (epochStale(startCap)) {
+        state.syncReady = false;
+        return bootstrapCloud({ force: true });
+      }
+      if (isReady && !state.syncReady) {
+        state.syncReady = true;
+        saveSyncReady(true);
+      }
+      return isReady;
+    });
+  }
+
   function hasUnpushed() {
     return typeof ctx.hasUnpushedChanges === 'function'
       ? ctx.hasUnpushedChanges()
@@ -57,6 +93,7 @@ export function createPullOps(ctx) {
   }
 
   async function restoreLatestFromB(_showStatus = false) {
+    if (isStorageReadFailed()) return false;
     if (state.isPushing || state.isRestoring || state.disposed) return false;
 
     state.isRestoring = true;
@@ -112,8 +149,9 @@ export function createPullOps(ctx) {
   }
 
   async function bootstrapCloud(options = {}) {
+    if (isStorageReadFailed()) return false;
     // Join an in-flight bootstrap instead of returning a stale false.
-    if (state.activeBootstrapPromise) return state.activeBootstrapPromise;
+    if (state.activeBootstrapPromise) return joinBootstrap();
     const force = options?.force === true;
     if (!force && state.syncReady) return state.syncReady;
 
@@ -125,9 +163,15 @@ export function createPullOps(ctx) {
       const lastPullAt = await loadSyncLastPullAt();
       if (Date.now() - lastPullAt < STARTUP_PULL_MIN_MS) return true;
       // The await above may have joined a bootstrap started meanwhile.
-      if (state.activeBootstrapPromise) return state.activeBootstrapPromise;
+      if (state.activeBootstrapPromise) return joinBootstrap();
     }
 
+    // Probe via saveData: false means the initial storage read failed, so
+    // neither the pre-pull flush nor applying remote state may proceed
+    // with placeholder state.
+    if (saveData({ skipAutoSync: true }) === false) return false;
+    const startCap = captureEpoch();
+    state.activeBootstrapEpoch = startCap;
     let run;
     run = (async () => {
       state.isBootstrapping = true;
@@ -182,6 +226,7 @@ export function createPullOps(ctx) {
       } finally {
         state.isBootstrapping = false;
         if (state.activeBootstrapPromise === run) state.activeBootstrapPromise = null;
+        if (state.activeBootstrapEpoch === startCap) state.activeBootstrapEpoch = null;
       }
     })();
     state.activeBootstrapPromise = run;

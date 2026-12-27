@@ -57,6 +57,31 @@ export function isRemoteFaviconEntry(entry) {
 
 export const isValidFaviconEntry = isRemoteFaviconEntry;
 
+/**
+ * Legacy entries written before sourceUrl/size validation existed: an
+ * image data URL (or https URL) of any stored length, or a fallback-only
+ * entry. These were valid when written, so load must migrate/keep them
+ * rather than permanently deleting them (mass purge + refetch loop).
+ * Only truly malformed entries (no usable image, disallowed mime) drop.
+ */
+function isKeepableLegacyFaviconEntry(entry) {
+  if (!entry || typeof entry !== 'object') return false;
+  if (entry.fallback === true || entry.chromeFallback === true) return true;
+  const dataUrl = entry.dataUrl;
+  if (typeof dataUrl !== 'string' || !dataUrl) return false;
+  if (dataUrl.startsWith('https://')) {
+    try {
+      new URL(dataUrl);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  if (!dataUrl.toLowerCase().startsWith('data:image/')) return false;
+  const mime = dataUrl.slice('data:image/'.length).split(/[;,]/)[0].trim().toLowerCase();
+  return ALLOWED_FAVICON_MIME_TYPES.has(mime);
+}
+
 function faviconStorage() {
   return globalThis.chrome?.storage?.local || null;
 }
@@ -100,8 +125,9 @@ export const faviconCacheMethods = {
           keys.forEach((key) => {
             const entry = result?.[faviconStorageKey(key)];
             if (!entry || typeof entry !== 'object') return;
-            if (isRemoteFaviconEntry(entry)) cache[key] = entry;
-            else stale.push(faviconStorageKey(key));
+            if (isRemoteFaviconEntry(entry) || isKeepableLegacyFaviconEntry(entry)) {
+              cache[key] = entry;
+            } else stale.push(faviconStorageKey(key));
           });
           if (stale.length) {
             try {
@@ -130,7 +156,7 @@ export const faviconCacheMethods = {
     const entries = {};
     Object.entries(legacy).forEach(([key, entry]) => {
       if (!liveKeys.has(key) || !entry || typeof entry !== 'object') return;
-      if (!isRemoteFaviconEntry(entry)) return;
+      if (!isRemoteFaviconEntry(entry) && !isKeepableLegacyFaviconEntry(entry)) return;
       entries[faviconStorageKey(key)] = entry;
       if (!cache[key]) cache[key] = entry;
     });
@@ -228,28 +254,46 @@ export const faviconCacheMethods = {
     if (!removals.length && !updateKeys.length) clearFlushed([...pending.keys()]);
   },
 
+  /** Returns a Promise<boolean>: true only when the removal was acknowledged. */
   clearFaviconCache() {
     this.faviconCache = {};
     this.dirtyFaviconKeys.clear();
     clearTimeout(this.faviconWriteTimer);
     this.faviconWriteTimer = null;
     const storage = faviconStorage();
-    if (!storage || typeof storage.get !== 'function') return;
-    try {
-      storage.get(null, (all) => {
-        if (storageLastError() || !all) return;
-        const keys = Object.keys(all).filter((key) =>
-          key.startsWith(STORAGE_KEYS.faviconEntryPrefix)
-        );
-        try {
-          storage.remove?.([...keys, STORAGE_KEYS.faviconCache]);
-        } catch {
-          // Best effort: entries are re-collected by GC.
+    if (!storage || typeof storage.get !== 'function') return Promise.resolve(false);
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = (ok) => {
+        if (!settled) {
+          settled = true;
+          resolve(ok === true);
         }
-      });
-    } catch {
-      // No storage to clear.
-    }
+      };
+      try {
+        storage.get(null, (all) => {
+          if (storageLastError() || !all) {
+            done(false);
+            return;
+          }
+          const keys = Object.keys(all).filter((key) =>
+            key.startsWith(STORAGE_KEYS.faviconEntryPrefix)
+          );
+          const toRemove = [...keys, STORAGE_KEYS.faviconCache];
+          try {
+            if (typeof storage.remove !== 'function') {
+              done(!keys.length);
+              return;
+            }
+            storage.remove(toRemove, () => done(!storageLastError()));
+          } catch {
+            done(false);
+          }
+        });
+      } catch {
+        done(false);
+      }
+    });
   },
 
   /** Removes cached icons of deleted links; runs at most once a day unless forced. */

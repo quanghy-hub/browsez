@@ -12,7 +12,14 @@ export const FAVICON_FETCH_TIMEOUT_MS = 4000;
 const BLOCKED_HOST_SUFFIXES = ['.local', '.localhost', '.internal', '.arpa', '.home'];
 const DOMAIN_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const IPV4_RE = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
-const SVG_UNSAFE_RE = /<script\b|<foreignObject\b|javascript:|on[a-z]+\s*=/i;
+const SVG_UNSAFE_RE = /<script\b|<foreignObject\b|javascript\s*:|on[a-z]+\s*=|<!ENTITY/i;
+
+// Residual SSRF limit: Cloudflare Workers expose no DNS-resolution API in
+// this resolver, so a *public hostname* that resolves to a private/loopback
+// address (or rebinds between fetches) cannot be detected before fetch.
+// Mitigation is maximal literal-hostname screening (below) plus revalidation
+// of every redirect hop in safeFetch; the resolved-IP check itself is not
+// available on this platform.
 
 const GOOGLE_PLACEHOLDER_GLOBE_BASE64 =
   'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAsSAAALEgHS3X78AAACiElEQVQ4EaVTzU8TURCf2tJuS7tQtlRb6UKBIkQwkRRSEzkQgyEc6lkOKgcOph78Y+CgjXjDs2i44FXY9AMTlQRUELZapVlouy3d7kKtb0Zr0MSLTvL2zb75eL838xtTvV6H/xELBptMJojeXLCXyobnyog4YhzXYvmCFi6qVSfaeRdXdrfaU1areV5KykmX06rcvzumjY/1ggkR3Jh+bNf1mr8v1D5bLuvR3qDgFbvbBJYIrE1mCIoCrKxsHuzK+Rzvsi29+6DEbTZz9unijEYI8ObBgXOzlcrx9OAlXyDYKUCzwwrDQx1wVDGg089Dt+gR3mxmhcUnaWeoxwMbm/vzDFzmDEKMMNhquRqduT1KwXiGt0vre6iSeAUHNDE0d26NBtAXY9BACQyjFusKuL2Ry+IPb/Y9ZglwuVscdHaknUChqLF/O4jn3V5dP4mhgRJgwSYm+gV0Oi3XrvYB30yvhGa7BS70eGFHPoTJyQHhMK+F0ZesRVVznvXw5Ixv7/C10moEo6OZXbWvlFAF9FVZDOqEABUMRIkMd8GnLwVWg9/RkJF9sA4oDfYQAuzzjqzwvnaRUFxn/X2ZlmGLXAE7AL52B4xHgqAUqrC1nSNuoJkQtLkdqReszz/9aRvq90NOKdOS1nch8TpL555WDp49f3uAMXhACRjD5j4ykuCtf5PP7Fm1b0DIsl/VHGezzP1KwOiZQobFF9YyjSRYQETRENSlVzI8iK9mWlzckpSSCQHVALmN9Az1euDho9Xo8vKGd2rqooA8yBcrwHgCqYR0kMkWci08t/R+W4ljDCanWTg9TJGwGNaNk3vYZ7VUdeKsYJGFNkfSzjXNrSX20s4/h6kB81/271ghG17l+rPTAAAAAElFTkSuQmCC';
@@ -21,6 +28,8 @@ const GOOGLE_PLACEHOLDER_GLOBE_BASE64 =
 // to accounts.google.com, returning a 20x20 icon or generic "G") and dark-mode
 // invisible brands (GitHub). Uses the 2026 Google Workspace gradient refresh
 // from @thesvg/static (verified safe SVG) plus dashboard-icons fallbacks.
+// Mutable CDN refs (@latest/default branch): fetched bytes are validated
+// by parseImageDimensions and SVG is served under a CSP sandbox below.
 const THESVG_BASE = 'https://cdn.jsdelivr.net/npm/@thesvg/static@latest/dist/svg';
 const DASHBOARD_ICONS_BASE = 'https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg';
 export const CURATED_ICON_URLS = Object.freeze({
@@ -91,6 +100,12 @@ export function normalizeFaviconDomain(raw) {
   const labels = host.split('.');
   if (labels.length < 2) return null;
   if (!labels.every((label) => DOMAIN_LABEL_RE.test(label))) return null;
+  // Numeric/hex host forms that some resolvers interpret as IPv4 literals
+  // (127.1, 2130706433-style dotted variants, 0x7f.0.0.1, 0177.0.0.1) and
+  // all-numeric TLDs are never legitimate favicon hostnames.
+  if (labels.some((label) => /^0x[0-9a-f]+$/i.test(label))) return null;
+  if (labels.every((label) => /^\d+$/.test(label))) return null;
+  if (/^\d+$/.test(labels[labels.length - 1])) return null;
   return host;
 }
 
@@ -133,6 +148,42 @@ function readUint32BE(b, i) {
   return ((b[i] << 24) >>> 0) + (b[i + 1] << 16) + (b[i + 2] << 8) + b[i + 3];
 }
 
+function readUint32LE(b, i) {
+  return (b[i] | (b[i + 1] << 8) | (b[i + 2] << 16) | (b[i + 3] << 24)) >>> 0;
+}
+
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n += 1) {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(bytes, start, end) {
+  let crc = 0xffffffff;
+  for (let i = start; i < end; i += 1) crc = CRC32_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+/** Decodes numeric/HTML entities an attacker could hide script payloads behind. */
+function decodeSvgEntities(text) {
+  return text
+    .replace(/&#x([0-9a-f]+);?/gi, (_m, hex) => {
+      const code = parseInt(hex, 16);
+      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&#(\d+);?/g, (_m, dec) => {
+      const code = parseInt(dec, 10);
+      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&(colon|tab|newline);/gi, (_m, name) =>
+      ({ colon: ':', tab: '\t', newline: '\n' }[name.toLowerCase()] || '')
+    );
+}
+
 function isGooglePlaceholderGlobe(bytes, contentType) {
   if (contentType !== 'image/png' || bytes.length > 2048) return false;
   return bytesToBase64(bytes) === GOOGLE_PLACEHOLDER_GLOBE_BASE64;
@@ -152,29 +203,57 @@ export function parseImageDimensions(bytes, rawContentType = '') {
     bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 &&
     bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a
   ) {
+    const ihdrLength = readUint32BE(bytes, 8);
+    const isIhdr =
+      bytes[12] === 0x49 && bytes[13] === 0x48 && bytes[14] === 0x44 && bytes[15] === 0x52;
+    if (!isIhdr || ihdrLength < 13) return null;
     const width = readUint32BE(bytes, 16);
     const height = readUint32BE(bytes, 20);
-    return width > 0 && height > 0 ? { width, height, contentType: 'image/png', isSvg: false } : null;
+    if (!(width > 0 && height > 0 && width <= 8192 && height <= 8192)) return null;
+    // When the full IHDR chunk (incl. CRC) is present, verify its CRC and
+    // that the declared chunk fits the bytes actually received.
+    if (bytes.length >= 33) {
+      if (8 + 4 + ihdrLength + 4 > bytes.length) return null;
+      if (crc32(bytes, 12, 29) !== readUint32BE(bytes, 29)) return null;
+    }
+    return { width, height, contentType: 'image/png', isSvg: false };
   }
 
   // GIF: GIF87a / GIF89a.
-  if (bytes.length >= 10 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38) {
+  if (
+    bytes.length >= 10 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38 &&
+    (bytes[4] === 0x37 || bytes[4] === 0x39) && bytes[5] === 0x61
+  ) {
     const width = readUint16LE(bytes, 6);
     const height = readUint16LE(bytes, 8);
     return width > 0 && height > 0 ? { width, height, contentType: 'image/gif', isSvg: false } : null;
   }
 
   // ICO: pick the largest image entry in the directory (0 means 256).
+  // The directory must fit the file; entries declaring image data must
+  // point inside it (offset/size validated). Directory-only legacy entries
+  // (size 0) are still scored by declared dimensions.
   if (bytes.length >= 6 && bytes[0] === 0 && bytes[1] === 0 && bytes[2] === 1 && bytes[3] === 0) {
-    const count = Math.min(readUint16LE(bytes, 4), 32);
+    const rawCount = readUint16LE(bytes, 4);
+    if (rawCount < 1 || rawCount > 256 || 6 + rawCount * 16 > bytes.length) return null;
+    const count = Math.min(rawCount, 32);
+    const dirEnd = 6 + rawCount * 16;
     let best = 0;
     let bestW = 0;
     let bestH = 0;
+    let sawSizedEntry = false;
+    let sawValidSizedEntry = false;
     for (let i = 0; i < count; i += 1) {
       const offset = 6 + i * 16;
-      if (offset + 2 > bytes.length) break;
       const w = bytes[offset] || 256;
       const h = bytes[offset + 1] || 256;
+      const size = readUint32LE(bytes, offset + 8);
+      const imageOffset = readUint32LE(bytes, offset + 12);
+      if (size > 0) {
+        sawSizedEntry = true;
+        if (imageOffset < dirEnd || imageOffset + size > bytes.length) continue;
+        sawValidSizedEntry = true;
+      }
       const m = Math.min(w, h);
       if (m > best) {
         best = m;
@@ -182,6 +261,7 @@ export function parseImageDimensions(bytes, rawContentType = '') {
         bestH = h;
       }
     }
+    if (sawSizedEntry && !sawValidSizedEntry) return null;
     return best > 0 ? { width: bestW, height: bestH, contentType: 'image/x-icon', isSvg: false } : null;
   }
 
@@ -244,18 +324,31 @@ export function parseImageDimensions(bytes, rawContentType = '') {
     if (/^(?:<\?xml[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(head)) {
       const fullText =
         bytes.length <= 65536 ? text : new TextDecoder('utf-8', { fatal: false }).decode(bytes);
-      if (SVG_UNSAFE_RE.test(fullText)) return null;
+      // Regex alone misses entity-encoded payloads, so screen decoded text
+      // too; responses additionally carry a CSP sandbox (see below).
+      if (SVG_UNSAFE_RE.test(fullText) || SVG_UNSAFE_RE.test(decodeSvgEntities(fullText))) return null;
       return { width: 0, height: 0, contentType: 'image/svg+xml', isSvg: true };
     }
   }
 
-  // Accept AVIF only when the server declares it and an ftyp box is present.
+  // AVIF: require ftyp plus a real ispe box with dimensions. A bare ftyp
+  // header is truncated; never fabricate 128x128 for it (which scored at
+  // the >=328 provider short-circuit and cached broken icons for 30d).
   if (
     ct === 'image/avif' &&
     bytes.length >= 12 &&
     bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70
   ) {
-    return { width: 128, height: 128, contentType: 'image/avif', isSvg: false };
+    for (let i = 0; i + 16 <= bytes.length; i += 1) {
+      if (bytes[i] === 0x69 && bytes[i + 1] === 0x73 && bytes[i + 2] === 0x70 && bytes[i + 3] === 0x65) {
+        const width = readUint32BE(bytes, i + 8);
+        const height = readUint32BE(bytes, i + 12);
+        return width > 0 && height > 0
+          ? { width, height, contentType: 'image/avif', isSvg: false }
+          : null;
+      }
+    }
+    return null;
   }
 
   return null;
@@ -551,11 +644,21 @@ export async function resolveBestFavicon(domain, { fetchImpl = fetch } = {}) {
 }
 
 function faviconImageResponse(bytes, { contentType, source, score, cacheStatus }) {
+  const isSvg = contentType === 'image/svg+xml';
   return new Response(bytes, {
     status: 200,
     headers: {
       ...CORS_HEADERS,
       'Content-Type': contentType,
+      // Attacker-controlled SVG must never execute as a document on this
+      // origin: sandbox it with scripts/networks off, regardless of what
+      // the regex screening above missed (e.g. entity-encoded payloads).
+      ...(isSvg
+        ? {
+            'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; sandbox",
+            'Content-Disposition': 'inline; filename="favicon.svg"'
+          }
+        : {}),
       'Cache-Control': 'private, max-age=86400',
       'X-Content-Type-Options': 'nosniff',
       'X-Favicon-Source': String(source || ''),
@@ -591,24 +694,36 @@ export async function handleFaviconRequest(request, env, url, { fetchImpl = fetc
   const bucket = env?.EXTENSION_BUCKET;
   const key = getFaviconKey(domain);
 
-  if (!refresh && bucket && typeof bucket.get === 'function') {
+  // Always peek at the cache first: even on refresh=1 (and on natural
+  // expiry) a previous good entry is kept in hand so a failed re-resolve
+  // can serve it stale instead of overwriting it with a zero-byte miss.
+  let staleGood = null;
+  if (bucket && typeof bucket.get === 'function') {
     try {
       const cached = await bucket.get(key);
       if (cached) {
         const meta = cached.customMetadata || {};
         const updatedAt = Number(meta.updatedAt) || 0;
         const age = now - updatedAt;
-        if (meta.status === 'ok' && age < FAVICON_CACHE_TTL_MS) {
+        if (meta.status === 'ok') {
           const buf = new Uint8Array(await cached.arrayBuffer());
           if (buf.byteLength > 0) {
-            return faviconImageResponse(buf, {
+            staleGood = {
+              bytes: buf,
               contentType: cached.httpMetadata?.contentType || 'image/png',
               source: meta.source || 'cache',
-              score: meta.score || 0,
-              cacheStatus: 'HIT',
-            });
+              score: meta.score || 0
+            };
+            if (!refresh && age < FAVICON_CACHE_TTL_MS) {
+              return faviconImageResponse(staleGood.bytes, {
+                contentType: staleGood.contentType,
+                source: staleGood.source,
+                score: staleGood.score,
+                cacheStatus: 'HIT',
+              });
+            }
           }
-        } else if (meta.status === 'miss' && age < FAVICON_MISS_TTL_MS) {
+        } else if (!refresh && meta.status === 'miss' && age < FAVICON_MISS_TTL_MS) {
           return faviconMissResponse('HIT');
         }
       }
@@ -619,6 +734,16 @@ export async function handleFaviconRequest(request, env, url, { fetchImpl = fetc
 
   const resolved = await resolveBestFavicon(domain, { fetchImpl });
   if (!resolved) {
+    // Never overwrite a good cached entry with a miss (refresh or expiry):
+    // serve the stale icon and leave the cache untouched.
+    if (staleGood) {
+      return faviconImageResponse(staleGood.bytes, {
+        contentType: staleGood.contentType,
+        source: staleGood.source,
+        score: staleGood.score,
+        cacheStatus: 'STALE',
+      });
+    }
     if (bucket && typeof bucket.put === 'function') {
       try {
         await bucket.put(key, new Uint8Array(0), {

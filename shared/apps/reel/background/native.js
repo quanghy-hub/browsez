@@ -1,6 +1,10 @@
-const LONG_TIMEOUT_ACTIONS = new Set(["check_tools", "get_formats", "play"]);
+const LONG_TIMEOUT_ACTIONS = new Set(["check_tools", "play"]);
 const DEFAULT_TIMEOUT_MS = 30000;
 const LONG_TIMEOUT_MS = 60000;
+// get_formats on big extractions (large playlists/pages) routinely runs
+// for minutes; a 60s cap caused spurious timeouts. Give it a generous
+// separate budget instead of the generic long-call cap.
+const GET_FORMATS_TIMEOUT_MS = 300000;
 
 export function sendToNativeHost(message, callback) {
   let finished = false;
@@ -22,9 +26,12 @@ export function sendToNativeHost(message, callback) {
   };
 
   const action = message?.action;
-  const timeoutMs = LONG_TIMEOUT_ACTIONS.has(action)
-    ? LONG_TIMEOUT_MS
-    : DEFAULT_TIMEOUT_MS;
+  const timeoutMs =
+    action === "get_formats"
+      ? GET_FORMATS_TIMEOUT_MS
+      : LONG_TIMEOUT_ACTIONS.has(action)
+        ? LONG_TIMEOUT_MS
+        : DEFAULT_TIMEOUT_MS;
   timer = setTimeout(() => {
     finish({
       success: false,

@@ -1,5 +1,6 @@
 import { STORAGE_KEYS } from '../../shared/constants/storage-keys.js';
 import {
+  droppedInvalidLinkIds,
   loadAppData,
   mergeLinkLists,
   normalizeGroups,
@@ -51,12 +52,16 @@ export const lifecycleMethods = {
       });
   },
 
+  // Returns false when the save is blocked (failed initial read) and true
+  // when the write was dispatched; async quota/write failures still surface
+  // via onSaveError. Callers gate cloud pushes on this instead of pushing
+  // placeholder state derived from a failed read.
   saveData(options = {}) {
     if (this.storageReadFailed) {
       // Read-only until a reload succeeds: neither local storage nor the
       // cloud sync may be overwritten with placeholder state.
       this.onSaveError(this.storageError || 'storage read failed');
-      return;
+      return false;
     }
     const write = () =>
       saveAppData(
@@ -66,6 +71,7 @@ export const lifecycleMethods = {
           settings: this.settings,
           profiles: this.profiles,
           profileId: this.profileId,
+          selectedGroup: this.selectedGroup,
           storageReadFailed: this.storageReadFailed,
           storageError: this.storageError,
           deletedMap: this.deletedMap,
@@ -87,6 +93,18 @@ export const lifecycleMethods = {
         this.groupsCreatedMap,
         result.merged.groupsCreatedMap
       );
+      // Apply the pruned collections the write merged with stored state
+      // (tombstoned groups/links/profiles/selection) now, not on reload.
+      if (Array.isArray(result.merged.links)) this.links = result.merged.links;
+      if (result.merged.groups && typeof result.merged.groups === 'object') {
+        this.groups = result.merged.groups;
+        if (typeof result.merged.groups.selected === 'string') {
+          this.selectedGroup = result.merged.groups.selected;
+        }
+      }
+      if (result.merged.profiles && typeof result.merged.profiles === 'object') {
+        this.profiles = result.merged.profiles;
+      }
     };
     write().then((result) => {
       if (result?.ok !== false) {
@@ -106,6 +124,7 @@ export const lifecycleMethods = {
       saveSyncPending(true);
       this.onScheduleSync();
     }
+    return true;
   },
 
   /**
@@ -136,6 +155,15 @@ export const lifecycleMethods = {
       // Merge instead of replacing: a new window that saves before this tab sees the
       // change must not drop the links this tab just added (and vice versa).
       const deletedMap = mergeDeletedMaps(this.deletedMap, valueOf(STORAGE_KEYS.deletedMap));
+      // Tombstone links dropped for unusable URLs so the drop propagates
+      // instead of resurrecting from this tab on its next save.
+      const withDrops = mergeDeletedMaps(
+        deletedMap,
+        droppedInvalidLinkIds(valueOf(STORAGE_KEYS.links) || []),
+        droppedInvalidLinkIds(this.links)
+      );
+      Object.assign(deletedMap, withDrops);
+      this.deletedMap = deletedMap;
       this.links = mergeLinkLists(
         this.links,
         normalizeLinks(valueOf(STORAGE_KEYS.links) || []),
@@ -187,7 +215,11 @@ export const lifecycleMethods = {
     if (changes[STORAGE_KEYS.profiles]) {
       const incomingProfiles = valueOf(STORAGE_KEYS.profiles);
       const mergedProfiles = { ...(this.profiles || {}) };
-      if (incomingProfiles && typeof incomingProfiles === 'object' && !Array.isArray(incomingProfiles)) {
+      if (
+        incomingProfiles &&
+        typeof incomingProfiles === 'object' &&
+        !Array.isArray(incomingProfiles)
+      ) {
         Object.entries(incomingProfiles).forEach(([id, profile]) => {
           if (UNSAFE_EXTERNAL_KEYS.has(id) || !id) return;
           mergedProfiles[id] = normalizeProfile(profile, this.groups, this.settings);
@@ -198,7 +230,11 @@ export const lifecycleMethods = {
     }
     if (changes[STORAGE_KEYS.syncProfile]) {
       const nextProfileId = valueOf(STORAGE_KEYS.syncProfile);
-      if (typeof nextProfileId === 'string' && nextProfileId && !UNSAFE_EXTERNAL_KEYS.has(nextProfileId)) {
+      if (
+        typeof nextProfileId === 'string' &&
+        nextProfileId &&
+        !UNSAFE_EXTERNAL_KEYS.has(nextProfileId)
+      ) {
         this.profileId = nextProfileId;
       }
       shouldApplyActiveProfile = true;

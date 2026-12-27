@@ -1,14 +1,22 @@
-import { mkdir } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { packZip } from '../../../../shared/scripts/pack-zip.mjs';
+import { copyKitsForApp, copySharedDirsForApp } from '../../../../shared/scripts/kit-copy.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REEL_ROOT = path.resolve(__dirname, '..');
-const EXTENSION_DIR = REEL_ROOT;
 const DIST_DIR = path.join(REEL_ROOT, 'dist');
 const ZIP_PATH = path.join(DIST_DIR, 'reel.zip');
+
+// Same staging exclusions as shared/scripts/build-platform.mjs.
+const EXCLUDED = new Set([
+  'node_modules', 'dist', 'dist-zip', 'dist-mobile',
+  'web-ext-artifacts', 'tests', '.github', '.husky', '.vscode',
+]);
 
 const includes = [
   'manifest.json',
@@ -29,14 +37,32 @@ const includes = [
 async function main() {
   await mkdir(DIST_DIR, { recursive: true });
 
-  const result = await packZip({
-    rootDir: EXTENSION_DIR,
-    zipPath: ZIP_PATH,
-    includes,
-    excludes: new Set(['.DS_Store', 'Thumbs.db', 'cookies.txt', '__pycache__', '.pyc', '.py', '.sh', '.md', 'tests', 'node_modules'])
-  });
+  // Source tree has no materialized kits (shared/toast-kit, popup/<kit>/,
+  // popup/media-detector live once in shared/; build-platform.mjs copies
+  // them into dist/). Stage a copy and materialize kits there — exactly
+  // like build-platform — instead of failing on the missing include or
+  // polluting the source tree; works from source and from dist/ too.
+  const staging = await mkdtemp(path.join(os.tmpdir(), 'browsez-reel-zip-'));
+  try {
+    fs.cpSync(REEL_ROOT, staging, {
+      recursive: true,
+      dereference: true,
+      filter: (srcPath) => !EXCLUDED.has(path.basename(srcPath)),
+    });
+    copyKitsForApp('reel', staging);
+    copySharedDirsForApp('reel', staging);
 
-  console.log(`\x1b[32m✔ Successfully created reel.zip package at ${ZIP_PATH} (${result.entryCount} entries, ${(result.byteSize / 1024).toFixed(1)} KB)\x1b[0m`);
+    const result = await packZip({
+      rootDir: staging,
+      zipPath: ZIP_PATH,
+      includes,
+      excludes: new Set(['.DS_Store', 'Thumbs.db', 'cookies.txt', '__pycache__', '.pyc', '.py', '.sh', '.md', 'tests', 'node_modules'])
+    });
+
+    console.log(`\x1b[32m✔ Successfully created reel.zip package at ${ZIP_PATH} (${result.entryCount} entries, ${(result.byteSize / 1024).toFixed(1)} KB)\x1b[0m`);
+  } finally {
+    await rm(staging, { recursive: true, force: true });
+  }
 }
 
 main().catch((err) => {

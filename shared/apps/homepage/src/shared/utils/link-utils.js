@@ -16,15 +16,14 @@ export function normalizeFaviconSource(source) {
 }
 
 /**
- * Default source for newly added links: Google S2 (128px) for sharp icons.
- * When Google has no icon (or cannot be reached), the controller falls back to
- * the browser's own `_favicon/` cache on Chromium, or the site's `/favicon.ico`
- * and `icon.horse` where `_favicon/` does not exist.
+ * Default source for newly added links: the browser's own `_favicon/` cache
+ * where it exists (Chromium), so typing/opening a link never leaks its
+ * hostname to Google S2 by default. Platforms without `_favicon/` (Firefox)
+ * use Google S2 (128px), with the site's `/favicon.ico` and `icon.horse` as
+ * fallbacks in the controller.
  */
-const DEFAULT_FAVICON_SOURCE = FAVICON_SOURCES.google;
-
 export function getDefaultFaviconSource() {
-  return DEFAULT_FAVICON_SOURCE;
+  return supportsChromeFavicon() ? FAVICON_SOURCES.chrome : FAVICON_SOURCES.google;
 }
 
 /** The site's own icon: the fallback when the browser has no icon cache to read. */
@@ -92,6 +91,10 @@ export function getFaviconUrl(url, source = getDefaultFaviconSource()) {
   }
 }
 
+// NOTE: these CDN URLs track mutable refs (@latest / default branch), so
+// the bytes are never trusted by URL alone: the Worker screens SVG content
+// and serves it under a CSP sandbox, and the client requires an image
+// content-type/data-URL prefix before caching (favicon-fetch.js).
 const THESVG_BASE = 'https://cdn.jsdelivr.net/npm/@thesvg/static@latest/dist/svg';
 const DASHBOARD_ICONS_BASE = 'https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg';
 
@@ -174,9 +177,12 @@ export function getFaviconCandidates(url, source = FAVICON_SOURCES.google) {
 export function getFaviconCacheKey(url) {
   if (!isHttpUrl(url)) return '';
   try {
+    // Full normalized path + query: origin + first segment alone mis-icons
+    // distinct pages on one origin (e.g. /a/x vs /a/y sharing segment "a").
+    // Root ("/") keeps the bare origin for legacy cache compatibility.
     const parsed = new URL(url);
-    const firstPathSegment = parsed.pathname.split('/').filter(Boolean)[0] || '';
-    return firstPathSegment ? `${parsed.origin}/${firstPathSegment}` : parsed.origin;
+    const path = parsed.pathname === '/' ? '' : parsed.pathname;
+    return `${parsed.origin}${path}${parsed.search}`;
   } catch {
     return '';
   }

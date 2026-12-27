@@ -125,13 +125,11 @@ export function normalizeProfile(value, fallbackGroups = {}) {
   if (Object.prototype.hasOwnProperty.call(profile, 'settings')) {
     normalized.settings = asObject(profile.settings);
   }
-  if (
-    Object.prototype.hasOwnProperty.call(profile, 'pinned') ||
-    asArray(fallbackGroups.pinned).length
-  ) {
-    const rawPinned = asArray(profile.pinned).length
-      ? asArray(profile.pinned)
-      : asArray(fallbackGroups.pinned);
+  // Distinguish 'pinned absent' (fall back) from 'pinned: []' (explicitly
+  // cleared): an empty array must not resurrect fallbackGroups.pinned.
+  const hasPinned = Object.prototype.hasOwnProperty.call(profile, 'pinned');
+  if (hasPinned || asArray(fallbackGroups.pinned).length) {
+    const rawPinned = hasPinned ? asArray(profile.pinned) : asArray(fallbackGroups.pinned);
     normalized.pinned = groupList.length
       ? rawPinned.filter((name) => groupList.includes(name))
       : rawPinned;

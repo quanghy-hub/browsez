@@ -103,6 +103,33 @@ export function isExtensionPageSender(sender, extensionBaseUrl) {
   return sameExtensionOrigin(sender.tab.url, extensionBaseUrl);
 }
 
+/**
+ * Content-script sender validation (existing rules used elsewhere):
+ * same extension id (checked by caller), top frame only (frameId 0),
+ * attached to a tab, and sender.url is the tab's own http(s) page.
+ * Page scripts cannot send runtime messages at all, so this admits the
+ * extension's own content scripts (e.g. the download modal) while
+ * keeping web-page code out. Used ONLY for open_downloads_window.
+ */
+export function isContentScriptSender(sender, extensionId) {
+  if (!sender || sender.id !== extensionId) return false;
+  if (sender.frameId != null && sender.frameId !== 0) return false;
+  if (sender.tab?.id == null) return false;
+  if (typeof sender.url !== "string" || !sender.url) return false;
+  try {
+    const senderUrl = new URL(sender.url);
+    if (senderUrl.protocol !== "http:" && senderUrl.protocol !== "https:") return false;
+    // Top-frame content script: sender.url must match its tab's URL origin.
+    if (typeof sender.tab.url === "string" && sender.tab.url) {
+      const tabUrl = new URL(sender.tab.url);
+      if (tabUrl.protocol !== senderUrl.protocol || tabUrl.host !== senderUrl.host) return false;
+    }
+  } catch {
+    return false;
+  }
+  return true;
+}
+
 function isValidWebUrl(value) {
   if (typeof value !== "string" || !value || CONTROL_CHARS_RE.test(value)) return false;
   try {
@@ -161,9 +188,17 @@ export function buildNativeRequest(message, sender, self) {
     if (typeof value === "string") {
       const limit = LONG_FIELDS.has(key) ? MAX_LONG_FIELD_LENGTH : MAX_FIELD_LENGTH;
       if (value.length > limit) {
-        return { error: `Field ${key} is too large` };
+        // Truncating a URL/page_url would silently corrupt it, so long
+        // fields still reject; other oversized fields (e.g. a >4096-char
+        // page_title from the host/page) truncates to budget instead of
+        // rejecting the whole request.
+        if (LONG_FIELDS.has(key)) {
+          return { error: `Field ${key} is too large` };
+        }
+        request[key] = value.slice(0, limit);
+      } else {
+        request[key] = value;
       }
-      request[key] = value;
     } else if (typeof value === "number" && Number.isFinite(value)) {
       request[key] = value;
     } else if (typeof value === "boolean" && key === "auto_fallback") {

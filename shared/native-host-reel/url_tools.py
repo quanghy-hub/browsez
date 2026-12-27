@@ -1,5 +1,8 @@
+import functools
 import ipaddress
 import re
+import socket
+import threading
 import urllib.parse
 
 
@@ -51,6 +54,55 @@ def _is_rejected_ip(ip):
         or ip.is_unspecified
         or not ip.is_global
     )
+
+
+@functools.lru_cache(maxsize=256)
+def _hostname_resolves_to_rejected_ip(hostname, port):
+    """True if ANY getaddrinfo result for hostname is non-public.
+
+    Residual limit (mitigated, not eliminated): this runs at validation
+    time, but yt-dlp/gallery-dl/gopeed re-resolve themselves per
+    request/redirect, so a DNS-rebinding/host that flips between the
+    check and the tool's own lookup (or a redirect to a private host)
+    is not caught here. No tool layer exposes redirect targets to
+    re-check. Closing that needs per-request resolution pinning in
+    each tool, which they do not offer.
+    Unresolvable/timeout hosts are allowed (the tool will fail itself);
+    rejecting on transient DNS errors would break legitimate URLs.
+    """
+    result = []
+
+    def _resolve():
+        try:
+            result.append(socket.getaddrinfo(hostname, port, proto=socket.IPPROTO_TCP))
+        except (OSError, UnicodeError):
+            result.append(None)
+
+    worker = threading.Thread(target=_resolve, daemon=True)
+    worker.start()
+    worker.join(timeout=2.0)
+    if not result:
+        return False
+    infos = result[0]
+    if not infos:
+        return False
+    for info in infos:
+        sockaddr = info[4] if info else None
+        if not sockaddr:
+            continue
+        ip = _parsed_ip(str(sockaddr[0]))
+        if ip is not None and _is_rejected_ip(ip):
+            return True
+    return False
+
+
+def _reject_private_dns(hostname, port=None):
+    try:
+        rejected = _hostname_resolves_to_rejected_ip(hostname.lower(), int(port) if port else 443)
+    except Exception:
+        return
+    if rejected:
+        raise ValueError("Invalid URL")
 
 
 _LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$")
@@ -111,6 +163,10 @@ def validate_url(url):
             raise ValueError("Invalid URL")
         return url
     _validate_domain_hostname(hostname)
+    # Literal checks alone miss names resolving to 127.0.0.1 /
+    # 169.254.169.254 / RFC1918; those tools are then handed the URL
+    # WITH cookies. Resolve and reject if any address is non-public.
+    _reject_private_dns(hostname, _port)
     return url
 
 

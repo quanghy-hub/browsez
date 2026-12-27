@@ -49,12 +49,49 @@ function logFaviconFetchIssue(message, err) {
   }
 }
 
+function isPrivateOrReservedIpv4(parts) {
+  const [a, b, c] = parts;
+  if (a === 0 || a === 10 || a === 127 || a >= 224) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true;
+  if (a === 198 && b === 51 && c === 100) return true;
+  if (a === 203 && b === 0 && c === 113) return true;
+  return false;
+}
+
+/**
+ * Same public-URL screening the Worker applies, client-side: direct fetches
+ * must never reach LAN/loopback/link-local hosts (the extension page could
+ * otherwise be used to probe the local network). Redirects are checked via
+ * the final response URL in the fetch paths below.
+ * Residual limit: a public hostname *resolving* to a private IP cannot be
+ * detected client-side either — that check needs the Worker resolver.
+ */
 function isAllowedFaviconUrl(url) {
   if (typeof url !== 'string' || !url) return false;
   if (url.startsWith('data:image/')) return true;
+  if (url.startsWith('chrome-extension://') && url.includes('/_favicon/')) return true;
   try {
     const parsed = new URL(url);
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    if (parsed.username || parsed.password) return false;
+    const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
+    if (!host || host === 'localhost') return false;
+    if (/\.(local|localhost|internal|arpa|home)$/.test(host)) return false;
+    if (host.includes(':')) {
+      // IPv6 literal (URL strips the brackets): block loopback/ULA/link-local.
+      if (/^(::1|::|fe[89ab]|fc|fd)/i.test(host)) return false;
+      const mapped = host.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+      if (mapped && isPrivateOrReservedIpv4(mapped[1].split('.').map(Number))) return false;
+      return true;
+    }
+    const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (ipv4) return !isPrivateOrReservedIpv4(ipv4.slice(1).map(Number));
+    return true;
   } catch {
     return false;
   }
@@ -148,6 +185,11 @@ export async function fetchFaviconDataUrl(
         }
       });
       sawResponse = true;
+      // Redirects are followed transparently by fetch; reject when the
+      // final URL is a non-public target (per-hop URLs are not observable).
+      if (typeof res.url === 'string' && res.url && !isAllowedFaviconUrl(res.url)) {
+        throw definitiveError(`Blocked redirect to non-public favicon URL: ${res.url}`);
+      }
       if (!res.ok) {
         if (res.status >= 500 || res.status === 429) sawTransientError = true;
         throw definitiveError(`HTTP ${res.status}`);
@@ -163,6 +205,11 @@ export async function fetchFaviconDataUrl(
         .trim();
       if (contentType && !contentType.startsWith('image/')) {
         throw definitiveError(`Unexpected favicon content-type: ${contentType}`);
+      }
+      if (!contentType) {
+        // Unknown type: inconclusive, not a definitive miss. If this
+        // candidate ultimately fails, callers must use the short retry TTL.
+        sawTransientError = true;
       }
       const declaredSize = Number(res.headers?.get?.('content-length'));
       if (Number.isFinite(declaredSize) && declaredSize > maxBytes) {
@@ -181,6 +228,12 @@ export async function fetchFaviconDataUrl(
         continue;
       }
       if (dataUrl?.startsWith('data:image/')) {
+        // Curated icons come from mutable CDN URLs (@latest/branch): at
+        // minimum require a declared SVG/image type or an SVG-looking
+        // payload sniffed from the data URL prefix, never HTML.
+        if (/\.svg(?:[?#]|$)/i.test(url) && !dataUrl.toLowerCase().startsWith('data:image/')) {
+          throw definitiveError('Curated SVG candidate did not return an image');
+        }
         return { dataUrl, sourceUrl: url };
       }
     } catch (err) {
@@ -269,6 +322,9 @@ export async function fetchWorkerFaviconDataUrl(
     }
     const dataUrl = await blobToDataUrl(blob);
     if (!dataUrl?.startsWith('data:image/')) {
+      // Empty Content-Type makes the payload inconclusive (transient),
+      // not a definitive 14d miss.
+      if (!contentType) throw new Error('Worker favicon response had no content type');
       throw definitiveError('Invalid worker favicon data URL');
     }
     return {

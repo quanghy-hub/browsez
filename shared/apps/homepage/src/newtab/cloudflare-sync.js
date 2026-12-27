@@ -240,7 +240,33 @@ export async function loadSavedSyncCredentials(dom) {
   const initialApiCode = dom?.syncApiCodeInput?.value;
   const initialProfile = dom?.syncProfileSelect?.value;
   const initialDelay = dom?.syncDelayInput?.value;
-  const untouched = (input, initial) => !input || input.value === initial || !input.value;
+  // Distinguish 'cleared by user during load' from 'not yet loaded': an
+  // input event during the awaits marks the field dirty, so clearing it
+  // (even back to the initial value) never resurrects the saved value.
+  // Mocks without addEventListener fall back to value comparison only.
+  const dirtyInputs = new Set();
+  const dirtyListeners = [];
+  [dom?.syncWorkerUrlInput, dom?.syncApiCodeInput, dom?.syncProfileSelect, dom?.syncDelayInput]
+    .filter(Boolean)
+    .forEach((input) => {
+      if (typeof input.addEventListener !== 'function') return;
+      const listener = () => dirtyInputs.add(input);
+      dirtyListeners.push([input, listener]);
+      input.addEventListener('input', listener);
+      input.addEventListener('change', listener);
+    });
+  const untouched = (input, initial) =>
+    !input || (!dirtyInputs.has(input) && input.value === initial);
+  const forgetDirtyListeners = () => {
+    dirtyListeners.forEach(([input, listener]) => {
+      try {
+        input.removeEventListener?.('input', listener);
+        input.removeEventListener?.('change', listener);
+      } catch {
+        /* best effort */
+      }
+    });
+  };
   const localDefaultWorkerUrl = await loadLocalDefaultWorkerUrl();
   const result = await readStorage([
     STORAGE_KEYS.syncWorkerUrl,
@@ -248,6 +274,7 @@ export async function loadSavedSyncCredentials(dom) {
     STORAGE_KEYS.syncProfile,
     STORAGE_KEYS.syncDelaySeconds
   ]);
+  forgetDirtyListeners();
   if (!result) return;
   // An explicit '' in storage means the user cleared the URL on purpose;
   // only a missing key may fall back to the local default (never resurrect it).

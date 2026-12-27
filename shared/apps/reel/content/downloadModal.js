@@ -2,7 +2,10 @@ window.Reel = window.Reel || {};
 
 Reel.downloadModalHost = null;
 
-Reel.closeDownloadModal = function () {
+Reel.closeDownloadModal = function (expectedHost) {
+  // With expectedHost, only close that exact modal session: a stale async
+  // completion must not close a replacement modal for another video.
+  if (expectedHost && Reel.downloadModalHost !== expectedHost) return;
   Reel.downloadModalHost?.remove();
   Reel.downloadModalHost = null;
 };
@@ -310,10 +313,17 @@ Reel.submitModalDownload = function (inputs) {
     return;
   }
 
+  // Session identity: the modal host at submit time. If the user cancels
+  // (host cleared) or a replacement modal opens (new host) while the
+  // up-to-20s checkDownloaderReady wait is in flight, abort silently
+  // instead of starting a download / closing the wrong modal.
+  const sessionHost = Reel.downloadModalHost || null;
+  const modalStillLive = () => !sessionHost || Reel.downloadModalHost === sessionHost;
   Reel.setModalSubmitPending(inputs, true);
   Reel.checkDownloaderReady(
     downloader,
     (ready) => {
+      if (!modalStillLive()) return;
       if (!ready?.ok) {
         Reel.setModalSubmitPending(inputs, false);
         Reel.showToast(ready?.message || "Công cụ tải chưa sẵn sàng.", "warning");
@@ -324,6 +334,9 @@ Reel.submitModalDownload = function (inputs) {
       const onResponse = (response) => {
         if (settled) return;
         settled = true;
+        // Modal was cancelled/replaced after sending: never close a
+        // replacement modal (the download itself already started).
+        if (!modalStillLive()) return;
         if (chrome.runtime.lastError || !response?.success || response.data?.status === "error") {
           Reel.setModalSubmitPending(inputs, false);
           const msg =
@@ -335,16 +348,35 @@ Reel.submitModalDownload = function (inputs) {
           return;
         }
         Reel.showToast(`Đã bắt đầu tải nền (${response.data?.downloader || effective}).`, "success");
-        Reel.closeDownloadModal();
+        Reel.closeDownloadModal(sessionHost);
         Reel.openDownloadsWindow();
       };
+      // Detected direct media URL must reach engines that need it
+      // (n-m3u8dl-re/gopeed operate on the media file, not the page);
+      // the host ignores fallback_url for downloads. Other engines keep
+      // the page/media URL with mediaUrl as fallback_url.
+      const detectedMediaUrl =
+        typeof inputs.mediaUrl === "string" && inputs.mediaUrl &&
+        (!Reel.isValidHttpUrl || Reel.isValidHttpUrl(inputs.mediaUrl))
+          ? inputs.mediaUrl
+          : "";
+      const needsDirectMediaUrl =
+        detectedMediaUrl &&
+        (effective === "n-m3u8dl-re" || effective === "gopeed");
+      const downloadUrl = needsDirectMediaUrl ? detectedMediaUrl : inputs.url;
+      const fallbackUrl = needsDirectMediaUrl
+        ? inputs.url
+        : detectedMediaUrl && detectedMediaUrl !== inputs.url
+          ? detectedMediaUrl
+          : "";
       try {
         const maybePromise = chrome.runtime.sendMessage(
           {
             action: "download",
             downloader: effective,
             auto_fallback: ready.isAuto ? 1 : 0,
-            url: inputs.url,
+            url: downloadUrl,
+            fallback_url: fallbackUrl,
             format_value: effective === "ytdlp" ? Reel.getInputValue(inputs.resSelect, "best") : "best",
             save_dir: Reel.getInputValue(inputs.saveSelect, "Downloads"),
             source_platform: Reel.platform,

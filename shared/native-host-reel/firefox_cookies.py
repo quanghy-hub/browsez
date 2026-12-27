@@ -4,6 +4,7 @@ import re
 import shutil
 import sqlite3
 import tempfile
+import urllib.parse
 
 _CONTROL_RE = re.compile(r"[\r\n\t\x00]")
 
@@ -71,6 +72,16 @@ def read_cookie_lines():
     dbs = find_firefox_cookie_dbs()
     if not dbs:
         return None
+    # Prefer the default release profile only: merging across all
+    # profiles let a dev-edition profile (listed first) win duplicate
+    # cookies over the profile the user actually browses with. Fall
+    # back to all profiles (dev demoted last) only when no
+    # default-release profile exists.
+    release_dbs = [p for p in dbs if "default-release" in p]
+    if release_dbs:
+        dbs = release_dbs
+    else:
+        dbs = [p for p in dbs if "dev-edition" not in p] + [p for p in dbs if "dev-edition" in p]
 
     fd, temp_db_path = tempfile.mkstemp(suffix=".sqlite", dir=CACHE_DIR)
     os.close(fd)
@@ -87,6 +98,7 @@ def read_cookie_lines():
                 profile_rows = []
             finally:
                 remove_sqlite_copy(temp_db_path)
+            # First profile wins on duplicates (release profile above).
             for row in profile_rows or []:
                 key = (row[0], row[1], row[3])
                 if key in seen:
@@ -110,20 +122,40 @@ def read_cookie_lines():
 
 
 def _read_cookie_rows(db_path, temp_db_path):
-    """Copies a live cookies.sqlite (plus its WAL, so recent logins are seen)
-    to a private temp path and reads it there; Firefox keeps the original locked."""
-    shutil.copyfile(db_path, temp_db_path)
-    os.chmod(temp_db_path, 0o600)
-    # Best-effort WAL/SHM sidecars so the snapshot is consistent with a
-    # live Firefox (recent logins may exist only in the WAL).
-    for suffix in ("-wal", "-shm"):
-        sidecar = f"{db_path}{suffix}"
-        if os.path.exists(sidecar):
+    """Reads a live cookies.sqlite via the SQLite backup API.
+
+    Sequentially copyfile-ing DB then WAL then SHM is not a snapshot:
+    Firefox can write between copies, yielding a torn mix. The backup
+    API gives a transactionally consistent copy (WAL included) of the
+    live, locked original. Falls back to copying all three files as
+    one step before opening if the read-only backup is refused.
+    """
+    remove_sqlite_copy(temp_db_path)
+    try:
+        uri = "file:" + urllib.parse.quote(os.path.abspath(db_path)) + "?mode=ro"
+        src = sqlite3.connect(uri, uri=True)
+        try:
+            dst = sqlite3.connect(temp_db_path)
             try:
-                shutil.copyfile(sidecar, f"{temp_db_path}{suffix}")
-                os.chmod(f"{temp_db_path}{suffix}", 0o600)
-            except OSError:
-                continue
+                src.backup(dst)
+            finally:
+                dst.close()
+        finally:
+            src.close()
+        os.chmod(temp_db_path, 0o600)
+    except Exception:
+        remove_sqlite_copy(temp_db_path)
+        shutil.copyfile(db_path, temp_db_path)
+        os.chmod(temp_db_path, 0o600)
+        # One snapshot step: all sidecars copied before the copy is opened.
+        for suffix in ("-wal", "-shm"):
+            sidecar = f"{db_path}{suffix}"
+            if os.path.exists(sidecar):
+                try:
+                    shutil.copyfile(sidecar, f"{temp_db_path}{suffix}")
+                    os.chmod(f"{temp_db_path}{suffix}", 0o600)
+                except OSError:
+                    continue
     conn = sqlite3.connect(temp_db_path)
     try:
         return conn.execute("SELECT host, path, isSecure, name, value, expiry FROM moz_cookies").fetchall()

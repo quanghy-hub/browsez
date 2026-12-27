@@ -117,13 +117,14 @@ export function createSettingsController({
   let cleanupResetTimer = null;
   const cleanupOriginalTitle = cleanupFaviconsBtn.title;
   cleanupFaviconsBtn.addEventListener('click', async () => {
+    let cleared = false;
     try {
-      await clearFaviconCache();
+      cleared = (await clearFaviconCache()) !== false;
     } catch (err) {
       console.warn('Failed to clear favicon cache.', err);
     }
     render();
-    cleanupFaviconsBtn.title = 'Favicon cache cleared';
+    cleanupFaviconsBtn.title = cleared ? 'Favicon cache cleared' : 'Could not clear favicon cache';
     clearTimeout(cleanupResetTimer);
     cleanupResetTimer = setTimeout(() => {
       cleanupFaviconsBtn.title = cleanupOriginalTitle;

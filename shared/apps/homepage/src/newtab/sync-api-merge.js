@@ -7,20 +7,45 @@ function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
-function isSafeHttpUrl(value) {
-  // eslint-disable-next-line no-control-regex
-  if (typeof value !== 'string' || !value || /[\s\u0000-\u001F\u007F]/.test(value)) return false;
+// Choice: credentialed/whitespace URLs are kept, sanitized — credentials
+// stripped (never synced) and the URL re-encoded — rather than silently
+// dropped on export/merge while another device resurrects them. Only
+// non-http(s)/unparseable URLs are dropped, and callers below tombstone
+// those ids so the drop propagates consistently instead of looping.
+function sanitizeHttpUrl(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
   try {
-    const parsed = new URL(value);
-    return (
-      (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
-      !parsed.username &&
-      !parsed.password &&
-      Boolean(parsed.hostname)
-    );
+    const parsed = new URL(trimmed);
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
+      return null;
+    }
+    const hadCredentials = !!(parsed.username || parsed.password);
+    if (hadCredentials) {
+      parsed.username = '';
+      parsed.password = '';
+    }
+    // eslint-disable-next-line no-control-regex
+    const needsRewrite = hadCredentials || /[\s\u0000-\u001F\u007F]/.test(trimmed);
+    return needsRewrite ? parsed.href : trimmed;
   } catch {
-    return false;
+    return null;
   }
+}
+
+function droppedLinkTombstones(lists, validIds, now, cap) {
+  const out = {};
+  lists.forEach((list) => {
+    (Array.isArray(list) ? list : []).forEach((link) => {
+      if (!isPlainObject(link) || typeof link._id !== 'string' || !link._id) return;
+      if (validIds.has(link._id)) return;
+      if (sanitizeHttpUrl(link.url) !== null) return;
+      const ts = Number.isFinite(link.updatedAt) ? Math.max(now, link.updatedAt) : now;
+      out[link._id] = Math.min(ts, cap);
+    });
+  });
+  return out;
 }
 
 function clampTimestamp(value, cap) {
@@ -66,7 +91,9 @@ function sanitizeMergeLinks(links) {
   const fallbackCounts = new Map();
   const out = [];
   list.forEach((link) => {
-    if (!isPlainObject(link) || !isSafeHttpUrl(link.url)) return;
+    const safeUrl = isPlainObject(link) ? sanitizeHttpUrl(link.url) : null;
+    if (!isPlainObject(link) || safeUrl === null) return;
+    if (safeUrl !== link.url) link = { ...link, url: safeUrl };
     if (typeof link._id === 'string' && link._id) {
       out.push(link);
       return;
@@ -122,11 +149,13 @@ export function buildExportData(state, baseRevision = null) {
     profileId: safeState.profileId,
     baseRevision,
     // Omit derived faviconUrl (browser-specific); each client rebuilds it from faviconSource.
-    // Drop non-http(s), credentialed, or malformed URLs instead of exporting them.
+    // Credentialed/whitespace URLs are exported sanitized (see
+    // sanitizeHttpUrl); only non-http(s)/malformed URLs are dropped, and
+    // those ids are tombstoned below so the drop propagates everywhere.
     links: (Array.isArray(safeState.links) ? safeState.links : [])
-      .filter((link) => isPlainObject(link) && isSafeHttpUrl(link.url))
+      .filter((link) => isPlainObject(link) && sanitizeHttpUrl(link.url) !== null)
       .map((link) => {
-        const rest = { ...link };
+        const rest = { ...link, url: sanitizeHttpUrl(link.url) };
         delete rest.faviconUrl;
         return rest;
       }),
@@ -139,7 +168,20 @@ export function buildExportData(state, baseRevision = null) {
       selected: groups.selected,
       settings: isPlainObject(safeState.settings) ? safeState.settings : {}
     },
-    deletedMap: safeMap(safeState.deletedMap),
+    deletedMap: (() => {
+      const validIds = new Set(
+        (Array.isArray(safeState.links) ? safeState.links : [])
+          .filter(
+            (l) => isPlainObject(l) && sanitizeHttpUrl(l.url) !== null && typeof l._id === 'string'
+          )
+          .map((l) => l._id)
+      );
+      const now = Date.now();
+      return {
+        ...safeMap(safeState.deletedMap),
+        ...droppedLinkTombstones([safeState.links], validIds, now, now + MAX_CLOCK_SKEW_MS)
+      };
+    })(),
     deletedGroupsMap: safeMap(safeState.deletedGroupsMap),
     groupsCreatedMap: safeMap(safeState.groupsCreatedMap)
   };
@@ -172,6 +214,18 @@ export function mergeLocalAddsIntoRemote(remote, localState) {
     mergeDeletedMaps(remote?.groupsCreatedMap, localState?.groupsCreatedMap),
     cap
   );
+  // Links dropped for unusable URLs (non-http(s)/malformed) get tombstones
+  // here so the drop wins on every device instead of resurrecting from a
+  // stale copy; ids still present as valid links are never tombstoned.
+  {
+    const validIds = new Set(
+      [...remoteLinks, ...localLinks].map((l) => l._id).filter((id) => typeof id === 'string' && id)
+    );
+    Object.assign(
+      deletedMap,
+      droppedLinkTombstones([remote?.links, localState?.links], validIds, now, cap)
+    );
+  }
 
   const isDeleted = (link) => {
     const ts = deletedMap[link?._id];
@@ -304,18 +358,32 @@ export function mergeLocalAddsIntoRemote(remote, localState) {
   const remoteSettingsAt = settingsUpdatedAt(remote);
   const remoteSettingsWin =
     remoteSettingsAt !== null && (localSettingsAt === null || remoteSettingsAt > localSettingsAt);
+  // Retained defensively for payloads that do carry a settings clock, but
+  // remote refs are validated and cloned before assignment — never assign
+  // untrusted remote objects (or arrays masquerading as settings) by ref.
   if (remoteSettingsWin && isPlainObject(remote)) {
-    if ('settings' in remote) result.settings = remote.settings;
-    if (isPlainObject(remote.profiles)) result.profiles = remote.profiles;
-    if (remote.settingsUpdatedAt !== undefined) {
+    if (isPlainObject(remote.settings)) result.settings = { ...remote.settings };
+    if (isPlainObject(remote.profiles)) {
+      const clonedProfiles = {};
+      Object.entries(remote.profiles).forEach(([id, profile]) => {
+        if (!id || id === '__proto__' || id === 'constructor' || id === 'prototype') return;
+        if (isPlainObject(profile)) clonedProfiles[id] = { ...profile };
+      });
+      result.profiles = clonedProfiles;
+    }
+    if (Number.isFinite(remote.settingsUpdatedAt)) {
       result.settingsUpdatedAt = remote.settingsUpdatedAt;
     }
-    if (remote.profileUpdatedAt !== undefined) {
+    if (Number.isFinite(remote.profileUpdatedAt)) {
       result.profileUpdatedAt = remote.profileUpdatedAt;
     }
     if (isPlainObject(remote.groups)) {
-      if ('pinned' in remote.groups) result.groups.pinned = remote.groups.pinned;
-      if ('selected' in remote.groups) result.groups.selected = remote.groups.selected;
+      if (Array.isArray(remote.groups.pinned)) {
+        result.groups.pinned = remote.groups.pinned.filter((g) => typeof g === 'string');
+      }
+      if (typeof remote.groups.selected === 'string') {
+        result.groups.selected = remote.groups.selected;
+      }
     }
   }
 
@@ -344,13 +412,28 @@ export function buildRestoredState(snapshot, { local = {}, cloud = {}, now = Dat
         isPlainObject(link) &&
         ((typeof link._id === 'string' && link._id) ||
           (typeof link._id === 'number' && Number.isFinite(link._id))) &&
-        isSafeHttpUrl(link.url)
+        sanitizeHttpUrl(link.url) !== null
     )
-    .map((link) => ({ ...link, updatedAt: effectiveNow, orderUpdatedAt: effectiveNow }));
+    .map((link) => ({
+      ...link,
+      url: sanitizeHttpUrl(link.url),
+      updatedAt: effectiveNow,
+      orderUpdatedAt: effectiveNow
+    }));
   const keptIds = new Set(links.map((link) => link._id));
 
-  const deletedMap = mergeDeletedMaps(source.deletedMap, safeLocal.deletedMap, safeCloud.deletedMap);
+  const deletedMap = mergeDeletedMaps(
+    source.deletedMap,
+    safeLocal.deletedMap,
+    safeCloud.deletedMap
+  );
   keptIds.forEach((id) => delete deletedMap[id]);
+  // Snapshot links dropped as unusable are tombstoned too (not just local/
+  // cloud links absent below), so they cannot resurrect from a stale copy.
+  (Array.isArray(source.links) ? source.links : []).forEach((link) => {
+    if (!link?._id || keptIds.has(link._id)) return;
+    if (sanitizeHttpUrl(link.url) === null) deletedMap[link._id] = effectiveNow;
+  });
   [safeLocal.links, safeCloud.links].forEach((list) => {
     (Array.isArray(list) ? list : []).forEach((link) => {
       if (link?._id && !keptIds.has(link._id)) deletedMap[link._id] = effectiveNow;

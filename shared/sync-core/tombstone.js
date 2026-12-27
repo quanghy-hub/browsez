@@ -16,15 +16,22 @@ function isSafeKey(key) {
   return typeof key === 'string' && key.length > 0 && !UNSAFE_KEYS.has(key);
 }
 
+export const MAX_CLOCK_SKEW_MS = 24 * 60 * 60 * 1000;
+
 export function mergeDeletedMaps(...maps) {
-  const pruneBefore = Date.now() - DELETED_MAP_TTL_MS;
+  const now = Date.now();
+  const pruneBefore = now - DELETED_MAP_TTL_MS;
+  // Clamp here (not only at load/cloud normalization) so every direct merge
+  // path persists sane stamps: a far-future tombstone would otherwise win
+  // every merge on every device for years.
+  const cap = now + MAX_CLOCK_SKEW_MS;
   const out = {};
   maps.forEach((map) => {
     if (!map || typeof map !== 'object' || Array.isArray(map)) return;
     Object.entries(map).forEach(([id, ts]) => {
       if (isSafeKey(id) && Number.isSafeInteger(ts) && ts > pruneBefore) {
         const prev = Object.hasOwn(out, id) ? out[id] : 0;
-        out[id] = Math.max(prev, ts);
+        out[id] = Math.min(Math.max(prev, ts), cap);
       }
     });
   });

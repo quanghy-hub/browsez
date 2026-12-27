@@ -116,7 +116,9 @@ function parseWebUrl(value) {
   try {
     const parsed = new URL(raw);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
-    if (!parsed.hostname || !parsed.hostname.includes(".")) return null;
+    // Accept single-label hosts (localhost / LAN names like "nas")
+    // where the URL is otherwise valid; only an empty host is invalid.
+    if (!parsed.hostname) return null;
     return parsed;
   } catch {
     return null;

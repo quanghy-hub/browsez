@@ -291,7 +291,8 @@ test('curated Google Drive/Keep/Docs/GitHub SVGs beat blurry cached entries once
   });
 
   const cache = {
-    'https://drive.google.com/drive': {
+    // Cache key is origin + full normalized path (audit fix), not origin + first segment.
+    'https://drive.google.com/drive/u/0/shared-with-me': {
       dataUrl: 'data:image/png;base64,b2xkMjB4MjA=',
       sourceUrl: 'https://www.google.com/s2/favicons?domain=drive.google.com&sz=128',
       faviconSource: FAVICON_SOURCES.google,
@@ -325,8 +326,8 @@ test('curated Google Drive/Keep/Docs/GitHub SVGs beat blurry cached entries once
 
   // Even when a stale Worker v2 is configured, curated 2026 SVG is fetched directly.
   assert.equal(fetched[0], driveSvg);
-  assert.equal(cache['https://drive.google.com/drive'].sourceUrl, driveSvg);
-  assert.equal(cache['https://drive.google.com/drive'].edgeVersion, 4);
+  assert.equal(cache['https://drive.google.com/drive/u/0/shared-with-me'].sourceUrl, driveSvg);
+  assert.equal(cache['https://drive.google.com/drive/u/0/shared-with-me'].edgeVersion, 4);
   assert.equal(img.loading, 'eager');
   assert.equal(img.decoding, 'sync');
 });
@@ -385,7 +386,7 @@ test('legacy chrome-source Google Drive never flashes _favicon/, persists v3 SVG
   for (let i = 0; i < 20; i += 1) await Promise.resolve();
 
   assert.equal(img.src, 'data:image/svg+xml;base64,ZHJpdmUyMDI2');
-  assert.equal(cache['https://drive.google.com/drive'].edgeVersion, 4);
+  assert.equal(cache['https://drive.google.com/drive/u/0/shared-with-me'].edgeVersion, 4);
   assert.equal(persisted, 1);
 
   // Next new tab: renders cached 2026 SVG immediately on frame 0 with zero fetch.

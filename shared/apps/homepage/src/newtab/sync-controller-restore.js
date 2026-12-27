@@ -31,16 +31,39 @@ export function createRestoreOps(ctx) {
     return typeof ctx.isStaleSyncEpoch === 'function' ? ctx.isStaleSyncEpoch(cap) : false;
   }
 
-  function isTransient(err) {
-    return typeof ctx.isTransientSyncError === 'function' ? ctx.isTransientSyncError(err) : false;
+  function isStorageReadFailed() {
+    try {
+      if (getState()?.storageReadFailed) return true;
+    } catch {
+      /* ignore */
+    }
+    if (state.storageReadFailed) return true;
+    try {
+      if (typeof ctx.isStorageReadFailed === 'function' && ctx.isStorageReadFailed()) return true;
+    } catch {
+      /* ignore */
+    }
+    return false;
   }
 
   // Restore replaces local state with the backup (no merge), so deleting a
   // link after the backup and restoring brings it back, and links/groups added
   // since the backup go away — locally, in the cloud and on other devices.
-  async function restoreFromBackup(slot, prefetchedSnapshot = null) {
+  async function restoreFromBackup(slot, prefetchedSnapshot = null, baselinePendingEpoch = null) {
     if (state.isRestoring || state.isBackupRestoring || state.disposed) return;
+    if (isStorageReadFailed()) {
+      setSyncStatus(
+        '✗ Restore blocked: local storage read failed — reload the tab before restoring.',
+        'err'
+      );
+      return;
+    }
     const opEpoch = captureEpoch();
+    // Edits after this baseline (fetch/arm start) must survive: track from
+    // when the snapshot fetch began, not just from the confirm click.
+    const fetchBaseline = Number.isSafeInteger(baselinePendingEpoch)
+      ? baselinePendingEpoch
+      : opEpoch.pendingEpoch;
     // A failing in-flight push must surface before we destructively replace
     // local state — never swallow it and restore on top of a lost push.
     if (state.activePushPromise) {
@@ -53,7 +76,7 @@ export function createRestoreOps(ctx) {
             '). Local data was kept.',
           'err'
         );
-        if (isTransient(err)) ctx.scheduleRetry?.();
+        ctx.scheduleRetry?.();
         return;
       }
     }
@@ -74,6 +97,22 @@ export function createRestoreOps(ctx) {
         setSyncStatus('✗ Restore cancelled: sync settings/profile changed.', 'err');
         return;
       }
+      if (saveData({ skipAutoSync: true }) === false) {
+        setSyncStatus(
+          '✗ Restore blocked: local storage read failed — reload the tab before restoring.',
+          'err'
+        );
+        return;
+      }
+      if (state.pendingEpoch !== fetchBaseline) {
+        // Edits landed while the backup was fetched: applying the restore
+        // would tombstone them. Abort and keep the edits instead.
+        setSyncStatus(
+          '✗ Restore cancelled: edits made while loading the backup were kept. Try restore again to replace them.',
+          'err'
+        );
+        return;
+      }
 
       clearTimeout(state.autoSyncTimer);
       state.autoSyncTimer = null;
@@ -86,6 +125,7 @@ export function createRestoreOps(ctx) {
       refreshSettingsControls();
 
       const pushedEpoch = state.pendingEpoch;
+      let restoreSaveBlocked = false;
       let pushRun;
       pushRun = (async () => {
         const updated = await pushCloudflareState(
@@ -103,7 +143,11 @@ export function createRestoreOps(ctx) {
             state.hasPendingLocalChanges = false;
             saveSyncPending(false);
           }
-          saveData({ skipAutoSync: true });
+          if (saveData({ skipAutoSync: true }) === false) {
+            restoreSaveBlocked = true;
+            state.hasPendingLocalChanges = true;
+            saveSyncPending(true);
+          }
           render();
           refreshSettingsControls();
         }
@@ -118,7 +162,10 @@ export function createRestoreOps(ctx) {
       } catch (err) {
         state.hasPendingLocalChanges = true;
         saveSyncPending(true);
-        if (isTransient(err)) ctx.scheduleRetry?.();
+        // Non-transient too (500/401/409-as-error): the message promises a
+        // retry, so schedule the same backoff path instead of stranding it
+        // until the next edit. 401 retries harmlessly until config is fixed.
+        ctx.scheduleRetry?.();
         setSyncStatus(
           `✗ Backup ${label} restored locally but pushing it failed (${err?.message ?? String(err)}). ` +
             'It will retry syncing; do not edit until it succeeds.',
@@ -130,6 +177,17 @@ export function createRestoreOps(ctx) {
       }
 
       if (epochStale(opEpoch) || state.disposed) return;
+
+      if (!updated || restoreSaveBlocked) {
+        state.hasPendingLocalChanges = true;
+        saveSyncPending(true);
+        ctx.scheduleRetry?.();
+        setSyncStatus(
+          `✗ Backup ${label} restored locally but could not be saved/pushed completely. It will retry syncing; do not edit until it succeeds.`,
+          'err'
+        );
+        return;
+      }
 
       if (updated?.syncConflict) {
         ctx.scheduleAutoSync?.(CONFLICT_RETRY_MS);
@@ -166,9 +224,9 @@ export function createRestoreOps(ctx) {
   // First click: fetch the backup and say what it holds. Second click (same slot, in time): restore it.
   async function onRestoreClick(slot, button) {
     if (state.armedRestore?.slot === slot) {
-      const { snapshot } = state.armedRestore;
+      const { snapshot, pendingEpoch: baselinePendingEpoch } = state.armedRestore;
       disarmRestore();
-      await restoreFromBackup(slot, snapshot);
+      await restoreFromBackup(slot, snapshot, baselinePendingEpoch);
       return;
     }
     disarmRestore();
@@ -181,6 +239,7 @@ export function createRestoreOps(ctx) {
     state.armedRestore = {
       slot,
       snapshot,
+      pendingEpoch: state.pendingEpoch,
       button,
       label: button.textContent,
       timer: setTimeout(disarmRestore, RESTORE_CONFIRM_MS)

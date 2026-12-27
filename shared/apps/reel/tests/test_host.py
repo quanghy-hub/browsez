@@ -314,8 +314,16 @@ class PrivateStateTests(unittest.TestCase):
     def test_requests_only_get_cookies_their_tool_reads(self):
         urls = yt_dlp_host.cookie_urls
         page = {"page_url": "https://www.facebook.com/watch"}
-        self.assertEqual(urls(page, "download", "gopeed", "https://cdn.example/v.mp4", ""), [])
-        self.assertEqual(urls(page, "download", "n-m3u8dl-re", "https://cdn.example/m.m3u8", ""), [])
+        # Cookie-less primaries still export cookies when an auto-fallback candidate reads them,
+        # so a fallback attempt does not silently lose the session (audit fix).
+        self.assertEqual(
+            urls(page, "download", "gopeed", "https://cdn.example/v.mp4", ""),
+            ["https://cdn.example/v.mp4", "https://www.facebook.com/watch"],
+        )
+        self.assertEqual(
+            urls(page, "download", "n-m3u8dl-re", "https://cdn.example/m.m3u8", ""),
+            ["https://cdn.example/m.m3u8", "https://www.facebook.com/watch"],
+        )
         self.assertEqual(
             urls({"page_url": "https://gofile.io/d/abc"}, "download", "cyberdrop-dl", "https://gofile.io/d/abc", ""),
             ["https://gofile.io/d/abc", "https://gofile.io/d/abc"],
@@ -652,15 +660,20 @@ class DownloadRequestTests(unittest.TestCase):
 
 class VideoInfoTests(unittest.TestCase):
     def test_metadata_request_has_timeout_and_single_entry(self):
-        fake = mock.Mock(stdout='{"title": "first"}\n{"title": "second"}\n')
+        # run_ytdlp_info now streams through a bounded Popen capture (audit fix):
+        # mock Popen with pipe-like streams instead of subprocess.run.
+        fake_proc = mock.Mock()
+        fake_proc.stdout = io.BytesIO(b'{"title": "first"}\n{"title": "second"}\n')
+        fake_proc.stderr = io.BytesIO(b"")
+        fake_proc.wait.return_value = 0
         with mock.patch.object(video_info, "resolve_executable", return_value="/opt/homebrew/bin/yt-dlp"), \
-                mock.patch.object(video_info.subprocess, "run", return_value=fake) as run:
+                mock.patch.object(video_info.subprocess, "Popen", return_value=fake_proc) as popen:
             info = video_info.run_ytdlp_info("https://example.com/playlist")
         self.assertEqual(info["title"], "first")
-        cmd = run.call_args[0][0]
+        cmd = popen.call_args[0][0]
         self.assertIn("--playlist-items", cmd)
         self.assertEqual(cmd[-2:], ["--", "https://example.com/playlist"])
-        self.assertEqual(run.call_args[1]["timeout"], video_info.YTDLP_INFO_TIMEOUT_SECONDS)
+        self.assertEqual(fake_proc.wait.call_args[1]["timeout"], video_info.YTDLP_INFO_TIMEOUT_SECONDS)
 
     def test_timeout_returns_error(self):
         with mock.patch.object(video_info, "run_ytdlp_info",

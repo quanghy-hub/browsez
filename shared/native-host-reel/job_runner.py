@@ -24,6 +24,7 @@ from job_manager import (
     remove_quietly,
     validate_job_id,
     write_job_state,
+    write_job_state_if_current,
 )
 from runtime import native_env
 
@@ -69,10 +70,17 @@ def _run_is_current(job_id, run_id):
 
 
 def _save_state(job_id, state):
-    if not _run_is_current(job_id, state.get("run_id", "")):
-        return False
-    write_job_state(job_id, state)
-    return True
+    # Atomic in job_manager: run_id re-verified and manager-owned
+    # stop/pause fields merged under the job lock, in the same critical
+    # section as the replace, so a stale runner cannot clobber a new run
+    # or a stop_job write in the check-then-write window.
+    try:
+        return bool(write_job_state_if_current(job_id, state))
+    except Exception:
+        if not _run_is_current(job_id, state.get("run_id", "")):
+            return False
+        write_job_state(job_id, state)
+        return True
 
 
 def strip_ansi(text):
@@ -130,16 +138,19 @@ def should_fallback(engine, returncode, tail_text, remaining_count, stop_request
 def _kill_child_group(pid, sig=signal.SIGTERM):
     if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 1:
         return
+    # Children are started with start_new_session=True, so pid is the
+    # process-group id. killpg(pid) must be tried even after the leader
+    # exits and is reaped (getpgid(leader) then fails): the pgid lives
+    # as long as any grandchild (e.g. ffmpeg) remains in the group.
     try:
-        if os.getpgid(pid) == pid:
-            os.killpg(pid, sig)
-        else:
-            os.kill(pid, sig)
+        os.killpg(pid, sig)
+        return
     except (ProcessLookupError, PermissionError, OSError):
-        try:
-            os.kill(pid, sig)
-        except (ProcessLookupError, PermissionError, OSError):
-            pass
+        pass
+    try:
+        os.kill(pid, sig)
+    except (ProcessLookupError, PermissionError, OSError):
+        pass
 
 
 def _handle_sigterm(_signum, _frame):
@@ -215,6 +226,12 @@ def _run_attempt(job_id, state, candidate, save_dir, log_file):
     _save_state(job_id, state)
 
     tail_chunks = []
+    # Cyberdrop silent-failure markers are tracked across the whole run
+    # in a rolling window (markers may be >4KB back or split across
+    # reads); the retained tail alone is not sufficient evidence.
+    cdl_scan = ""
+    cdl_zero_seen = False
+    cdl_error_seen = False
     pending = ""
     last_flush = time.time()
     fd = proc.stdout.fileno()
@@ -249,8 +266,11 @@ def _run_attempt(job_id, state, candidate, save_dir, log_file):
             decoded = strip_ansi(chunk.decode("utf-8", errors="replace")).replace("\r", "\n")
             _append_log(log_file, decoded)
             tail_chunks.append(decoded)
-            if sum(len(item) for item in tail_chunks) > 8192:
-                tail_chunks = tail_chunks[-4:]
+            if sum(len(item) for item in tail_chunks) > 65536:
+                tail_chunks = tail_chunks[-8:]
+            cdl_scan = (cdl_scan + decoded)[-8192:]
+            cdl_zero_seen = cdl_zero_seen or bool(CDL_ZERO_DL_RE.search(cdl_scan))
+            cdl_error_seen = cdl_error_seen or bool(CDL_ERROR_RE.search(cdl_scan))
 
             pending += decoded
             lines = pending.split("\n")
@@ -301,13 +321,86 @@ def _run_attempt(job_id, state, candidate, save_dir, log_file):
             state["speed"] = parsed["speed"]
             state["eta"] = parsed["eta"]
 
-    returncode = proc.wait()
+    # Child exited (or closed the pipe): sweep the process group so a
+    # grandchild still holding the pipe/writing (e.g. ffmpeg) cannot
+    # outlive the job, then reap with a bound instead of hanging.
+    try:
+        returncode = proc.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        _kill_child_group(proc.pid, signal.SIGKILL)
+        returncode = proc.wait()
+    _kill_child_group(proc.pid, signal.SIGTERM)
+    time.sleep(0.05)
+    _kill_child_group(proc.pid, signal.SIGKILL)
     _STATE["child_pid"] = None
     state["child_pid"] = None
-    return returncode, "".join(tail_chunks)[-4096:]
+    tail_text = "".join(tail_chunks)[-65536:]
+    if cdl_zero_seen and cdl_error_seen:
+        # Represent markers seen earlier in the run (outside the tail)
+        # so did_cyberdrop_fail_silently() sees the full-run evidence.
+        tail_text += "\nDownloaded: 0 files\nFailed: 1 files\n"
+    return returncode, tail_text
+
+
+_RUNNER_LOCK_FD = None
+
+
+def _acquire_runner_lock(job_id, timeout=5.0):
+    """One live runner per job, held for the whole run.
+
+    Closes the pid==None window (state predates Popen) that a
+    pid-based wait cannot see: a second runner spawned in that window
+    blocks briefly, then either proceeds after a superseded runner
+    exits (releasing the lock) or gives up if the holder is a genuine
+    concurrent run of the same job.
+    """
+    global _RUNNER_LOCK_FD
+    try:
+        import fcntl
+    except ImportError:
+        return True
+    _, spec_path, _ = job_paths(job_id)
+    lock_path = os.path.join(os.path.dirname(spec_path), f"{job_id}.runner.lock")
+    try:
+        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    except OSError:
+        return True  # best-effort: never block a job on lock setup
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            _RUNNER_LOCK_FD = fd
+            return True
+        except OSError:
+            if time.monotonic() >= deadline:
+                os.close(fd)
+                return False
+            time.sleep(0.05)
+
+
+def _release_runner_lock():
+    global _RUNNER_LOCK_FD
+    if _RUNNER_LOCK_FD is not None:
+        try:
+            os.close(_RUNNER_LOCK_FD)
+        except OSError:
+            pass
+        _RUNNER_LOCK_FD = None
 
 
 def run_job(job_id, expected_run_id=""):
+    safe_id = validate_job_id(job_id)
+    if not safe_id:
+        return 1
+    if not _acquire_runner_lock(safe_id):
+        return 1
+    try:
+        return _run_job_inner(safe_id, expected_run_id)
+    finally:
+        _release_runner_lock()
+
+
+def _run_job_inner(job_id, expected_run_id=""):
     safe_id = validate_job_id(job_id)
     if not safe_id:
         return 1

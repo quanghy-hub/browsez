@@ -17,7 +17,15 @@ export async function resolveRecentPage({ queryTabs = (info) => chrome.tabs.quer
 
     const candidates = tabs
       .map((tab, index) => ({ tab, index }))
-      .filter(({ tab }) => tab.id !== activeTab?.id && isHttpUrl(tab.url));
+      // Only exclude the active tab by index or by a real (non-null) id
+      // match: platforms omitting tab ids would otherwise compare
+      // undefined === undefined and treat every tab as the active one.
+      .filter(
+        ({ tab, index }) =>
+          index !== activeIndex &&
+          !(activeTab?.id != null && tab.id === activeTab.id) &&
+          isHttpUrl(tab.url)
+      );
     if (candidates.length === 0) return null;
 
     // Some platforms omit lastAccessed entirely; treat a missing/invalid

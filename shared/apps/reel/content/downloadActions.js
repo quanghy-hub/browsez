@@ -268,6 +268,15 @@ Reel.requestDownloadFormats = function (
   }
 };
 
+Reel.isStaleActionToken = function (button, token) {
+  return (
+    token != null &&
+    button != null &&
+    button.__reelOpToken != null &&
+    button.__reelOpToken !== token
+  );
+};
+
 Reel.handleFormatResponse = function (
   targetUrl,
   fallbackUrl,
@@ -276,6 +285,10 @@ Reel.handleFormatResponse = function (
   snapshot,
   token,
 ) {
+  // Operation-token guard (popup loadRequestId pattern): a newer download
+  // click bumped the button token, so this stale formats response must
+  // neither render a modal nor disturb the current button state.
+  if (Reel.isStaleActionToken(Reel.downloadBtn, token)) return;
   snapshot = snapshot || { ...Reel.snapshotActiveVideo(), url: targetUrl };
   if (
     chrome.runtime.lastError ||
@@ -330,6 +343,7 @@ Reel.handleFormatError = function (
   snapshot,
   token,
 ) {
+  if (Reel.isStaleActionToken(Reel.downloadBtn, token)) return;
   snapshot = snapshot || { ...Reel.snapshotActiveVideo(), url: targetUrl };
   if (isConnectionError) {
     Reel.showActionButtonError(Reel.downloadBtn, Reel.svgIcon);

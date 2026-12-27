@@ -12,7 +12,10 @@ export async function getPopupPageContext(url) {
   const pageTitle = activeTab?.title || "";
   const samePage = pageUrl && samePageUrl(pageUrl, url);
   if (!samePage) {
-    return { pageUrl: url, pageTitle: "", fallbackUrl: "" };
+    // Pasted/other-tab URL: no tab media context is known for this URL.
+    // samePage:false lets callers treat hasVideoStream as unknown (null)
+    // instead of falsely "no video stream" (fallbackUrl "").
+    return { pageUrl: url, pageTitle: "", fallbackUrl: "", samePage: false };
   }
 
   const mediaResponse = await sendToBackground({
@@ -27,6 +30,7 @@ export async function getPopupPageContext(url) {
     pageUrl,
     pageTitle,
     fallbackUrl: candidate?.url || "",
+    samePage: true,
   };
 }
 

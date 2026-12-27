@@ -110,7 +110,12 @@ async function resolveEffectiveToolAsync() {
   let hasVideoStream = null;
   if (isAmbiguousSocialUrl(source)) {
     const context = await getPopupPageContext(normalizePlayableUrl(source));
-    hasVideoStream = Boolean(context.fallbackUrl);
+    // Only a same-tab page gives a trustworthy stream verdict. A pasted
+    // social URL from another tab has fallbackUrl "" merely because the
+    // tab context does not apply — that is unknown (null), not "no video",
+    // and must not misroute a video post to gallery-dl.
+    hasVideoStream =
+      context.samePage === false ? null : Boolean(context.fallbackUrl);
   }
   const headers =
     hasVideoStream === null ? await probeHeadersIfNeeded(source) : null;

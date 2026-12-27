@@ -83,8 +83,15 @@ export async function checkRateLimit(key, env, { max = RATE_LIMIT_MAX_REQUESTS, 
 }
 
 // Cloudflare sets CF-Connecting-IP itself; X-Forwarded-For is client-controlled.
+// When it is absent (non-CF edge, tests, some proxies) fall back to other
+// per-request identity Cloudflare provides — the CF-Ray header / cf.rayId —
+// instead of collapsing every client into one shared 'unknown' bucket.
 export function getClientIp(request) {
-  return request.headers.get('CF-Connecting-IP') || 'unknown';
+  const ip = request?.headers?.get?.('CF-Connecting-IP');
+  if (ip) return ip;
+  const ray = request?.headers?.get?.('CF-Ray') || request?.cf?.rayId || request?.cf?.ray;
+  if (ray) return `cf-ray:${ray}`;
+  return 'unknown';
 }
 
 export function jsonResponse(body, status = 200) {

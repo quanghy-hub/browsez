@@ -10,7 +10,6 @@ import { deepClone } from '../shared/utils/clone.js';
 import {
   getDefaultFaviconUrl,
   getFaviconUrl,
-  isHttpUrl,
   normalizeFaviconSource
 } from '../shared/utils/link-utils.js';
 import {
@@ -83,8 +82,7 @@ function stringList(value, { fallback = [], allowed = null } = {}) {
  * and `orderUpdatedAt` is a sane clock value.
  */
 export function normalizeGroups(value, fallback = DEFAULT_GROUPS) {
-  const source =
-    value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
   const fallbackSource =
     fallback && typeof fallback === 'object' && !Array.isArray(fallback) ? fallback : {};
   const base = Object.keys(source).length ? source : fallbackSource;
@@ -92,14 +90,15 @@ export function normalizeGroups(value, fallback = DEFAULT_GROUPS) {
     fallback: Array.isArray(fallbackSource.list) ? fallbackSource.list : DEFAULT_GROUPS.list
   });
   const pinnedSource =
-    typeof base.pinned === 'string' ? [base.pinned] : base.pinned ?? fallbackSource.pinned;
+    typeof base.pinned === 'string' ? [base.pinned] : (base.pinned ?? fallbackSource.pinned);
   const pinned = stringList(pinnedSource, { allowed: list.length ? list : [] });
   const selected =
     typeof base.selected === 'string' && list.includes(base.selected)
       ? base.selected
       : list.find((g) => !pinned.includes(g)) || list[0] || '';
   const rawOrder = Number(base.orderUpdatedAt);
-  const orderUpdatedAt = Number.isFinite(rawOrder) && rawOrder > 0 ? clampFutureTimestamp(rawOrder) : 0;
+  const orderUpdatedAt =
+    Number.isFinite(rawOrder) && rawOrder > 0 ? clampFutureTimestamp(rawOrder) : 0;
   return { list, pinned, selected: typeof selected === 'string' ? selected : '', orderUpdatedAt };
 }
 
@@ -123,9 +122,7 @@ export function mergeLinkLists(localLinks, otherLinks, deletedMap = {}) {
   const hasId = (link) => !!link?._id;
   // A link without an id cannot be matched across lists; keep the local one as it is
   // instead of dropping user data.
-  const idless = (Array.isArray(localLinks) ? localLinks : []).filter(
-    (link) => link && !link._id
-  );
+  const idless = (Array.isArray(localLinks) ? localLinks : []).filter((link) => link && !link._id);
   const merged = mergeLocalAddsIntoRemote(
     { links: (Array.isArray(otherLinks) ? otherLinks : []).filter(hasId), deletedMap },
     { links: (Array.isArray(localLinks) ? localLinks : []).filter(hasId), deletedMap }
@@ -134,14 +131,54 @@ export function mergeLinkLists(localLinks, otherLinks, deletedMap = {}) {
   return links;
 }
 
+// Credentialed/whitespace URLs are kept (losslessly apart from embedded
+// credentials, which are stripped so they never sync or persist) instead
+// of being silently dropped here while another device resurrects them.
+// Truly unparseable/non-http(s) URLs return null and are tombstoned by
+// callers (see droppedInvalidLinkIds) so the drop propagates consistently.
+export function sanitizeHttpUrl(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
+      return null;
+    }
+    const hadCredentials = !!(parsed.username || parsed.password);
+    if (hadCredentials) {
+      parsed.username = '';
+      parsed.password = '';
+    }
+    // eslint-disable-next-line no-control-regex
+    const needsRewrite = hadCredentials || /[\s\u0000-\u001F\u007F]/.test(trimmed);
+    return needsRewrite ? parsed.href : trimmed;
+  } catch {
+    return null;
+  }
+}
+
+export function droppedInvalidLinkIds(links, at = Date.now()) {
+  const out = {};
+  if (!Array.isArray(links)) return out;
+  links.forEach((link) => {
+    if (!link || typeof link !== 'object') return;
+    const id = link._id;
+    if (typeof id !== 'string' || !id || UNSAFE_MAP_KEYS.has(id)) return;
+    if (sanitizeHttpUrl(link.url) === null) out[id] = at;
+  });
+  return out;
+}
+
 export function normalizeLinks(links) {
   if (!Array.isArray(links)) return [];
   return links
-    .filter((link) => link && typeof link === 'object' && isHttpUrl(link.url))
+    .filter((link) => link && typeof link === 'object' && sanitizeHttpUrl(link.url) !== null)
     .map((link) => {
       const faviconSource = normalizeFaviconSource(link.faviconSource);
       const normalized = {
         ...link,
+        url: sanitizeHttpUrl(link.url),
         title: typeof link.title === 'string' ? link.title : '',
         parent: typeof link.parent === 'string' ? link.parent : '',
         faviconSource,
@@ -170,8 +207,7 @@ export function normalizeProfile(
   fallbackGroups = DEFAULT_GROUPS,
   fallbackSettings = DEFAULT_SETTINGS
 ) {
-  const source =
-    profile && typeof profile === 'object' && !Array.isArray(profile) ? profile : {};
+  const source = profile && typeof profile === 'object' && !Array.isArray(profile) ? profile : {};
   const groupList = stringList(
     Array.isArray(fallbackGroups?.list) ? fallbackGroups.list : DEFAULT_GROUPS.list,
     { fallback: DEFAULT_GROUPS.list }
@@ -222,8 +258,10 @@ function callStorageGet(storage, keys, onDone) {
     });
     if (maybePromise && typeof maybePromise.then === 'function') {
       maybePromise.then(
-        (result) => setTimeout(() => finish(result && typeof result === 'object' ? result : {}, ''), 0),
-        (err) => setTimeout(() => finish({}, err?.message || String(err || 'storage read failed')), 0)
+        (result) =>
+          setTimeout(() => finish(result && typeof result === 'object' ? result : {}, ''), 0),
+        (err) =>
+          setTimeout(() => finish({}, err?.message || String(err || 'storage read failed')), 0)
       );
     }
   } catch (err) {
@@ -281,7 +319,11 @@ export function loadAppData(state) {
           ? normalizeGroups(target.groups, DEFAULT_GROUPS)
           : deepClone(DEFAULT_GROUPS);
       target.settings = normalizeSettings(target.settings);
-      if (!target.profiles || typeof target.profiles !== 'object' || Array.isArray(target.profiles)) {
+      if (
+        !target.profiles ||
+        typeof target.profiles !== 'object' ||
+        Array.isArray(target.profiles)
+      ) {
         target.profiles = deepClone(DEFAULT_PROFILES);
       }
       if (isUnsafeMapKey(target.profileId)) target.profileId = DEFAULT_PROFILE_ID;
@@ -289,7 +331,8 @@ export function loadAppData(state) {
       target.deletedGroupsMap = normalizeDeletedMap(target.deletedGroupsMap);
       target.groupsCreatedMap = normalizeDeletedMap(target.groupsCreatedMap);
       target.selectedGroup =
-        typeof target.selectedGroup === 'string' && target.groups.list.includes(target.selectedGroup)
+        typeof target.selectedGroup === 'string' &&
+        target.groups.list.includes(target.selectedGroup)
           ? target.selectedGroup
           : target.groups.selected || '';
       resolve();
@@ -320,6 +363,9 @@ export function loadAppData(state) {
       const hasSavedData =
         Array.isArray(storedLinks) && (storedLinks.length > 0 || !!result[STORAGE_KEYS.groups]);
       if (hasSavedData) {
+        // Record tombstones for stored links dropped as unusable so the
+        // next save propagates the drop instead of resurrecting them.
+        Object.assign(target.deletedMap, droppedInvalidLinkIds(storedLinks));
         target.links = normalizeLinks(storedLinks);
         target.groups = normalizeGroups(result[STORAGE_KEYS.groups], DEFAULT_GROUPS);
       } else {
@@ -378,7 +424,9 @@ export function saveAppData(state, writerId = '') {
       ? state.profiles
       : {};
   const localGroups =
-    state.groups && typeof state.groups === 'object' && !Array.isArray(state.groups) ? state.groups : {};
+    state.groups && typeof state.groups === 'object' && !Array.isArray(state.groups)
+      ? state.groups
+      : {};
   // Captured once: the read and the write must go to the same storage area.
   const storage = globalThis.chrome?.storage?.local;
 
@@ -411,6 +459,13 @@ export function saveAppData(state, writerId = '') {
         const groupsCreatedMap = mergeDeletedMaps(
           state.groupsCreatedMap,
           stored[STORAGE_KEYS.groupsCreatedMap]
+        );
+        // Links dropped for unusable URLs get tombstones persisted with this
+        // write, so the drop propagates instead of resurrecting elsewhere.
+        Object.assign(
+          deletedMap,
+          droppedInvalidLinkIds(state.links),
+          droppedInvalidLinkIds(stored[STORAGE_KEYS.links])
         );
         const links = mergeLinkLists(state.links, stored[STORAGE_KEYS.links], deletedMap);
         // Preserve whichever group order has the newer orderUpdatedAt clock.
@@ -487,7 +542,11 @@ export function saveAppData(state, writerId = '') {
             [STORAGE_KEYS.links]: links,
             [STORAGE_KEYS.groups]: {
               list: groupList,
-              orderUpdatedAt
+              orderUpdatedAt,
+              // Persist selection/pinned explicitly (not only via profiles)
+              // so a pruned selectedGroup is never left stale in groups.
+              pinned: [...activeProfile.pinned],
+              selected: activeProfile.selected
             },
             [STORAGE_KEYS.settings]: activeProfile.settings,
             [STORAGE_KEYS.profiles]: profiles,

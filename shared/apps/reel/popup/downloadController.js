@@ -13,6 +13,10 @@ export function createDownloadController(deps) {
 
 async function startDownload(deps) {
   const downloadBtn = deps.dom?.downloadBtn;
+  // Disable synchronously, before any await (resolveEffectiveToolAsync can
+  // take seconds): a fast double-click must not start parallel jobs.
+  if (downloadBtn?.disabled) return;
+  if (downloadBtn) downloadBtn.disabled = true;
   try {
     const tool = await deps.resolveEffectiveToolAsync();
     const url = deps.getDownloadSource(tool);
@@ -37,7 +41,6 @@ async function startDownload(deps) {
       return;
     }
 
-    if (downloadBtn) downloadBtn.disabled = true;
     deps.setStatus("Checking CLI...");
     if (!(await deps.verifyTool(tool))) {
       return;

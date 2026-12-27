@@ -426,7 +426,11 @@ function buildRow(job) {
     for (const engine of SWITCHABLE_ENGINES) {
       const isCurrent = engine === job.engine;
       const toolInfo = availableTools?.[engine];
-      const missing = Boolean(availableTools && toolInfo && !toolInfo.available);
+      // Unknown/failed availability (null map or missing entry) must not
+      // enable engines that may be uninstalled — only a positively
+      // available tool is switchable.
+      const unknown = !availableTools || !toolInfo;
+      const missing = Boolean(toolInfo && !toolInfo.available);
       const isMagnet = /^magnet:/i.test(job.url || "");
       const magnetBlocked = isMagnet && engine !== "gopeed";
       const btn = el(
@@ -436,8 +440,9 @@ function buildRow(job) {
       );
       btn.type = "button";
       btn.dataset.engine = engine;
-      btn.disabled = missing || magnetBlocked;
-      if (missing) btn.title = `${engineLabel(engine)} chưa cài trên máy`;
+      btn.disabled = unknown || missing || magnetBlocked;
+      if (unknown) btn.title = "Chưa kiểm tra được tình trạng công cụ";
+      else if (missing) btn.title = `${engineLabel(engine)} chưa cài trên máy`;
       else if (magnetBlocked) btn.title = "Link magnet chỉ chạy bằng Gopeed";
       else if (isCurrent) btn.title = `Đang dùng ${engineLabel(engine)} (bấm để chạy lại không fallback)`;
       btn.addEventListener("click", async () => {

@@ -68,7 +68,7 @@ const TOOL_CONFIG = {
     sourceLabel: "Stream URL (.m3u8 / .mpd)",
     sourcePlaceholder: "https://cdn.example.com/master.m3u8",
     loadLabel: "Check CLI",
-    note: "Optional fast HLS/DASH stream downloader. Falls back to yt-dlp if not installed.",
+    note: "Optional fast HLS/DASH stream downloader. Requires N_m3u8DL-RE installed; use Auto or yt-dlp otherwise.",
     fileName: true,
     itemLimit: null,
     threads: { label: "Threads", defaultValue: 16, min: 1, max: 64 },

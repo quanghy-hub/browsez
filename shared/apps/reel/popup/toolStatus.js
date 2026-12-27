@@ -34,12 +34,11 @@ export async function refreshToolStatus(tool, note, setStatus, force = false) {
     return false;
   }
 
-  // N_m3u8DL-RE is optional and falls back to yt-dlp when missing.
+  // Explicit N_m3u8DL-RE sends downloader "n-m3u8dl-re" with
+  // auto_fallback:0, so a missing CLI must fail truthfully here instead
+  // of claiming a yt-dlp fallback that will never be sent (the host
+  // hard-fails "not installed"). Auto routing picks yt-dlp instead.
   const toolData = data?.tools?.[tool];
-  if (tool === "n-m3u8dl-re" && !toolData?.available && data?.tools?.ytdlp?.available) {
-    setStatus(["N_m3u8DL-RE not installed; using yt-dlp fallback.", note].filter(Boolean).join(" "));
-    return true;
-  }
 
   const toolMessage = formatToolStatus(tool);
   setStatus([toolMessage, note].filter(Boolean).join(" "));

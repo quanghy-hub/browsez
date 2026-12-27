@@ -12,6 +12,9 @@ export function bindEditModeActivation({
   let longPressTarget = null;
   let longPressConsumed = false;
   let consumedTarget = null;
+  let consumedAt = 0;
+  let consumedX = 0;
+  let consumedY = 0;
   const registrations = [];
 
   let lastTouchTime = 0;
@@ -78,6 +81,7 @@ export function bindEditModeActivation({
     clearConsumedTimer = null;
     longPressConsumed = false;
     consumedTarget = null;
+    consumedAt = 0;
     resetLastTouch();
     for (const { target, type, handler, options } of registrations.splice(0)) {
       try {
@@ -131,10 +135,13 @@ export function bindEditModeActivation({
   // surface is intentionally not excluded here: on touch, long-pressing a
   // link is how edit mode (and then dragging) starts.
   function isButtonOrFormControl(target) {
-    return !!closest(
-      target,
-      'button, a[href], input, select, textarea'
-    );
+    if (!target) return false;
+    if (closest(target, 'button, input, select, textarea, [role="button"]')) return true;
+    // A plain link tile (.link-item a[href]) is the touch long-press surface
+    // into edit mode, so it must not bail here; any other anchor still does.
+    const anchor = closest(target, 'a[href]');
+    if (!anchor) return false;
+    return !closest(anchor, '.link-item');
   }
 
   function clearConsumed() {
@@ -142,6 +149,7 @@ export function bindEditModeActivation({
     clearConsumedTimer = null;
     longPressConsumed = false;
     consumedTarget = null;
+    consumedAt = 0;
   }
 
   function scheduleClearConsumed(delay = 450) {
@@ -150,6 +158,7 @@ export function bindEditModeActivation({
       clearConsumedTimer = null;
       longPressConsumed = false;
       consumedTarget = null;
+      consumedAt = 0;
     }, delay);
   }
 
@@ -192,8 +201,13 @@ export function bindEditModeActivation({
     clearConsumedTimer = null;
     longPressConsumed = true;
     // Snapshot the target now: touchend/mouseup cancel the long-press and
-    // null longPressTarget before the synthetic click arrives.
+    // null longPressTarget before the synthetic click arrives. Also record
+    // time/coordinates: enterEditMode() re-renders via innerHTML, detaching
+    // the snapshot, so identity alone cannot recognise the synthetic click.
     consumedTarget = source;
+    consumedAt = Date.now();
+    consumedX = longPressStartX;
+    consumedY = longPressStartY;
     if (!isEditMode()) enterEditMode();
   }
 
@@ -232,7 +246,14 @@ export function bindEditModeActivation({
     if (!longPressConsumed) return;
     // Only the click that belongs to the long-press target is swallowed;
     // unrelated clicks in the suppression window pass through untouched.
-    if (!isSameConsumedTarget(e.target)) return;
+    // Identity fails after the edit-mode re-render detaches the node, so
+    // also match by time/coordinate window against the long-press point.
+    const withinWindow = consumedAt > 0 && Date.now() - consumedAt <= 700;
+    const nearPoint =
+      withinWindow &&
+      (typeof e.clientX !== 'number' ||
+        (Math.abs(e.clientX - consumedX) <= 40 && Math.abs(e.clientY - consumedY) <= 40));
+    if (!nearPoint && !isSameConsumedTarget(e.target)) return;
     e.preventDefault();
     e.stopPropagation();
     clearConsumed();

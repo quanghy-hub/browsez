@@ -148,7 +148,20 @@ export function createDialogFocus(overlay) {
   function onKeydown(event) {
     if (event.key !== 'Tab' || !isTopmostDialog()) return;
     const items = focusables();
-    if (!items.length) return;
+    if (!items.length) {
+      // Zero focusables: trap Tab on the dialog container itself instead of
+      // letting focus escape to the page behind the overlay.
+      event.preventDefault();
+      try {
+        if (!hasAttr(overlay, 'tabindex') && typeof overlay.setAttribute === 'function') {
+          overlay.setAttribute('tabindex', '-1');
+        }
+        overlay.focus?.();
+      } catch {
+        // Container vanished; preventing default still keeps focus put.
+      }
+      return;
+    }
     const first = items[0];
     const last = items[items.length - 1];
     const current = document.activeElement;
