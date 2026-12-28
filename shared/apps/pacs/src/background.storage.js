@@ -1,7 +1,7 @@
 async function getWebStorageSnapshot(tabId) {
   const [result] = await chrome.scripting.executeScript({
     target: { tabId },
-    world: "MAIN",
+    world: "ISOLATED",
     func: snapshotWebStorage,
   });
   return result?.result || { localStorage: {}, sessionStorage: {} };
@@ -10,7 +10,7 @@ async function getWebStorageSnapshot(tabId) {
 async function restoreWebStorageSnapshot(tabId, snapshot) {
   const [result] = await chrome.scripting.executeScript({
     target: { tabId },
-    world: "MAIN",
+    world: "ISOLATED",
     func: restoreWebStorage,
     args: [snapshot],
   });

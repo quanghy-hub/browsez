@@ -165,7 +165,7 @@ function setAudioVolumeDisabled(isDisabled) {
 }
 
 function renderAudioVolumeError(message) {
-  setAudioVolumeDisabled(false);
+  setAudioVolumeDisabled(!audioVolumeState?.supported);
   audioVolumeStatus.textContent = message || "Audio controls are unavailable.";
   audioVolumeStatus.className = "audio-volume-status error";
 }

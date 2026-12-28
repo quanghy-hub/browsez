@@ -64,11 +64,6 @@ async function switchProfile(nextProfileId) {
   const targetProfileState = profiles[nextProfileId] || { sites: [] };
   const targetSites = normalizeState(targetProfileState).sites;
 
-  await chrome.storage.local.set({
-    [STORAGE_KEY]: { sites: targetSites },
-    [SYNC_PROFILE_KEY]: nextProfileId,
-  });
-
   const readyResult = await chrome.storage.local.get([
     SYNC_READY_PROFILES_KEY,
     SYNC_READY_KEY,
@@ -79,6 +74,8 @@ async function switchProfile(nextProfileId) {
     currentProfileId,
   );
   await chrome.storage.local.set({
+    [STORAGE_KEY]: { sites: targetSites },
+    [SYNC_PROFILE_KEY]: nextProfileId,
     [SYNC_READY_KEY]: readyProfiles[nextProfileId] === true,
   });
 
@@ -88,7 +85,10 @@ async function switchProfile(nextProfileId) {
 function normalizeState(state) {
   const sites = Array.isArray(state?.sites) ? state.sites : [];
   return {
-    sites: sites.map(normalizeSite).filter((site) => site.origin && site.host),
+    sites: sites
+      .filter((site) => site && typeof site === "object" && !Array.isArray(site))
+      .map(normalizeSite)
+      .filter((site) => site.origin && site.host),
   };
 }
 

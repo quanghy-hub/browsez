@@ -63,6 +63,12 @@ test('url-kit ESM exports work as expected', () => {
     'https://example.com/*'
   ]);
   assert.deepEqual(permissionOriginsForHost(''), []);
+  assert.deepEqual(permissionOriginsForHost('*'), []);
+  assert.deepEqual(permissionOriginsForHost('example.com/*'), []);
+  assert.deepEqual(permissionOriginsForHost('www.example.com'), [
+    'http://www.example.com/*',
+    'https://www.example.com/*',
+  ]);
 
   // autoTitle
   assert.equal(autoTitle('https://www.google.com/search'), 'Google');

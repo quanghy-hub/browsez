@@ -181,8 +181,10 @@ test("content script forwards live toggle changes to the page world", async () =
   ]);
 });
 
-test("content script reads touch scroll speed from storage and forwards live storage changes", async () => {
-  let storageListener;
+test("content script receives touch scroll speed via background messages without reading storage.local", async () => {
+  let messageListener;
+  const sentMessages = [];
+  let storageTouched = false;
   const dispatchedEvents = [];
   const context = vm.createContext({
     window: createEventTarget(
@@ -192,23 +194,27 @@ test("content script reads touch scroll speed from storage and forwards live sto
     CustomEvent: createCustomEvent,
     chrome: {
       runtime: {
+        id: "ext-id-123",
         onMessage: {
-          addListener() {},
+          addListener(listener) {
+            messageListener = listener;
+          },
         },
-        async sendMessage() {
-          return { ok: true, data: { enabled: true } };
+        async sendMessage(msg) {
+          sentMessages.push(msg);
+          return { ok: true, data: { enabled: true, touchScrollSpeed: 2 } };
         },
       },
       storage: {
         local: {
-          async get(key) {
-            assert.equal(key, "pacsTouchScrollSpeed");
-            return { pacsTouchScrollSpeed: 2 };
+          async get() {
+            storageTouched = true;
+            throw new Error("content script must not read storage.local");
           },
         },
         onChanged: {
-          addListener(listener) {
-            storageListener = listener;
+          addListener() {
+            storageTouched = true;
           },
         },
       },
@@ -217,9 +223,17 @@ test("content script reads touch scroll speed from storage and forwards live sto
   vm.runInContext(contentSource, context);
   await new Promise((resolve) => setImmediate(resolve));
 
-  storageListener(
-    { pacsTouchScrollSpeed: { newValue: 3 } },
-    "local",
+  assert.equal(storageTouched, false);
+  assert.deepEqual(toPlain(sentMessages), [{ type: "getPacsViewerConfig" }]);
+
+  // Foreign or tab-originated message must be ignored.
+  messageListener(
+    { type: "pacsViewerTabsConfigChanged", enabled: false, touchScrollSpeed: 6 },
+    { id: "other-ext" },
+  );
+  messageListener(
+    { type: "pacsViewerTabsConfigChanged", enabled: true, touchScrollSpeed: 3 },
+    { id: "ext-id-123" },
   );
 
   assert.deepEqual(toPlain(dispatchedEvents), [

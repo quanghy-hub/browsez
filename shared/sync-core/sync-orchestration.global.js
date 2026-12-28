@@ -74,13 +74,15 @@ function runSerializedSync(operation) {
 }
 
 async function syncOnPopupOpen() {
-  const stored = await chrome.storage.session.get(SYNC_ON_OPEN_KEY);
-  const last = stored?.[SYNC_ON_OPEN_KEY];
-  if (Number.isFinite(last) && Date.now() - last < SYNC_ON_OPEN_MIN_MS) {
-    return { action: "skipped" };
-  }
-  await chrome.storage.session.set({ [SYNC_ON_OPEN_KEY]: Date.now() });
-  return (await runAutoSync()) || { action: "none" };
+  return runSerializedSync(async () => {
+    const stored = await chrome.storage.session.get(SYNC_ON_OPEN_KEY);
+    const last = stored?.[SYNC_ON_OPEN_KEY];
+    if (Number.isFinite(last) && Date.now() - last < SYNC_ON_OPEN_MIN_MS) {
+      return { action: "skipped" };
+    }
+    await chrome.storage.session.set({ [SYNC_ON_OPEN_KEY]: Date.now() });
+    return (await runAutoSync()) || { action: "none" };
+  });
 }
 
 async function runAutoSync() {
@@ -148,6 +150,8 @@ async function runAutoSync() {
     const message = String(err.message || "");
     if (message.startsWith("NEEDS_CONFIRMATION:")) {
       // The cloud profile moved ahead of this device; never auto-clobber.
+      // Back off so subsequent edits/popup opens do not hammer the Worker.
+      await markAutoSyncBackoff();
       await persistSyncStatus(
         "Cloud profile is newer. Use Push to overwrite it or Pull to review.",
         "warn",

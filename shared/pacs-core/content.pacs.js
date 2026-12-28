@@ -5,7 +5,6 @@
   window.__sessionSwitcherPacsContentLoaded = true;
 
   const CONFIG_EVENT_NAME = "session-switcher:pacs-config";
-  const TOUCH_SCROLL_SPEED_KEY = "pacsTouchScrollSpeed";
 
   let viewerTabsEnabled = false;
   let touchScrollSpeed;
@@ -16,29 +15,16 @@
     let enabled = false;
     let speed;
     try {
+      // Do not send pageUrl: background derives origin from sender.url / sender.tab.url.
       const response = await chrome.runtime.sendMessage({
         type: "getPacsViewerConfig",
-        pageUrl: window.location.href,
       });
       enabled = response?.ok && response.data?.enabled === true;
       speed = response?.data?.touchScrollSpeed;
     } catch {
-      // Fall through: the storage read below can still deliver the speed.
+      // Extension may be reloading; leave feature disabled until background responds.
     }
-    // The speed is a plain local preference, so read it straight from
-    // storage instead of depending on the background tab-notify round trip
-    // (which silently misses tabs when its URL-pattern query finds nothing).
-    const storedSpeed = await readStoredTouchScrollSpeed();
-    setViewerTabsEnabled(enabled, storedSpeed ?? speed);
-  }
-
-  async function readStoredTouchScrollSpeed() {
-    try {
-      const stored = await chrome.storage?.local?.get(TOUCH_SCROLL_SPEED_KEY);
-      return stored?.[TOUCH_SCROLL_SPEED_KEY];
-    } catch {
-      return undefined;
-    }
+    setViewerTabsEnabled(enabled, speed);
   }
 
   function setViewerTabsEnabled(enabled, speed) {
@@ -58,21 +44,14 @@
     );
   }
 
-  // A speed change in the popup writes this key directly; forward it to the
-  // page world in every injected frame without waiting for the background.
-  try {
-    chrome.storage?.onChanged?.addListener((changes, areaName) => {
-      if (areaName === "local" && changes[TOUCH_SCROLL_SPEED_KEY]) {
-        setViewerTabsEnabled(undefined, changes[TOUCH_SCROLL_SPEED_KEY].newValue);
-      }
-    });
-  } catch {
-    // Storage listening is a progressive enhancement over the initial read.
-  }
-
-  chrome.runtime.onMessage.addListener((message) => {
+  chrome.runtime.onMessage.addListener((message, sender) => {
+    const runtimeId = chrome.runtime?.id;
+    if (runtimeId && (sender?.id !== runtimeId || sender?.tab)) {
+      return false;
+    }
     if (message?.type === "pacsViewerTabsConfigChanged") {
       setViewerTabsEnabled(message.enabled, message.touchScrollSpeed);
     }
+    return false;
   });
 })();

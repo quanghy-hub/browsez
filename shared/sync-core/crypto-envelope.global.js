@@ -3,7 +3,7 @@
 // through BrowsezSyncCrypto at call time; bare globals are republished.
 (function (root) {
   const ns = root.BrowsezSyncCrypto || (root.BrowsezSyncCrypto = {});
-  const { SYNC_ENCRYPTION_PREFIX, SYNC_ENCRYPTION_V2_PREFIX, SYNC_ENCRYPTION_V3_PREFIX, SYNC_ENCRYPTION_V4_PREFIX, LEGACY_PASSPHRASE_ITERATIONS, PASSPHRASE_ITERATIONS } = ns;
+  const { SYNC_ENCRYPTION_PREFIX, SYNC_ENCRYPTION_V2_PREFIX, SYNC_ENCRYPTION_V3_PREFIX, SYNC_ENCRYPTION_V4_PREFIX, LEGACY_PASSPHRASE_ITERATIONS, PASSPHRASE_ITERATIONS, SALT_BYTES, IV_BYTES } = ns;
 
 function syncAppId() {
   return typeof SYNC_APP_ID === "string" ? SYNC_APP_ID : "session-switcher";
@@ -100,8 +100,8 @@ async function encryptSyncPayload(value, context = {}) {
   }
 
   if (record) {
-    // Never advertise an iteration count below the current floor, whatever an
-    // older record happens to hold.
+    // Wire header matches record.key's actual PBKDF2 derivation (floor MIN_PASSPHRASE_ITERATIONS;
+    // new salts derive at PASSPHRASE_ITERATIONS). Changing only the header would break decryption.
     const iterations =
       ns.normalizeIterations(record.iterations) || PASSPHRASE_ITERATIONS;
     const encrypted = await ns.encryptWithRawKey(
@@ -157,6 +157,40 @@ function malformedPayloadError() {
   return new Error("Cloud session payload is malformed.");
 }
 
+function assertValidSaltAndIv(salt, iv) {
+  let ivBytes;
+  try {
+    ivBytes = ns.base64ToBytes(iv);
+  } catch {
+    throw malformedPayloadError();
+  }
+  if (ivBytes.length !== IV_BYTES) {
+    throw malformedPayloadError();
+  }
+  if (salt !== undefined && salt !== null) {
+    let saltBytes;
+    try {
+      saltBytes = ns.base64ToBytes(salt);
+    } catch {
+      throw malformedPayloadError();
+    }
+    if (saltBytes.length !== SALT_BYTES) {
+      throw malformedPayloadError();
+    }
+  }
+}
+
+function parseStrictIterations(text) {
+  if (!/^[1-9][0-9]{0,7}$/.test(text)) {
+    throw malformedPayloadError();
+  }
+  const iterations = ns.normalizeIterations(Number(text));
+  if (!iterations) {
+    throw malformedPayloadError();
+  }
+  return iterations;
+}
+
 // Parses any supported envelope into
 // { mode: "passphrase" | "local", salt, iterations, iv, data, syncSeq, additionalData }.
 // `syncSeq` is null for envelopes written before v4.
@@ -176,11 +210,9 @@ function parseSyncEnvelope(value, profileId) {
     const body = value.slice(SYNC_ENCRYPTION_V4_PREFIX.length);
     if (body.startsWith("p.")) {
       const [, iterationsText, salt, syncSeqText, iv, data] = split(body, 6);
-      const iterations = ns.normalizeIterations(Number(iterationsText));
-      if (!iterations) {
-        throw malformedPayloadError();
-      }
+      const iterations = parseStrictIterations(iterationsText);
       const syncSeq = parseSyncSeq(syncSeqText);
+      assertValidSaltAndIv(salt, iv);
       return {
         mode: "passphrase",
         salt,
@@ -194,6 +226,7 @@ function parseSyncEnvelope(value, profileId) {
     if (body.startsWith("k.")) {
       const [, syncSeqText, iv, data] = split(body, 4);
       const syncSeq = parseSyncSeq(syncSeqText);
+      assertValidSaltAndIv(null, iv);
       return {
         mode: "local",
         iv,
@@ -209,10 +242,8 @@ function parseSyncEnvelope(value, profileId) {
     const additionalData = syncAdditionalData(profileId);
     if (body.startsWith("p.")) {
       const [, iterationsText, salt, iv, data] = split(body, 5);
-      const iterations = ns.normalizeIterations(Number(iterationsText));
-      if (!iterations) {
-        throw malformedPayloadError();
-      }
+      const iterations = parseStrictIterations(iterationsText);
+      assertValidSaltAndIv(salt, iv);
       return {
         mode: "passphrase",
         salt,
@@ -225,6 +256,7 @@ function parseSyncEnvelope(value, profileId) {
     }
     if (body.startsWith("k.")) {
       const [, iv, data] = split(body, 3);
+      assertValidSaltAndIv(null, iv);
       return { mode: "local", iv, data, syncSeq: null, additionalData };
     }
     throw malformedPayloadError();
@@ -234,6 +266,7 @@ function parseSyncEnvelope(value, profileId) {
       value.slice(SYNC_ENCRYPTION_V2_PREFIX.length),
       3,
     );
+    assertValidSaltAndIv(salt, iv);
     return {
       mode: "passphrase",
       salt,
@@ -246,6 +279,7 @@ function parseSyncEnvelope(value, profileId) {
   }
   if (value.startsWith(SYNC_ENCRYPTION_PREFIX)) {
     const [iv, data] = split(value.slice(SYNC_ENCRYPTION_PREFIX.length), 2);
+    assertValidSaltAndIv(null, iv);
     return { mode: "local", iv, data, syncSeq: null, additionalData: null };
   }
   throw new Error("Cloud session payload is not encrypted with this key.");

@@ -4,12 +4,18 @@ import {
   encodeText,
   APP_ID_PATTERN,
   MAX_ENCRYPTED_PROFILE_BYTES,
+  MAX_GROUP_NAME_CHARS,
+  MAX_STATE_GROUPS,
   MAX_STATE_LINKS,
+  MAX_STATE_PROFILES,
+  MAX_TOMBSTONE_ENTRIES,
   STATE_VERSION,
 } from './utils.js';
-import { DELETED_MAP_TTL_MS } from '../../sync-core/tombstone.js';
+import { DELETED_MAP_TTL_MS, MAX_CLOCK_SKEW_MS } from '../../sync-core/tombstone.js';
 
-export { DELETED_MAP_TTL_MS };
+export { DELETED_MAP_TTL_MS, MAX_CLOCK_SKEW_MS };
+
+const UNSAFE_MAP_KEYS = new Set(['__proto__', 'constructor', 'prototype', 'hasOwnProperty', 'toString', 'valueOf']);
 
 // Backup b is the state as it was before a write, refreshed at most this often, so it never holds the
 // latest (possibly accidental) change.
@@ -25,6 +31,22 @@ export function stateWriteRejection(payload) {
   const linkCount = asArray(body.links).length;
   if (linkCount > MAX_STATE_LINKS) {
     return `Too many links (max ${MAX_STATE_LINKS})`;
+  }
+
+  const profileKeys = Object.keys(asObject(body.profiles));
+  if (profileKeys.length > MAX_STATE_PROFILES) {
+    return `Too many profiles (max ${MAX_STATE_PROFILES})`;
+  }
+
+  const groups = asObject(body.groups);
+  if (asArray(groups.list).length > MAX_STATE_GROUPS || asArray(groups.pinned).length > MAX_STATE_GROUPS) {
+    return `Too many groups (max ${MAX_STATE_GROUPS})`;
+  }
+
+  for (const map of [body.deletedMap, body.deletedGroupsMap, body.groupsCreatedMap]) {
+    if (Object.keys(asObject(map)).length > MAX_TOMBSTONE_ENTRIES) {
+      return `Too many tombstone entries (max ${MAX_TOMBSTONE_ENTRIES})`;
+    }
   }
 
   const encrypted = [];
@@ -59,9 +81,15 @@ export function normalizeTimeZone(value) {
 
 export function normalizeDeletedMap(value, now = Date.now()) {
   const out = {};
+  const cap = now + MAX_CLOCK_SKEW_MS;
   Object.entries(asObject(value)).forEach(([id, ts]) => {
-    if (APP_ID_PATTERN.test(id) && Number.isSafeInteger(ts) && ts > now - DELETED_MAP_TTL_MS) {
-      out[id] = ts;
+    if (
+      !UNSAFE_MAP_KEYS.has(id) &&
+      APP_ID_PATTERN.test(id) &&
+      Number.isSafeInteger(ts) &&
+      ts > now - DELETED_MAP_TTL_MS
+    ) {
+      out[id] = Math.min(ts, cap);
     }
   });
   return out;
@@ -69,15 +97,17 @@ export function normalizeDeletedMap(value, now = Date.now()) {
 
 export function normalizeDeletedNamesMap(value, now = Date.now()) {
   const out = {};
+  const cap = now + MAX_CLOCK_SKEW_MS;
   Object.entries(asObject(value)).forEach(([name, ts]) => {
     if (
       typeof name === 'string' &&
       name.length > 0 &&
-      name.length <= 200 &&
+      name.length <= MAX_GROUP_NAME_CHARS &&
+      !UNSAFE_MAP_KEYS.has(name) &&
       Number.isSafeInteger(ts) &&
       ts > now - DELETED_MAP_TTL_MS
     ) {
-      out[name] = ts;
+      out[name] = Math.min(ts, cap);
     }
   });
   return out;
@@ -130,8 +160,9 @@ export function normalizeProfile(value, fallbackGroups = {}) {
   const hasPinned = Object.prototype.hasOwnProperty.call(profile, 'pinned');
   if (hasPinned || asArray(fallbackGroups.pinned).length) {
     const rawPinned = hasPinned ? asArray(profile.pinned) : asArray(fallbackGroups.pinned);
+    const groupSet = new Set(groupList);
     normalized.pinned = groupList.length
-      ? rawPinned.filter((name) => groupList.includes(name))
+      ? rawPinned.filter((name) => groupSet.has(name))
       : rawPinned;
   }
   if (typeof profile.selected === 'string' || typeof fallbackGroups.selected === 'string') {
@@ -163,21 +194,28 @@ export function normalizeStoredState(value, appId) {
     profiles[legacyProfileId] = normalizeProfile(null, groups);
   }
 
+  const groupList = asArray(groups.list).filter(
+    (name) => typeof name === 'string' && name.length > 0 && name.length <= MAX_GROUP_NAME_CHARS
+  );
+  const groupPinned = asArray(groups.pinned).filter(
+    (name) => typeof name === 'string' && name.length > 0 && name.length <= MAX_GROUP_NAME_CHARS
+  );
+
   return {
     version: STATE_VERSION,
     appId,
     links: asArray(state.links),
     groups: {
-      list: asArray(groups.list),
-      pinned: asArray(groups.pinned),
-      selected: typeof groups.selected === 'string' ? groups.selected : '',
-      orderUpdatedAt: Number.isSafeInteger(groups.orderUpdatedAt) ? groups.orderUpdatedAt : 0,
+      list: groupList,
+      pinned: groupPinned,
+      selected: typeof groups.selected === 'string' ? groups.selected.slice(0, MAX_GROUP_NAME_CHARS) : '',
+      orderUpdatedAt: Number.isSafeInteger(groups.orderUpdatedAt) && groups.orderUpdatedAt >= 0 ? groups.orderUpdatedAt : 0,
     },
     profiles,
     deletedMap: normalizeDeletedMap(state.deletedMap),
     deletedGroupsMap: normalizeDeletedNamesMap(state.deletedGroupsMap),
     groupsCreatedMap: normalizeDeletedNamesMap(state.groupsCreatedMap),
-    revision: Number.isSafeInteger(state.revision) ? state.revision : 0,
+    revision: Number.isSafeInteger(state.revision) && state.revision >= 0 ? state.revision : 0,
     updatedAt: typeof state.updatedAt === 'string' ? state.updatedAt : null,
     backupAHour: normalizeBackupAHour(state.backupAHour),
     backupATimeZone: normalizeTimeZone(state.backupATimeZone),

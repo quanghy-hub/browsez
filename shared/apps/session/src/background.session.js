@@ -87,19 +87,49 @@ async function addSite(input) {
 async function removeSite(siteId) {
   const state = await getState();
   state.sites = state.sites.filter((site) => site.id !== siteId);
-  return setState(state);
+  const nextState = await setState(state);
+  const backups = await getSwitchBackups();
+  if (Object.prototype.hasOwnProperty.call(backups, siteId)) {
+    delete backups[siteId];
+    await chrome.storage.session.set({ [SWITCH_BACKUPS_KEY]: backups });
+  }
+  return nextState;
 }
 
 // Undo for removeSite: puts the removed site back where it was.
 async function restoreSite(site, index) {
+  if (!site || typeof site !== "object" || Array.isArray(site)) {
+    throw new Error("Invalid site.");
+  }
+  const normalizedOrigin = normalizeSiteInput(site.origin);
+  const normalizedHost = normalizeSiteInput(site.host);
+  if (!normalizedOrigin || !normalizedHost || normalizedOrigin.host !== normalizedHost.host) {
+    throw new Error("Enter a valid http or https site.");
+  }
+  const permissions = permissionOriginsForHost(normalizedHost.host);
+  const hasPermission = await chrome.permissions.contains({
+    origins: permissions,
+  });
+  if (!hasPermission) {
+    throw new Error("Site permission has not been granted.");
+  }
   const state = await getState();
-  if (!site?.host || state.sites.some((item) => item.id === site.id || item.host === site.host)) {
+  const safeId = typeof site.id === "string" && site.id.trim() ? site.id.trim() : crypto.randomUUID();
+  if (state.sites.some((item) => item.id === safeId || item.host === normalizedHost.host)) {
     return state;
   }
+  const safeSite = normalizeSite({
+    id: safeId,
+    origin: normalizedOrigin.origin,
+    host: normalizedHost.host,
+    pacsViewerTabsEnabled: site.pacsViewerTabsEnabled === true,
+    activeSlot: site.activeSlot,
+    sessions: site.sessions,
+  });
   const insertAt = Number.isInteger(index)
     ? Math.min(Math.max(index, 0), state.sites.length)
     : state.sites.length;
-  state.sites.splice(insertAt, 0, site);
+  state.sites.splice(insertAt, 0, safeSite);
   return setState(state);
 }
 
@@ -175,6 +205,11 @@ async function saveSession(siteId, slot) {
   ensureTabMatchesSite(tab, site);
   const storeId = await getCookieStoreIdForTab(tab.id);
   const cookies = await getSiteCookies(site, storeId);
+  // Re-verify tab origin after async cookie read before capturing web storage.
+  if (typeof chrome.tabs?.get === "function") {
+    const freshTab = await chrome.tabs.get(tab.id);
+    ensureTabMatchesSite(freshTab, site);
+  }
   const webStorage = await getWebStorageSnapshot(tab.id);
 
   site.sessions[index].updatedAt = Date.now();
@@ -198,9 +233,10 @@ async function applySession(siteId, slot, targetMode = "normal") {
   const state = await getState();
   const { site, index } = getSiteAndSlot(state, siteId, slot);
   ensureTabMatchesSite(tab, site);
-  const mode = ["current", "incognito"].includes(targetMode)
-    ? targetMode
-    : "normal";
+  if (targetMode !== "normal" && targetMode !== "current" && targetMode !== "incognito") {
+    throw new Error("Invalid target mode.");
+  }
+  const mode = targetMode;
   if (mode === "incognito") {
     await ensureIncognitoAccess();
   }
@@ -211,7 +247,13 @@ async function applySession(siteId, slot, targetMode = "normal") {
   }
 
   const result = await switchTabSession(site, session, tab, mode);
-  site.activeSlot = index;
+  if (
+    result.restored > 0 ||
+    result.restoredStorage?.localStorage > 0 ||
+    result.restoredStorage?.sessionStorage > 0
+  ) {
+    site.activeSlot = index;
+  }
   const nextState = await setState(state);
   return { state: nextState, ...result };
 }
@@ -238,6 +280,9 @@ async function restoreSwitchBackup(siteId) {
 
 async function switchTabSession(site, session, tab, mode) {
   const targetTab = mode === "current" ? tab : await createSessionTab(mode);
+  if (mode === "incognito" && targetTab?.incognito !== true) {
+    throw new Error("Could not open an incognito window; session was not applied.");
+  }
   const storeId = await getCookieStoreIdForTab(targetTab.id);
   const currentCookies = await getSiteCookies(site, storeId);
   // Web storage is per origin, so the source tab holds what a normal tab
@@ -264,12 +309,19 @@ async function switchTabSession(site, session, tab, mode) {
         currentCookies.map(snapshotCookie),
         storeId,
         site.host,
-      ).catch(() => {});
+      ).catch((rollbackError) => {
+        console.error("Failed to roll back cookies after switch error:", rollbackError);
+      });
     }
     throw error;
   }
   if (mode !== "current") {
     await navigateTab(targetTab.id, tab.url);
+  }
+  // Re-check target tab origin before writing saved web storage (redirect/TOCTOU guard).
+  if (typeof chrome.tabs?.get === "function") {
+    const freshTarget = await chrome.tabs.get(targetTab.id);
+    ensureTabMatchesSite(freshTarget, site);
   }
   const restoredStorage = await restoreWebStorageSnapshot(targetTab.id, {
     localStorage: session.localStorage,

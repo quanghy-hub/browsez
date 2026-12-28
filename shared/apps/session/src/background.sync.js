@@ -38,8 +38,8 @@ async function cloudflareRestoreBackup(
   slot,
   confirm = false,
 ) {
-  if (!workerUrl) throw new Error("Worker URL is required");
-  if (!apiCode) throw new Error("API Code is required");
+  if (!workerUrl || !String(workerUrl).trim()) throw new Error("Worker URL is required");
+  if (!apiCode || !String(apiCode).trim()) throw new Error("API Code is required");
   if (slot !== "a" && slot !== "b") throw new Error("Unknown backup.");
 
   const backup = await fetchCloudflareBackup(workerUrl, apiCode, slot);
@@ -48,7 +48,10 @@ async function cloudflareRestoreBackup(
   if (!cloudProfile) {
     throw new Error(`Backup ${slot.toUpperCase()} has no ${profileId} profile.`);
   }
-  const profile = await decryptCloudProfile(cloudProfile, profileId);
+  // Backups are intentionally older snapshots than the latest sync baseline.
+  const profile = await decryptCloudProfile(cloudProfile, profileId, {
+    allowOlderSeq: true,
+  });
   const sites = normalizeState({
     sites: Array.isArray(profile?.sites) ? profile.sites : [],
   }).sites;

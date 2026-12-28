@@ -200,8 +200,11 @@ function loadBackgroundWiring() {
   let messageHandler = null;
   let opened = 0;
   const context = vm.createContext({
+    URL,
     chrome: {
       runtime: {
+        id: "ext-id-123",
+        getURL: (rel = "") => `chrome-extension://ext-id-123/${rel}`,
         onMessage: {
           addListener(handler) {
             messageHandler = handler;
@@ -229,9 +232,17 @@ function loadBackgroundWiring() {
     scheduled,
     opened: () => opened,
     fireStartup: () => startupHandler(),
-    sendSyncOnOpen() {
+    sendMessage(message, sender) {
       return new Promise((resolve, reject) => {
-        messageHandler({ type: "syncOnOpen" }, {}, (response) => {
+        messageHandler(message, sender, (response) => {
+          if (response?.ok) resolve(response.data);
+          else reject(new Error(response?.error || "no response"));
+        });
+      });
+    },
+    sendSyncOnOpen(sender = { id: "ext-id-123", url: "chrome-extension://ext-id-123/src/popup.html" }) {
+      return new Promise((resolve, reject) => {
+        messageHandler({ type: "syncOnOpen" }, sender, (response) => {
           if (response?.ok) resolve(response.data);
           else reject(new Error(response?.error || "no response"));
         });
@@ -438,4 +449,23 @@ test("a push that loses the race to another profile's push is retried", async ()
   assert.ok(raced, "the race never happened");
   assert.match(mac.status(), /Auto sync succeeded/);
   assert.match(win.status(), /Auto sync succeeded/);
+});
+
+test("background rejects unauthorized senders for privileged commands", async () => {
+  const wiring = loadBackgroundWiring();
+  await assert.rejects(() => wiring.sendMessage({ type: "getState" }, {}), /Unauthorized/);
+  await assert.rejects(
+    () => wiring.sendMessage({ type: "setSyncPassphrase", passphrase: "evil" }, { id: "other-ext", url: "chrome-extension://other-ext/src/popup.html" }),
+    /Unauthorized/,
+  );
+  await assert.rejects(
+    () => wiring.sendMessage({ type: "getState" }, { id: "ext-id-123", url: "https://site.example/page", tab: { id: 1 }, frameId: 0 }),
+    /Unauthorized/,
+  );
+  await assert.rejects(
+    () => wiring.sendMessage({ type: "syncOnOpen" }, { id: "ext-id-123", url: "chrome-extension://ext-id-123/src/popup.html", frameId: 2 }),
+    /Unauthorized/,
+  );
+  const allowed = await wiring.sendSyncOnOpen();
+  assert.deepEqual(allowed, { action: "pulled" });
 });

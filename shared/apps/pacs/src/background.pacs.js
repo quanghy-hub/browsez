@@ -66,7 +66,9 @@ async function notifyPacsContentScripts(site) {
           enabled: site.pacsViewerTabsEnabled === true,
         });
       } catch {
-        await injectPacsContentScripts(tab.id);
+        if (site.pacsViewerTabsEnabled === true) {
+          await injectPacsContentScripts(tab.id);
+        }
       }
     }),
   );

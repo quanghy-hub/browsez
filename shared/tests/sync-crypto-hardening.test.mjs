@@ -254,3 +254,18 @@ test("a passphrase rotated on another device is adopted on pull", async () => {
   const next = await deviceA.call(`encryptSyncPayload("{}")`);
   assert.equal(envelopeSalt(next), envelopeSalt(rotated));
 });
+
+test("hasSyncEncryptionKey counts pending/cached session passphrases and envelope parser enforces lengths", async () => {
+  const device = createCryptoHarness();
+  assert.equal(await device.call("hasSyncEncryptionKey()"), false);
+  await device.call(`setSyncPassphrase("pending-pw")`);
+  assert.equal(await device.call("hasSyncEncryptionKey()"), true);
+  assert.throws(
+    () => device.call(`parseSyncEnvelope("enc:v4:p.600000.AQID.1.AQID.AQID", "macos")`),
+    /malformed/,
+  );
+  assert.throws(
+    () => device.call(`parseSyncEnvelope("enc:v4:p.600000abc.AAAAAAAAAAAAAAAAAAAAAA==.1.AAAAAAAAAAAAAAAA.AQID", "macos")`),
+    /malformed/,
+  );
+});

@@ -54,6 +54,7 @@ export default [
         getState: "writable",
         setState: "writable",
         normalizeState: "writable",
+        normalizeSite: "writable",
         getActiveTabInfo: "writable",
         getAudioVolumeState: "writable",
         getPageAudioState: "writable",

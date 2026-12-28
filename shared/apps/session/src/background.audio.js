@@ -252,5 +252,5 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
-  removeAudioTab(tabId).catch(() => {});
+  queueAudioMutation(() => removeAudioTab(tabId)).catch(() => {});
 });

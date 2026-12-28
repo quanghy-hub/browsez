@@ -125,6 +125,7 @@ function createOffscreenHarness() {
         },
       },
       runtime: {
+        id: "ext-id-123",
         onMessage: {
           addListener(value) {
             listener = value;
@@ -166,11 +167,11 @@ function createOffscreenHarness() {
       pendingIdleCallback = null;
       callback?.();
     },
-    send(type, payload) {
+    send(type, payload, sender = { id: "ext-id-123" }) {
       return new Promise((resolve, reject) => {
         listener(
           { target: "audio-offscreen", type, ...payload },
-          {},
+          sender,
           (response) => {
             response.ok
               ? resolve(response.data)

@@ -1,15 +1,23 @@
 import {
   asArray,
   asObject,
+  encodeText,
   getLocalDateParts,
   httpError,
   APP_ID_PATTERN,
+  MAX_GROUP_NAME_CHARS,
+  MAX_STATE_BYTES,
+  MAX_STATE_GROUPS,
+  MAX_STATE_PROFILES,
   STATE_VERSION,
 } from './utils.js';
 import {
   BACKUP_B_MIN_AGE_MS,
   DEFAULT_BACKUP_A_HOUR,
   DEFAULT_BACKUP_A_TIME_ZONE,
+  MAX_CLOCK_SKEW_MS,
+  normalizeDeletedMap,
+  normalizeDeletedNamesMap,
   normalizeProfile,
   normalizeStoredState,
   normalizeTimeZone,
@@ -33,8 +41,9 @@ export async function readState(bucket, appId) {
   let state;
   try {
     state = normalizeStoredState(await object.json(), appId);
-  } catch {
-    // Unreadable state still has an etag, so the next write can replace it.
+  } catch (err) {
+    // Log corruption while preserving the etag so a subsequent write can replace it.
+    console.error(`Corrupt state JSON for app ${appId}`, err);
     state = normalizeStoredState(null, appId);
   }
   state._etag = object.etag;
@@ -47,7 +56,8 @@ export async function readBackup(bucket, appId, slot) {
 
   try {
     return normalizeStoredState(await object.json(), appId);
-  } catch {
+  } catch (err) {
+    console.error(`Corrupt backup ${slot} JSON for app ${appId}`, err);
     return null;
   }
 }
@@ -55,7 +65,7 @@ export async function readBackup(bucket, appId, slot) {
 // Returns the R2 put() result: null when an `onlyIf` precondition failed and
 // nothing was stored.
 export async function writeObject(bucket, key, state, options = {}) {
-  return bucket.put(key, JSON.stringify(state, null, 2), {
+  return bucket.put(key, JSON.stringify(state), {
     httpMetadata: {
       contentType: 'application/json; charset=utf-8',
     },
@@ -83,12 +93,12 @@ export async function writeBackup(bucket, appId, slot, sourceState = null, now =
 }
 
 export async function maybeRunScheduledBackupA(bucket, appId, snapshot, now = new Date()) {
-  const existingBackup = await readBackup(bucket, appId, 'a');
   const timeZone = normalizeTimeZone(snapshot.backupATimeZone);
   const { dateKey, hour } = getLocalDateParts(now, timeZone);
   if (hour !== DEFAULT_BACKUP_A_HOUR) {
     return;
   }
+  const existingBackup = await readBackup(bucket, appId, 'a');
   if (existingBackup?.backupADateKey === dateKey) return;
 
   await writeBackup(bucket, appId, 'a', snapshot, now);
@@ -112,11 +122,15 @@ export async function runScheduledBackups(bucket, now = new Date()) {
     const listed = await bucket.list(cursor ? { prefix: 'apps/', cursor } : { prefix: 'apps/' });
     for (const obj of listed.objects || []) {
       const match = obj.key.match(/^apps\/([^/]+)\/state\.v1\.json$/);
-      if (!match) continue;
+      if (!match || !APP_ID_PATTERN.test(match[1])) continue;
       const appId = match[1];
-      const snapshot = await readState(bucket, appId);
-      if (snapshot?.revision > 0) {
-        await maybeRunScheduledBackupA(bucket, appId, snapshot, now);
+      try {
+        const snapshot = await readState(bucket, appId);
+        if (snapshot?.revision > 0) {
+          await maybeRunScheduledBackupA(bucket, appId, snapshot, now);
+        }
+      } catch (err) {
+        console.error(`Scheduled backup failed for app ${appId}`, err);
       }
     }
     const next = listed.truncated ? listed.cursor : undefined;
@@ -141,8 +155,10 @@ function isPreconditionFailure(err) {
 export async function writeState(bucket, appId, incoming) {
   const existing = await readState(bucket, appId);
   const payload = asObject(incoming);
-  const groups = asObject(payload.groups);
-  const profileId = String(payload.profileId || '').toLowerCase();
+  if (payload.profileId !== undefined && typeof payload.profileId !== 'string') {
+    throw httpError(400, 'Invalid profileId');
+  }
+  const profileId = (payload.profileId || '').toLowerCase();
 
   if (profileId && !APP_ID_PATTERN.test(profileId)) {
     throw httpError(400, 'Invalid profileId');
@@ -153,39 +169,62 @@ export async function writeState(bucket, appId, incoming) {
     throw httpError(400, 'Session profiles must be end-to-end encrypted');
   }
 
+  if (
+    payload.baseRevision !== undefined &&
+    payload.baseRevision !== null &&
+    (!Number.isSafeInteger(payload.baseRevision) || payload.baseRevision < 0)
+  ) {
+    throw httpError(400, 'Invalid baseRevision');
+  }
   if (Number.isSafeInteger(payload.baseRevision) && payload.baseRevision !== existing.revision) {
     throw httpError(409, 'Revision conflict');
   }
 
-  const nextDeletedMap = mergeDeletedMaps(existing.deletedMap, asObject(payload.deletedMap));
+  const nowMs = Date.now();
+  const nextDeletedMap = mergeDeletedMaps(existing.deletedMap, normalizeDeletedMap(payload.deletedMap, nowMs));
   const nextDeletedGroupsMap = mergeDeletedMaps(
     existing.deletedGroupsMap,
-    asObject(payload.deletedGroupsMap)
+    normalizeDeletedNamesMap(payload.deletedGroupsMap, nowMs)
   );
   // Clients that predate groupsCreatedMap simply do not send it.
   const nextGroupsCreatedMap = mergeDeletedMaps(
     existing.groupsCreatedMap,
-    asObject(payload.groupsCreatedMap)
+    normalizeDeletedNamesMap(payload.groupsCreatedMap, nowMs)
   );
   const groupAlive = (name) => isGroupAlive(name, nextDeletedGroupsMap, nextGroupsCreatedMap);
 
   let nextGroups;
   if (Object.prototype.hasOwnProperty.call(payload, 'groups')) {
+    if (!payload.groups || typeof payload.groups !== 'object' || Array.isArray(payload.groups)) {
+      throw httpError(400, 'Invalid groups payload');
+    }
+    const groups = payload.groups;
     const incomingList = asArray(groups.list).filter(
-      (name) => typeof name === 'string' && name && groupAlive(name)
+      (name) => typeof name === 'string' && name.length > 0 && name.length <= MAX_GROUP_NAME_CHARS && groupAlive(name)
     );
     const existingList = asArray(existing.groups?.list).filter(groupAlive);
-    const incomingOrderAt = Number.isSafeInteger(groups.orderUpdatedAt) ? groups.orderUpdatedAt : 0;
-    const existingOrderAt = existing.groups?.orderUpdatedAt || 0;
+    const rawOrderAt = Number.isSafeInteger(groups.orderUpdatedAt) && groups.orderUpdatedAt >= 0
+      ? Math.min(groups.orderUpdatedAt, nowMs + MAX_CLOCK_SKEW_MS)
+      : 0;
+    const existingOrderAt = Math.min(existing.groups?.orderUpdatedAt || 0, nowMs + MAX_CLOCK_SKEW_MS);
     // The client's order wins when it was built on the current revision (a stale base is a 409 above)
     // or when it is newer; groups only the other side has are appended, so none is ever dropped.
-    const clientOrderWins = Number.isSafeInteger(payload.baseRevision) || incomingOrderAt > existingOrderAt;
+    const clientOrderWins = Number.isSafeInteger(payload.baseRevision) || rawOrderAt > existingOrderAt;
     const [primary, secondary] = clientOrderWins ? [incomingList, existingList] : [existingList, incomingList];
+    const mergedList = [...new Set([...primary, ...secondary])];
+    if (mergedList.length > MAX_STATE_GROUPS) {
+      throw httpError(413, `Too many groups (max ${MAX_STATE_GROUPS})`);
+    }
+    const mergedPinned = asArray(groups.pinned).filter(
+      (name) => typeof name === 'string' && name.length > 0 && name.length <= MAX_GROUP_NAME_CHARS && groupAlive(name)
+    );
     nextGroups = {
-      list: [...new Set([...primary, ...secondary])],
-      pinned: asArray(groups.pinned),
-      selected: typeof groups.selected === 'string' ? groups.selected : '',
-      orderUpdatedAt: Math.max(incomingOrderAt, existingOrderAt),
+      list: mergedList,
+      pinned: mergedPinned.slice(0, MAX_STATE_GROUPS),
+      selected: typeof groups.selected === 'string' && groupAlive(groups.selected)
+        ? groups.selected.slice(0, MAX_GROUP_NAME_CHARS)
+        : '',
+      orderUpdatedAt: Math.max(rawOrderAt, existingOrderAt),
     };
   } else {
     nextGroups = existing.groups;
@@ -217,6 +256,9 @@ export async function writeState(bucket, appId, incoming) {
       }
     });
   }
+  if (Object.keys(next.profiles).length > MAX_STATE_PROFILES) {
+    throw httpError(413, `Too many profiles (max ${MAX_STATE_PROFILES})`);
+  }
 
   // Compare-and-swap: overwrite only the object we read, or create it only
   // if it still does not exist. R2 returns null (it does not throw) when the
@@ -227,6 +269,9 @@ export async function writeState(bucket, appId, incoming) {
       : new Headers({ 'If-None-Match': '*' }),
   };
   delete next._etag;
+  if (encodeText(JSON.stringify(next)).length > MAX_STATE_BYTES) {
+    throw httpError(413, `State too large (max ${MAX_STATE_BYTES} bytes)`);
+  }
 
   let stored;
   try {

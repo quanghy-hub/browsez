@@ -100,8 +100,15 @@
    */
   function permissionOriginsForHost(host) {
     if (!host || typeof host !== 'string') return [];
-    const cleanHost = host.trim().replace(/^(\*\.)+/, '');
-    if (!cleanHost) return [];
+    const cleanHost = host.trim().toLowerCase().replace(/^(\*\.)+/, '').replace(/\.+$/, '');
+    if (
+      !cleanHost ||
+      !cleanHost.includes('.') ||
+      cleanHost.includes('*') ||
+      !/^[a-z0-9.-]+$/.test(cleanHost)
+    ) {
+      return [];
+    }
     return [`http://${cleanHost}/*`, `https://${cleanHost}/*`];
   }
 

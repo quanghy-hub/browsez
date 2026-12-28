@@ -24,7 +24,6 @@ from job_manager import (
     read_job_state,
     remove_quietly,
     validate_job_id,
-    write_job_state,
     write_job_state_if_current,
 )
 from runtime import native_env
@@ -74,14 +73,12 @@ def _save_state(job_id, state):
     # Atomic in job_manager: run_id re-verified and manager-owned
     # stop/pause fields merged under the job lock, in the same critical
     # section as the replace, so a stale runner cannot clobber a new run
-    # or a stop_job write in the check-then-write window.
+    # or a stop_job write in the check-then-write window. Never fall back
+    # to an unlocked full-file overwrite that could erase stop/pause/deleted.
     try:
         return bool(write_job_state_if_current(job_id, state))
     except Exception:
-        if not _run_is_current(job_id, state.get("run_id", "")):
-            return False
-        write_job_state(job_id, state)
-        return True
+        return False
 
 
 def strip_ansi(text):

@@ -26,9 +26,22 @@ async function getSiteCookies(site, storeId) {
 }
 
 function cookieDomainOf(cookie) {
-  return String(cookie?.domain || "")
-    .replace(/^\./, "")
-    .toLowerCase();
+  if (typeof cookie?.domain !== "string") {
+    return "";
+  }
+  const stripped = cookie.domain.trim().toLowerCase().replace(/^\.+/, "").replace(/\.+$/, "");
+  if (!stripped || /[\s/?#@\\:\u0000-\u001f\u007f]/.test(stripped)) {
+    return "";
+  }
+  try {
+    const parsed = new URL(`https://${stripped}`);
+    if (parsed.hostname !== stripped || parsed.port || parsed.username || parsed.password) {
+      return "";
+    }
+    return parsed.hostname;
+  } catch {
+    return "";
+  }
 }
 
 function snapshotCookie(cookie) {
@@ -87,21 +100,38 @@ function cookieBelongsToHost(cookie, host) {
 async function setCookies(cookies, activeStoreId, allowedHost) {
   let restored = 0;
   for (const cookie of cookies) {
-    if (!cookieBelongsToHost(cookie, allowedHost)) {
+    if (
+      !cookie ||
+      typeof cookie !== "object" ||
+      typeof cookie.name !== "string" ||
+      typeof cookie.value !== "string" ||
+      !cookieBelongsToHost(cookie, allowedHost)
+    ) {
       continue;
     }
+    const url = cookieUrl(cookie);
+    const cookieHost = cookieDomainOf(cookie);
+    if (!url || !cookieHost) {
+      continue;
+    }
+    const safePath =
+      typeof cookie.path === "string" &&
+      cookie.path.startsWith("/") &&
+      !/[\u0000-\u001f\u007f]/.test(cookie.path)
+        ? cookie.path
+        : "/";
     const details = {
-      url: cookieUrl(cookie),
+      url,
       name: cookie.name,
       value: cookie.value,
-      path: cookie.path || "/",
+      path: safePath,
       secure: Boolean(cookie.secure),
       httpOnly: Boolean(cookie.httpOnly),
       sameSite: cookie.sameSite,
       storeId: activeStoreId || cookie.storeId,
     };
-    if (!cookie.hostOnly && cookie.domain) {
-      details.domain = cookie.domain;
+    if (!cookie.hostOnly) {
+      details.domain = cookieHost;
     }
     if (cookie.expirationDate) {
       details.expirationDate = cookie.expirationDate;
@@ -137,7 +167,19 @@ async function withPartitionFallback(operation, details) {
 
 function cookieUrl(cookie) {
   const protocol = cookie.secure ? "https:" : "http:";
-  const host = String(cookie.domain || "").replace(/^\./, "");
-  const path = cookie.path && cookie.path.startsWith("/") ? cookie.path : "/";
-  return `${protocol}//${host}${path}`;
+  const host = cookieDomainOf(cookie);
+  if (!host) {
+    return "";
+  }
+  const rawPath =
+    typeof cookie.path === "string" &&
+    cookie.path.startsWith("/") &&
+    !/[\u0000-\u001f\u007f]/.test(cookie.path)
+      ? cookie.path
+      : "/";
+  const parsed = new URL(`${protocol}//${host}${rawPath}`);
+  if (parsed.hostname !== host) {
+    return "";
+  }
+  return parsed.href;
 }

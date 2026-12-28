@@ -200,8 +200,11 @@ function loadBackgroundWiring() {
   let messageHandler = null;
   let opened = 0;
   const context = vm.createContext({
+    URL,
     chrome: {
       runtime: {
+        id: "ext-id-123",
+        getURL: (rel = "") => `chrome-extension://ext-id-123/${rel}`,
         onMessage: {
           addListener(handler) {
             messageHandler = handler;
@@ -229,9 +232,17 @@ function loadBackgroundWiring() {
     scheduled,
     opened: () => opened,
     fireStartup: () => startupHandler(),
-    sendSyncOnOpen() {
+    sendMessage(message, sender) {
       return new Promise((resolve, reject) => {
-        messageHandler({ type: "syncOnOpen" }, {}, (response) => {
+        messageHandler(message, sender, (response) => {
+          if (response?.ok) resolve(response.data);
+          else reject(new Error(response?.error || "no response"));
+        });
+      });
+    },
+    sendSyncOnOpen(sender = { id: "ext-id-123", url: "chrome-extension://ext-id-123/src/popup.html" }) {
+      return new Promise((resolve, reject) => {
+        messageHandler({ type: "syncOnOpen" }, sender, (response) => {
           if (response?.ok) resolve(response.data);
           else reject(new Error(response?.error || "no response"));
         });

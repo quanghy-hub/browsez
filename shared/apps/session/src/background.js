@@ -43,19 +43,81 @@ const MUTATING_COMMANDS = new Set([
   "applySession",
   "restoreSwitchBackup",
   "setPacsViewerTabsEnabled",
+  "setPacsTouchScrollSpeed",
   "switchProfile",
   "cloudflareVerify",
   "cloudflarePull",
   "cloudflarePush",
   "cloudflareRestoreBackup",
   "syncOnOpen",
+  "setSyncPassphrase",
+  "clearSyncPassphrase",
 ]);
+
+// Commands a content script may call; every other command is restricted to
+// extension pages (popup / options / extension tabs).
+const CONTENT_SCRIPT_COMMANDS = new Set([
+  "getPacsViewerConfig",
+  "getPageAudioState",
+]);
+
+function isOwnExtensionOrigin(rawUrl) {
+  if (typeof rawUrl !== "string" || !rawUrl || typeof chrome.runtime?.getURL !== "function") {
+    return false;
+  }
+  try {
+    const candidate = new URL(rawUrl);
+    const base = new URL(chrome.runtime.getURL(""));
+    return Boolean(candidate.host && base.host && candidate.protocol === base.protocol && candidate.host === base.host);
+  } catch {
+    return false;
+  }
+}
+
+function isAuthorizedSender(messageType, sender) {
+  const runtimeId = chrome.runtime?.id;
+  if (!runtimeId || !sender || sender.id !== runtimeId) {
+    return false;
+  }
+  if (CONTENT_SCRIPT_COMMANDS.has(messageType)) {
+    const isExtPage = isOwnExtensionOrigin(sender.url) && (sender.frameId === undefined || sender.frameId === 0);
+    if (isExtPage) {
+      return true;
+    }
+    if (!Number.isInteger(sender.tab?.id) || !Number.isInteger(sender.frameId)) {
+      return false;
+    }
+    // content.audio.js is injected top-frame only.
+    if (messageType === "getPageAudioState" && sender.frameId !== 0) {
+      return false;
+    }
+    return true;
+  }
+  if (!isOwnExtensionOrigin(sender.url)) {
+    return false;
+  }
+  if (sender.frameId !== undefined && sender.frameId !== 0) {
+    return false;
+  }
+  if (sender.tab?.url && !isOwnExtensionOrigin(sender.tab.url)) {
+    return false;
+  }
+  return true;
+}
+
+// Keep chrome.storage.local off untrusted content-script contexts so API code,
+// keys, and saved session cookies are never readable from content scripts.
+chrome.storage?.local?.setAccessLevel?.({ accessLevel: "TRUSTED_CONTEXTS" })?.catch?.(() => {});
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.target === AUDIO_OFFSCREEN_TARGET) {
     return false;
   }
-  const work = MUTATING_COMMANDS.has(message?.type)
+  if (!message || typeof message.type !== "string" || !isAuthorizedSender(message.type, sender)) {
+    sendResponse({ ok: false, error: "Unauthorized sender." });
+    return false;
+  }
+  const work = MUTATING_COMMANDS.has(message.type)
     ? queueStateMutation(() => handleMessage(message, sender))
     : handleMessage(message, sender);
   work
@@ -116,10 +178,14 @@ async function handleMessage(message, sender) {
       return applySession(message.siteId, message.slot, message.targetMode);
     case "restoreSwitchBackup":
       return restoreSwitchBackup(message.siteId);
-    case "getPacsViewerConfig":
-      return getPacsViewerConfig(
-        message.pageUrl || sender?.url || sender?.tab?.url || "",
-      );
+    case "getPacsViewerConfig": {
+      // Never trust a content-script-supplied pageUrl (configured-site oracle).
+      const fromExtPage = isOwnExtensionOrigin(sender?.url);
+      const url = fromExtPage
+        ? (typeof message.pageUrl === "string" ? message.pageUrl : sender?.tab?.url || "")
+        : (sender?.url || sender?.tab?.url || "");
+      return getPacsViewerConfig(url);
+    }
     case "setPacsViewerTabsEnabled":
       return setPacsViewerTabsEnabled(message.siteId, message.enabled);
     case "setPacsTouchScrollSpeed":

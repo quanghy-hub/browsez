@@ -128,6 +128,7 @@ function createDevice(cloud, { profileId = "macos" } = {}) {
     console: { log() {}, error() {} },
     Date,
     URL,
+    AbortController,
     crypto,
     TextEncoder,
     TextDecoder,

@@ -4,19 +4,46 @@
   const ns = root.BrowsezSyncOrchestration || (root.BrowsezSyncOrchestration = {});
 
 // Decrypts a cloud profile without throwing: { profile } or { error }.
-async function inspectCloudProfile(cloudProfile, profileId) {
+async function inspectCloudProfile(cloudProfile, profileId, options = {}) {
   try {
-    return { profile: await decryptCloudProfile(cloudProfile, profileId) };
+    return { profile: await decryptCloudProfile(cloudProfile, profileId, options) };
   } catch (error) {
     return { error };
   }
 }
 
-function cloudSitesMatch(localState, profile) {
+function canonicalStringifySync(value) {
+  if (Array.isArray(value)) return `[${value.map(canonicalStringifySync).join(",")}]`;
+  if (value && typeof value === "object") {
+    return `{${Object.keys(value)
+      .sort()
+      .filter((key) => value[key] !== undefined)
+      .map((key) => `${JSON.stringify(key)}:${canonicalStringifySync(value[key])}`)
+      .join(",")}}`;
+  }
+  const encoded = JSON.stringify(value);
+  return encoded === undefined ? "null" : encoded;
+}
+
+function cloudSitesMatch(localState, profile, localVolumes) {
   const remoteSites = normalizeState({
     sites: Array.isArray(profile?.sites) ? profile.sites : [],
   }).sites;
-  return JSON.stringify(remoteSites) === JSON.stringify(localState.sites);
+  if (canonicalStringifySync(remoteSites) !== canonicalStringifySync(localState.sites)) {
+    return false;
+  }
+  const settings = profile?.settings;
+  if (
+    localVolumes !== undefined &&
+    settings &&
+    Object.prototype.hasOwnProperty.call(settings, SYNC_SITE_VOLUMES_KEY)
+  ) {
+    return (
+      canonicalStringifySync(settings[SYNC_SITE_VOLUMES_KEY] || {}) ===
+      canonicalStringifySync(localVolumes || {})
+    );
+  }
+  return true;
 }
 
 // A passphrase that does not open the cloud profile is reported as such:
@@ -44,13 +71,15 @@ async function applyDecodedCloudProfile(profileId, profile) {
   const payload = { [PROFILES_KEY]: profiles };
   // The working state belongs to the active profile only; never write
   // another profile's sites into it.
-  if ((await getActiveProfileId()) === profileId) {
+  const isActive = (await getActiveProfileId()) === profileId;
+  if (isActive) {
     payload[STORAGE_KEY] = { sites: targetSites };
   }
   await chrome.storage.local.set(payload);
 
   const settings = profile?.settings;
   if (
+    isActive &&
     settings &&
     Object.prototype.hasOwnProperty.call(settings, SYNC_SITE_VOLUMES_KEY)
   ) {
@@ -59,15 +88,15 @@ async function applyDecodedCloudProfile(profileId, profile) {
   return { sites: targetSites };
 }
 
-async function decryptCloudProfile(remoteProfile, profileId) {
+async function decryptCloudProfile(remoteProfile, profileId, options = {}) {
   if (
     !remoteProfile ||
     typeof remoteProfile.encrypted !== "string" ||
     !remoteProfile.encrypted
   ) {
     // Profiles pushed by very old versions were plaintext JSON. Once this
-    // device holds sync keys, plaintext can only come from someone other
-    // than our own devices, so it is never applied.
+    // device holds sync keys (incl. pending/cached session passphrase),
+    // plaintext can only come from someone other than our own devices.
     if (await hasSyncEncryptionKey()) {
       throw new Error(
         "The cloud profile is not end-to-end encrypted, so it was not applied. Push from a trusted device to replace it.",
@@ -75,8 +104,15 @@ async function decryptCloudProfile(remoteProfile, profileId) {
     }
     return remoteProfile || {};
   }
+  const seenSeq =
+    !options.allowOlderSeq &&
+    typeof ns.baselineSeq === "function" &&
+    typeof ns.getSyncBaselines === "function"
+      ? ns.baselineSeq((await ns.getSyncBaselines())[profileId])
+      : 0;
   const plaintext = await decryptSyncPayload(remoteProfile.encrypted, {
     profileId,
+    ...(seenSeq > 0 ? { syncSeq: seenSeq } : {}),
   });
   let parsed;
   try {

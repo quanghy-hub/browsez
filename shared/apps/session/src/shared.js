@@ -71,7 +71,8 @@ function isPublicSuffixLike(domain) {
 function siteCookieDomains(host) {
   const clean = String(host || "")
     .toLowerCase()
-    .replace(/^\.+/, "");
+    .replace(/^\.+/, "")
+    .replace(/\.+$/, "");
   if (!clean) {
     return [];
   }

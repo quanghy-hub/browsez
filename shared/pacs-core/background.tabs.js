@@ -43,23 +43,18 @@ async function ensureIncognitoAccess() {
 
 async function createSessionTab(mode) {
   if (mode === "incognito") {
-    if (typeof chrome.windows?.create === "function") {
-      try {
-        const window = await chrome.windows.create({
-          focused: true,
-          incognito: true,
-        });
-        const [tab] = window?.tabs || [];
-        if (tab?.id) {
-          return tab;
-        }
-      } catch (_) {
-        // Fall back to tabs.create if window management is unsupported on mobile
-      }
+    if (typeof chrome.windows?.create !== "function") {
+      throw new Error("Incognito windows are not supported on this browser.");
     }
-    return chrome.tabs.create({
-      active: true,
+    const window = await chrome.windows.create({
+      focused: true,
+      incognito: true,
     });
+    const [tab] = window?.tabs || [];
+    if (!tab?.id || tab.incognito !== true) {
+      throw new Error("Could not open an incognito window; refusing to fall back to a normal tab.");
+    }
+    return tab;
   }
 
   return chrome.tabs.create({

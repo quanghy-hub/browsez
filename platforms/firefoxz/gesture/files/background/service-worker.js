@@ -3,7 +3,16 @@
 // background/imports.js (single source of truth, được build.js kiểm tra).
 if (typeof importScripts === 'function') {
     importScripts('/shared/namespace.js', '/background/imports.js');
-    importScripts(...GestureExtension.background.SW_IMPORT_PATHS);
+    // Nạp từng file trong try/catch: một module phụ (vd offline-translation) lỗi không
+    // còn giết toàn bộ background script — các listener ở dưới vẫn đăng ký và trả lỗi rõ
+    // ràng cho từng message cần module đã hỏng.
+    for (const importPath of GestureExtension.background.SW_IMPORT_PATHS || []) {
+        try {
+            importScripts(importPath);
+        } catch (error) {
+            console.error(`[GestureExtension] Bỏ qua module lỗi khi nạp: ${importPath}`, error);
+        }
+    }
 }
 
 const { STORAGE_KEY } = GestureExtension.shared.config;
@@ -11,6 +20,19 @@ const { STORAGE_KEY } = GestureExtension.shared.config;
 const getStoredConfig = () => GestureExtension.shared.storage.getConfig();
 
 const isExtensionPageSender = (sender) => !sender?.tab && (!sender?.id || sender.id === chrome.runtime?.id);
+
+const isOffscreenEngineSender = (sender) => {
+    let parsed;
+    try {
+        parsed = new URL(String(sender?.url || ''));
+    } catch {
+        return false;
+    }
+    if (parsed.protocol !== 'chrome-extension:' && parsed.protocol !== 'moz-extension:') return false;
+    if (parsed.pathname !== '/offscreen/engine.html') return false;
+    const runtimeId = chrome.runtime?.id;
+    return !runtimeId || parsed.host === runtimeId;
+};
 
 // Nạp sẵn engine + model dịch offline khi background khởi động (nếu đã bật + có model).
 const prewarmOffline = GestureExtension.background.offlineTranslation?.prewarm;
@@ -31,6 +53,16 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
         .catch((error) => {
             console.error('[GestureExtension] Failed to schedule Cloudflare sync', error);
         });
+});
+
+// Đăng ký lại alarm auto-sync sau cài mới/cập nhật và xoá mốc prewarm để lượt wake kế tiếp được nạp engine.
+chrome.runtime.onInstalled?.addListener(() => {
+    try {
+        chrome.storage.local.remove?.('gestureOfflinePrewarmAt');
+    } catch {
+        // Storage không khả dụng: mốc prewarm cũ chỉ làm chậm prewarm, không hỏng background script.
+    }
+    GestureExtension.shared.cloudflareSync?.scheduleAutoSync?.(getStoredConfig)?.catch(() => {});
 });
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -88,7 +120,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 break;
             case 'gesture-ext/offscreen-idle':
                 // Offscreen (dịch offline) rảnh lâu → đóng để giải phóng WASM.
-                if (!sender.tab && String(sender.url || '').endsWith('/offscreen/engine.html')) {
+                // Exact-match the parsed sender URL (extension origin + exact path), not a
+                // substring: 'https://evil.test/offscreen/engine.html' must not qualify.
+                if (!sender.tab && isOffscreenEngineSender(sender)) {
                     await globalThis.BrowsezOffscreen?.closeOffscreenDocument?.();
                 }
                 sendResponse({ ok: true });

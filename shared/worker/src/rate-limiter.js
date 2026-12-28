@@ -23,15 +23,18 @@ export class RateLimiter {
     if (this.timestamps === null) {
       this.timestamps = (this.storage ? await this.storage.get('timestamps') : null) || [];
     }
-    this.timestamps = this.timestamps.filter((ts) => now - ts < RATE_LIMIT_WINDOW_MS);
-    if (!peek) {
-      this.timestamps.push(now);
+    const recent = this.timestamps.filter((ts) => now - ts < RATE_LIMIT_WINDOW_MS);
+    const limited = recent.length >= max;
+    if (!peek && !limited) {
+      const next = [...recent, now];
       if (this.storage) {
-        await this.storage.put('timestamps', this.timestamps);
+        await this.storage.put('timestamps', next);
       }
+      this.timestamps = next;
+    } else {
+      this.timestamps = recent;
     }
 
-    const limited = peek ? this.timestamps.length >= max : this.timestamps.length > max;
     return new Response(JSON.stringify({ ok: true, limited }), {
       headers: { 'Content-Type': 'application/json' },
     });

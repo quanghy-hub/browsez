@@ -110,9 +110,11 @@
 
     let message = {};
     if (typeof typeOrMessage === 'string') {
-      message = { type: typeOrMessage, payload, ...payload };
+      const extra = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
+      message = { ...extra, type: typeOrMessage, payload };
     } else if (typeof typeOrMessage === 'object' && typeOrMessage !== null) {
-      message = { ...typeOrMessage, ...payload };
+      const extra = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
+      message = { ...extra, ...typeOrMessage };
     }
 
     return new Promise((resolve, reject) => {
@@ -191,10 +193,19 @@
    */
   function sanitizeFilename(input) {
     if (typeof input !== 'string') return '';
-    return input
+    let name = input
+      // eslint-disable-next-line no-control-regex
+      .replace(/[\u0000-\u001F\u007F\u202A-\u202E\u2066-\u2069]/g, '')
       .replace(/[<>:"/\\|?*]+/g, '_')
       .replace(/\s+/g, ' ')
-      .trim();
+      .trim()
+      .replace(/[. ]+$/g, '');
+    if (!name || name === '.' || name === '..') return '';
+    const stem = name.replace(/\.[^.]*$/, '');
+    if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(stem)) {
+      name = `_${name}`;
+    }
+    return name.slice(0, 200).replace(/[. ]+$/g, '');
   }
 
   /**

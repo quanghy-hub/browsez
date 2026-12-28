@@ -929,6 +929,35 @@ module.exports = async ({ runTest, assert }) => {
         assert.ok(!env.state.fingerprintConfig(base).includes('k1'), 'fingerprint must not embed the plaintext apiKey');
     });
 
+    await runTest('cloudflareSync: pushConfig strips legacy top-level translate/ocr provider secrets', async () => {
+        const env = createSyncEnv({
+            initialMemory: {
+                gestureSyncWorkerUrl: 'https://sync.example.com',
+                gestureSyncApiCode: 'bearer-token',
+                gestureSyncProfile: 'macbook',
+                gestureSyncRevision: 4
+            },
+            fetchImpl: async (_url, opts) => ({
+                ok: true,
+                status: 200,
+                json: async () => ({ revision: opts?.method === 'PUT' ? 5 : 4, profiles: {} })
+            })
+        });
+        const legacyCfg = {
+            ...env.getStoredConfig(),
+            translate: { providers: { deepl: { apiKey: 'legacy-tr-secret', endpoint: 'https://legacy-tr.example' } } },
+            ocr: { providers: { ocrspace: { apiKey: 'legacy-ocr-secret', endpoint: 'https://legacy-ocr.example' } } }
+        };
+        await env.api.pushConfig(legacyCfg);
+        const putCall = env.fetchCalls.find((c) => c.opts?.method === 'PUT');
+        assert.ok(putCall, 'expected PUT request');
+        const uploaded = putCall.body.profile.settings.config;
+        assert.equal(uploaded.translate?.providers?.deepl?.apiKey, '', 'legacy top-level translate apiKey must be stripped');
+        assert.equal(uploaded.translate?.providers?.deepl?.endpoint, '', 'legacy top-level translate endpoint must be stripped');
+        assert.equal(uploaded.ocr?.providers?.ocrspace?.apiKey, '', 'legacy top-level ocr apiKey must be stripped');
+        assert.equal(uploaded.ocr?.providers?.ocrspace?.endpoint, '', 'legacy top-level ocr endpoint must be stripped');
+    });
+
     await runTest('cloudflareSyncAuto: failed auto-sync reschedules with backoff instead of stalling', async () => {
         const env = createSyncEnv({
             initialMemory: {

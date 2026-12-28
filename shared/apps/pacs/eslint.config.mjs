@@ -54,6 +54,7 @@ export default [
         getState: "writable",
         setState: "writable",
         normalizeState: "writable",
+        normalizeSite: "writable",
         getActiveTabInfo: "writable",
         getAudioVolumeState: "writable",
         getPageAudioState: "writable",
@@ -227,7 +228,8 @@ export default [
         refreshCryptoStatus: "writable",
         ensureAudioContentScript: "writable",
         maybeInjectPacsScripts: "writable",
-        queueStateMutation: "writable"
+        queueStateMutation: "writable",
+        AbortController: "readonly"
       }
     },
     rules: {

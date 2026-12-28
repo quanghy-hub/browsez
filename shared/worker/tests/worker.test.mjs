@@ -197,11 +197,11 @@ test('RateLimiter Durable Object tracks requests and persists to storage', async
     assert.equal(body.limited, false);
   }
 
-  // 61st request in the window triggers rate limit
+  // 61st request in the window triggers rate limit without growing stored timestamps
   const overRes = await limiter.fetch(new Request('https://rate-limiter/check'));
   const overBody = await overRes.json();
   assert.equal(overBody.limited, true);
-  assert.equal(store.get('timestamps').length, 61);
+  assert.equal(store.get('timestamps').length, 60);
 });
 
 test('worker integrates with Durable Object RATE_LIMITER binding', async () => {
@@ -538,4 +538,98 @@ test('backup b holds the state from before a write and is refreshed at most hour
   // Further writes within the hour do not overwrite b.
   await put({ baseRevision: two.revision, groups: { list: ['Home', 'New'] } });
   assert.equal(backupB().revision, one.revision);
+});
+
+test('worker rejects oversized chunked bodies, caps profiles, clamps future tombstones, and preserves 405 buckets', async () => {
+  const bucket = createMockBucket();
+  const env = { SYNC_API_KEY: 'secret-key', EXTENSION_BUCKET: bucket };
+
+  // Stream >2MB with no Content-Length header -> 413 without relying on header.
+  const chunk = new Uint8Array(1024 * 1024);
+  let sent = 0;
+  const stream = new ReadableStream({
+    pull(controller) {
+      if (sent >= 3) {
+        controller.close();
+        return;
+      }
+      sent += 1;
+      controller.enqueue(chunk);
+    },
+  });
+  const chunkedReq = new Request('https://worker.example/sync/homepage/state', {
+    method: 'PUT',
+    headers: {
+      Authorization: 'Bearer secret-key',
+      'Content-Type': 'application/json',
+      'CF-Connecting-IP': '198.51.100.77',
+    },
+    body: stream,
+    duplex: 'half',
+  });
+  const chunkedRes = await worker.fetch(chunkedReq, env);
+  assert.equal(chunkedRes.status, 413);
+
+  // Too many profiles -> 413.
+  const profiles = Object.fromEntries(Array.from({ length: 33 }, (_, i) => [`p${i}`, {}]));
+  const profRes = await worker.fetch(
+    authed('/sync/homepage/state', {
+      method: 'PUT',
+      headers: { 'CF-Connecting-IP': '198.51.100.77' },
+      body: { profiles },
+    }),
+    env,
+  );
+  assert.equal(profRes.status, 413);
+
+  // Far-future tombstone timestamp is clamped to now + 24h.
+  const before = Date.now();
+  const tsRes = await worker.fetch(
+    authed('/sync/homepage/state', {
+      method: 'PUT',
+      headers: { 'CF-Connecting-IP': '198.51.100.77' },
+      body: { deletedGroupsMap: { Old: Number.MAX_SAFE_INTEGER } },
+    }),
+    env,
+  );
+  assert.equal(tsRes.status, 200);
+  const tsData = await tsRes.json();
+  assert.ok(tsData.deletedGroupsMap.Old <= before + 24 * 60 * 60 * 1000 + 5000);
+
+  // 405 on unsupported method does not consume per-IP write budget.
+  for (let i = 0; i < 40; i += 1) {
+    const res = await worker.fetch(
+      authed('/sync/homepage/backup/a', {
+        method: 'PUT',
+        headers: { 'CF-Connecting-IP': '198.51.100.42' },
+        body: {},
+      }),
+      env,
+    );
+    assert.equal(res.status, 405);
+  }
+  const allowedAfter405 = await worker.fetch(
+    authed('/sync/homepage/state', {
+      method: 'PUT',
+      headers: { 'CF-Connecting-IP': '198.51.100.42' },
+      body: { links: [] },
+    }),
+    env,
+  );
+  assert.equal(allowedAfter405.status, 200);
+
+  // 429 carries Cache-Control: no-store.
+  let rateRes = null;
+  for (let i = 0; i < 31; i += 1) {
+    rateRes = await worker.fetch(
+      authed('/sync/homepage/state', {
+        method: 'PUT',
+        headers: { 'CF-Connecting-IP': '198.51.100.42' },
+        body: { links: [] },
+      }),
+      env,
+    );
+  }
+  assert.equal(rateRes.status, 429);
+  assert.equal(rateRes.headers.get('Cache-Control'), 'no-store');
 });

@@ -57,6 +57,13 @@ test('foundation-kit: sendRuntimeMessage wraps chrome.runtime.sendMessage', asyn
   const res = await sendRuntimeMessage('test_action', { foo: 'bar' }, { extApi: mockApi, unwrapResult: true });
   assert.deepEqual(res, { echoed: { foo: 'bar' } });
 
+  const spoofCheck = await sendRuntimeMessage('test_action', { type: 'evil_override', foo: 'bar' }, { extApi: {
+    runtime: {
+      sendMessage: (msg, callback) => callback({ ok: true, data: msg.type })
+    }
+  }, unwrapResult: true });
+  assert.equal(spoofCheck, 'test_action');
+
   await assert.rejects(
     async () => sendRuntimeMessage('error_case', {}, { extApi: mockApi }),
     /Failed purposely/
@@ -66,6 +73,11 @@ test('foundation-kit: sendRuntimeMessage wraps chrome.runtime.sendMessage', asyn
 test('foundation-kit: sanitizeFilename removes forbidden chars', () => {
   assert.equal(sanitizeFilename('file/name:with*illegal?"chars|<>.mp4'), 'file_name_with_illegal_chars_.mp4');
   assert.equal(sanitizeFilename('  spaced   name   '), 'spaced name');
+  assert.equal(sanitizeFilename('..'), '');
+  assert.equal(sanitizeFilename('.'), '');
+  assert.equal(sanitizeFilename('CON.txt'), '_CON.txt');
+  assert.equal(sanitizeFilename('a\u202Egpj.exe'), 'agpj.exe');
+  assert.equal(sanitizeFilename('x'.repeat(300)).length, 200);
   assert.equal(sanitizeFilename(null), '');
 });
 

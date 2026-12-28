@@ -10,6 +10,7 @@ import {
   mergeLocalAddsIntoRemote
 } from '../src/newtab/sync-api.js';
 import { AUTO_RESTORE_INTERVAL_MS, createSyncController } from '../src/newtab/sync-controller.js';
+import { createRestoreOps } from '../src/newtab/sync-controller-restore.js';
 import { mockChromeStorage, mockGlobal } from './test-globals.mjs';
 
 /* ========== GROUP TOMBSTONES vs RE-CREATION ========== */
@@ -348,4 +349,76 @@ test('keyboard reordering moves links and groups one slot', (t) => {
   assert.equal(store.moveGroup('H', -1), true);
   assert.deepEqual(store.groups.list, ['P', 'H', 'G']);
   assert.equal(store.moveGroup('P', 1), false, 'single pinned group stays put');
+});
+
+test('onRestoreClick aborts when sync config changes during or after backup preview fetch', async (t) => {
+  mockChromeStorage(t, { links: [], groups: { list: ['Work'], pinned: [], selected: 'Work' } });
+  let resolveFetch;
+  const fetchPromise = new Promise((resolve) => {
+    resolveFetch = resolve;
+  });
+  let puts = 0;
+  mockGlobal(t, 'fetch', async (_url, opts) => {
+    if (opts?.method === 'PUT') {
+      puts += 1;
+      return { ok: true, status: 200, json: async () => ({ revision: 2 }) };
+    }
+    return fetchPromise;
+  });
+
+  const dom = syncDom();
+  dom.syncApiCodeInput.value = 'code-a';
+  let replaced = 0;
+  const store = new StateStore();
+  store.links = [{ _id: 'keep', parent: 'Work', url: 'https://keep.example' }];
+  const state = {
+    pendingEpoch: 0,
+    configEpoch: 0,
+    disposed: false,
+    isRestoring: false,
+    isBackupRestoring: false,
+    armedRestore: null
+  };
+  let currentKey = 'a';
+  const restoreOps = createRestoreOps({
+    applyRemoteState: () => {},
+    dom,
+    formatSyncStamp: () => 'now',
+    getRevision: () => 1,
+    getState: () => store,
+    refreshSettingsControls: () => {},
+    render: () => {},
+    replaceState: () => {
+      replaced += 1;
+    },
+    revisionText: (rev) => `rev ${rev}`,
+    saveData: () => true,
+    setSyncStatus: (msg) => {
+      dom.syncStatus.textContent = msg;
+    },
+    state,
+    captureSyncEpoch: () => ({
+      pendingEpoch: state.pendingEpoch,
+      configEpoch: state.configEpoch,
+      configKey: currentKey
+    }),
+    isStaleSyncEpoch: (cap) => cap.configKey !== currentKey || cap.configEpoch !== state.configEpoch
+  });
+
+  const button = { textContent: 'Restore A' };
+  const firstClick = restoreOps.onRestoreClick('a', button);
+  // Switch sync account while first-click backup preview fetch is in flight.
+  dom.syncApiCodeInput.value = 'code-b';
+  currentKey = 'b';
+  state.configEpoch += 1;
+  resolveFetch({
+    ok: true,
+    status: 200,
+    json: async () => ({ backupUpdatedAt: '2026-12-28T00:00:00Z', links: [{ _id: 'old' }] })
+  });
+  await firstClick;
+  assert.equal(button.textContent, 'Restore A', 'stale preview must not arm restore button');
+  assert.match(dom.syncStatus.textContent, /cancelled/i);
+  assert.equal(replaced, 0);
+  assert.equal(puts, 0);
 });

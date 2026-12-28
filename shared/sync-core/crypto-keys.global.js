@@ -23,10 +23,13 @@ async function getSyncEncryptionKey() {
   return key;
 }
 
-// True when this device holds any sync key material (passphrase record or
-// local key). Never creates a key.
+// True when this device holds any sync key material (persisted passphrase
+// record, pending/cached session passphrase, or local key). Never creates a key.
 async function hasSyncEncryptionKey() {
   if (await getPassphraseRecord()) {
+    return true;
+  }
+  if ((await getPendingPassphrase()) || (await getCachedPassphrase())) {
     return true;
   }
   return Boolean(await getStoredSyncEncryptionKey());

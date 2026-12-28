@@ -500,7 +500,7 @@ function createSessionHarness(options = {}) {
         const newWin = {
           id: 99,
           incognito: createData.incognito,
-          tabs: [{ id: 88, url: "" }],
+          tabs: [{ id: 88, url: "", incognito: Boolean(createData.incognito) }],
         };
         createdWindows.push(newWin);
         return newWin;
@@ -563,3 +563,46 @@ function createSessionHarness(options = {}) {
     createdWindows,
   };
 }
+
+test("cookie domain parsing rejects URL parser-confusion payloads", async () => {
+  const harness = createSessionHarness();
+  assert.equal(
+    await harness.call(`cookieBelongsToHost({ domain: "other.example?.hospital.example", hostOnly: true }, "hospital.example")`),
+    false,
+  );
+  assert.equal(
+    await harness.call(`cookieBelongsToHost({ domain: "other.example/.hospital.example", hostOnly: true }, "hospital.example")`),
+    false,
+  );
+  assert.equal(
+    await harness.call(`cookieUrl({ domain: "other.example#.hospital.example", secure: true, path: "/" })`),
+    "",
+  );
+  assert.equal(
+    await harness.call(`cookieUrl({ domain: ".sub.hospital.example", secure: true, path: "/api" })`),
+    "https://sub.hospital.example/api",
+  );
+});
+
+test("restoreSite validates site URL/host and permission", async () => {
+  const denied = createSessionHarness({ denyPermissions: true });
+  await assert.rejects(
+    () => denied.call(`restoreSite({ id: "x", origin: "https://evil.example", host: "evil.example" }, 0)`),
+    /permission/,
+  );
+  const allowed = createSessionHarness();
+  await assert.rejects(
+    () => allowed.call(`restoreSite({ id: "x", origin: "javascript:alert(1)", host: "com" }, 0)`),
+    /valid http or https/,
+  );
+});
+
+test("createSessionTab fails closed when incognito window is unavailable", async () => {
+  const harness = createSessionHarness();
+  harness.context.chrome.windows = undefined;
+  await assert.rejects(
+    () => harness.call(`createSessionTab("incognito")`),
+    /Incognito windows are not supported/,
+  );
+  assert.equal(harness.createdTabs.length, 0);
+});

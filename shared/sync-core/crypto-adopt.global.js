@@ -49,11 +49,17 @@ async function adoptCloudPassphraseSalt(passphrase, remoteProfiles) {
     return null;
   }
   let attempts = 0;
+  let totalIterations = 0;
+  const MAX_TOTAL_ADOPT_ITERATIONS = 8000000;
   for (const envelope of envelopes) {
     if (attempts >= MAX_ENVELOPE_ATTEMPTS) {
       break;
     }
+    if (totalIterations + envelope.iterations > MAX_TOTAL_ADOPT_ITERATIONS) {
+      break;
+    }
     attempts += 1;
+    totalIterations += envelope.iterations;
     try {
       const saltBytes = ns.base64ToBytes(envelope.salt);
       const key = await ns.derivePassphraseKey(
@@ -85,12 +91,14 @@ function storedKeyCandidates(record, envelope) {
     return [];
   }
   const candidates = [];
-  if (record.salt === envelope.salt) {
+  if (record.salt === envelope.salt && record.iterations === envelope.iterations) {
     candidates.push(record.key);
   }
   [ns.extraKeyId(envelope.iterations, envelope.salt), envelope.salt].forEach(
     (id) => {
-      const entry = record.extraKeys[id];
+      const entry = Object.prototype.hasOwnProperty.call(record.extraKeys, id)
+        ? record.extraKeys[id]
+        : null;
       if (entry?.key) {
         candidates.push(entry.key);
       }

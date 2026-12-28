@@ -25,13 +25,20 @@ export const MAX_REQUEST_BODY_BYTES = 2 * 1024 * 1024;
 export const MAX_ENCRYPTED_PROFILE_BYTES = 1536 * 1024;
 // One person has a few thousand bookmarks at most; 20k leaves plenty of room.
 export const MAX_STATE_LINKS = 20000;
+export const MAX_STATE_PROFILES = 32;
+export const MAX_STATE_GROUPS = 500;
+export const MAX_GROUP_NAME_CHARS = 200;
+export const MAX_TOMBSTONE_ENTRIES = 25000;
+export const MAX_STATE_BYTES = 8 * 1024 * 1024;
+export const READ_RATE_LIMIT_MAX_REQUESTS = 120;
 const RATE_LIMIT_MAX_TRACKED_IPS = 10000;
 const rateBuckets = new Map();
 
 /**
  * Sliding-window limiter. `peek` checks the budget without spending it:
  * limited once `max` requests are in the window. Otherwise the request is
- * recorded and limited when it is over `max`.
+ * recorded (capped at `max` entries to avoid unbounded memory growth) and
+ * limited when already at `max`.
  */
 export function isRateLimited(key, { max = RATE_LIMIT_MAX_REQUESTS, peek = false } = {}) {
   const now = Date.now();
@@ -43,7 +50,12 @@ export function isRateLimited(key, { max = RATE_LIMIT_MAX_REQUESTS, peek = false
     else rateBuckets.delete(key);
     return recent.length >= max;
   }
-  recent.push(now);
+  const limited = recent.length >= max;
+  if (!limited) {
+    recent.push(now);
+  }
+  // Refresh insertion order so FIFO eviction below drops the stalest key.
+  rateBuckets.delete(key);
   rateBuckets.set(key, recent);
 
   if (rateBuckets.size > RATE_LIMIT_MAX_TRACKED_IPS) {
@@ -55,9 +67,14 @@ export function isRateLimited(key, { max = RATE_LIMIT_MAX_REQUESTS, peek = false
         rateBuckets.delete(trackedKey);
       }
     }
+    while (rateBuckets.size > RATE_LIMIT_MAX_TRACKED_IPS) {
+      const oldestKey = rateBuckets.keys().next().value;
+      if (oldestKey === key) break;
+      rateBuckets.delete(oldestKey);
+    }
   }
 
-  return recent.length > max;
+  return limited;
 }
 
 export async function checkRateLimit(key, env, { max = RATE_LIMIT_MAX_REQUESTS, peek = false } = {}) {
@@ -128,14 +145,22 @@ export function encodeText(value) {
 }
 
 export async function isAuthorized(request, env) {
-  const expected = env.SYNC_API_KEY || '';
+  const expected = env?.SYNC_API_KEY || '';
   const actual = getBearerToken(request);
   if (!expected || !actual) return false;
 
   const expectedBytes = encodeText(expected);
   const actualBytes = encodeText(actual);
-  if (expectedBytes.length !== actualBytes.length) return false;
 
+  if (typeof crypto?.subtle?.digest === 'function' && typeof crypto?.subtle?.timingSafeEqual === 'function') {
+    const [expectedHash, actualHash] = await Promise.all([
+      crypto.subtle.digest('SHA-256', expectedBytes),
+      crypto.subtle.digest('SHA-256', actualBytes),
+    ]);
+    return crypto.subtle.timingSafeEqual(new Uint8Array(expectedHash), new Uint8Array(actualHash));
+  }
+
+  if (expectedBytes.length !== actualBytes.length) return false;
   if (typeof crypto?.subtle?.timingSafeEqual === 'function') {
     return crypto.subtle.timingSafeEqual(expectedBytes, actualBytes);
   }

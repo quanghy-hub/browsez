@@ -4,6 +4,7 @@ import {
   APP_ID_PATTERN,
   BACKUP_SLOT_PATTERN,
   MAX_REQUEST_BODY_BYTES,
+  READ_RATE_LIMIT_MAX_REQUESTS,
   WRITE_RATE_LIMIT_MAX_REQUESTS,
   checkRateLimit,
   errorResponse,
@@ -27,7 +28,7 @@ import {
 
 export { RateLimiter };
 
-const WRITE_METHODS = new Set(['PUT', 'PATCH', 'POST', 'DELETE']);
+const ALLOWED_STATE_METHODS = new Set(['GET', 'PUT']);
 
 // Returns null when the segment is not valid percent-encoding.
 function decodeSegment(value) {
@@ -62,6 +63,7 @@ function tooManyRequests() {
     headers: {
       ...CORS_HEADERS,
       'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
       'Retry-After': '60',
     },
   });
@@ -83,12 +85,45 @@ async function readJsonBody(request) {
   if (Number.isFinite(declared) && declared > MAX_REQUEST_BODY_BYTES) {
     return { error: errorResponse('Request body too large', 413) };
   }
-  const buffer = await request.arrayBuffer();
-  if (buffer.byteLength > MAX_REQUEST_BODY_BYTES) {
-    return { error: errorResponse('Request body too large', 413) };
+  let bytes;
+  const reader = request.body?.getReader?.();
+  if (reader) {
+    const chunks = [];
+    let total = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const chunk = value instanceof Uint8Array ? value : new Uint8Array(value);
+        total += chunk.byteLength;
+        if (total > MAX_REQUEST_BODY_BYTES) {
+          await reader.cancel?.().catch(() => {});
+          return { error: errorResponse('Request body too large', 413) };
+        }
+        chunks.push(chunk);
+      }
+    } finally {
+      reader.releaseLock?.();
+    }
+    bytes = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+  } else {
+    const buffer = await request.arrayBuffer();
+    if (buffer.byteLength > MAX_REQUEST_BODY_BYTES) {
+      return { error: errorResponse('Request body too large', 413) };
+    }
+    bytes = new Uint8Array(buffer);
   }
   try {
-    return { body: JSON.parse(new TextDecoder().decode(buffer)) };
+    const body = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return { error: errorResponse('Invalid JSON body', 400) };
+    }
+    return { body };
   } catch {
     return { error: errorResponse('Invalid JSON body', 400) };
   }
@@ -103,7 +138,8 @@ export default {
   async scheduled(event, env, _ctx) {
     if (env?.EXTENSION_BUCKET) {
       // The cron event carries the scheduled time; tests pin it that way.
-      const scheduledTime = Number(event?.scheduledTime);
+      const rawTime = event?.scheduledTime;
+      const scheduledTime = typeof rawTime === 'number' && Number.isFinite(rawTime) && rawTime > 0 ? rawTime : NaN;
       const now = Number.isFinite(scheduledTime) ? new Date(scheduledTime) : new Date();
       await runScheduledBackups(env.EXTENSION_BUCKET, now);
     }
@@ -166,13 +202,26 @@ export default {
       await checkRateLimit(authFailureKey, env, { max: AUTH_FAILURE_LIMIT });
       return errorResponse('Unauthorized', 401);
     }
+    // Validate allowed HTTP method before spending per-app/per-IP budgets.
+    if (route.slot !== null && request.method !== 'GET') {
+      return errorResponse('Method not allowed', 405);
+    }
+    if (route.slot === null && !ALLOWED_STATE_METHODS.has(request.method)) {
+      return errorResponse('Method not allowed', 405);
+    }
     if (await checkRateLimit(`${clientIp}:${appId}`, env)) {
       return tooManyRequests();
     }
-    // Writes also spend a per-IP budget that does not mention the app id, so
-    // rotating the app id segment cannot buy unlimited writes (and objects).
+    // Reads and writes also spend cross-appId per-IP budgets so rotating
+    // appId segments cannot bypass limits.
     if (
-      WRITE_METHODS.has(request.method) &&
+      request.method === 'GET' &&
+      (await checkRateLimit(`read:${clientIp}`, env, { max: READ_RATE_LIMIT_MAX_REQUESTS }))
+    ) {
+      return tooManyRequests();
+    }
+    if (
+      request.method === 'PUT' &&
       (await checkRateLimit(`write:${clientIp}`, env, { max: WRITE_RATE_LIMIT_MAX_REQUESTS }))
     ) {
       return tooManyRequests();

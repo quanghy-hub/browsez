@@ -11,6 +11,7 @@
   let viewerTabsEnabled = false;
   let touchScrollSpeed = 1;
   let viewerNameTimer = null;
+  let viewerNameStopTimer = null;
   let originalOpen = null;
   let wrappedOpen = null;
   let textareaAutoSizeTimer = null;
@@ -727,19 +728,29 @@
       };
       if (fetchFn) {
         let result;
+        const controller = typeof AbortController === "function" ? new AbortController() : null;
+        const timer = controller && typeof window.setTimeout === "function"
+          ? window.setTimeout(() => controller.abort(), 15000)
+          : null;
         try {
           result = fetchFn.call(window, "Report.do", {
             method: "POST",
             credentials: "same-origin",
+            redirect: "manual",
             body,
+            ...(controller ? { signal: controller.signal } : {}),
           });
         } catch {
+          if (timer !== null && typeof window.clearTimeout === "function") window.clearTimeout(timer);
           return;
         }
         Promise.resolve(result)
           .then(async (response) => {
             try {
               if (generation !== reportFillGeneration || !viewerTabsEnabled) {
+                return;
+              }
+              if (response && typeof response === "object" && response.ok === false) {
                 return;
               }
               let text = null;
@@ -751,9 +762,13 @@
               handleText(text);
             } catch {
               // Ignore response-read failures.
+            } finally {
+              if (timer !== null && typeof window.clearTimeout === "function") window.clearTimeout(timer);
             }
           })
-          .catch(() => {});
+          .catch(() => {
+            if (timer !== null && typeof window.clearTimeout === "function") window.clearTimeout(timer);
+          });
       } else {
         requestReportViaXhr(XHRCtor, body)
           .then((text) => handleText(text))
@@ -778,6 +793,11 @@
         const xhr = new XHRCtor();
         xhr.open("POST", "Report.do", true);
         try {
+          xhr.timeout = 15000;
+        } catch {
+          // Ignore timeout assignment failures.
+        }
+        try {
           if (typeof xhr.setRequestHeader === "function") {
             xhr.setRequestHeader("Content-Type", "application/x-www-form-urlencoded");
           }
@@ -786,6 +806,10 @@
         }
         const onLoad = () => {
           try {
+            if (typeof xhr.status === "number" && xhr.status !== 0 && (xhr.status < 200 || xhr.status >= 300)) {
+              done(null);
+              return;
+            }
             done(xhr.responseText);
           } catch {
             done(null);
@@ -801,8 +825,12 @@
             done(null);
           }
         };
+        const onFail = () => done(null);
         try {
           xhr.onload = onLoad;
+          xhr.onerror = onFail;
+          xhr.onabort = onFail;
+          xhr.ontimeout = onFail;
         } catch {
           // Ignore handler assignment failures.
         }
@@ -1096,12 +1124,15 @@
           t !== "_top" &&
           !namesExistingFrame(target)
         ) {
-          return originalOpen.call(window, url, "_blank", "");
+          const preserved = [];
+          const tokens = features.toLowerCase().split(/[\s,]+/);
+          if (tokens.includes("noopener")) preserved.push("noopener");
+          if (tokens.includes("noreferrer")) preserved.push("noreferrer");
+          return originalOpen.call(window, url, "_blank", preserved.join(","));
         }
         return originalOpen.apply(window, arguments);
       };
       wrappedOpen.__ssPacsWrapped = true;
-      wrappedOpen.__ssOriginal = originalOpen;
     }
     window.open = wrappedOpen;
   }
@@ -1121,14 +1152,18 @@
       const frames = w.frames;
       if (frames) {
         for (let i = 0; i < frames.length; i++) {
-          const frame = frames[i];
-          if (frame && frame.name === name) {
-            return true;
+          try {
+            const frame = frames[i];
+            if (frame && frame.name === name) {
+              return true;
+            }
+          } catch {
+            // Skip cross-origin frame and continue checking remaining frames.
           }
         }
       }
     } catch {
-      // Cross-origin frame access can throw; treat as no matching frame.
+      // Cross-origin top access can throw; treat as no matching frame.
     }
     return false;
   }
@@ -1142,7 +1177,7 @@
     neutralizeViewerWindowName();
     if (!viewerNameTimer) {
       viewerNameTimer = window.setInterval(neutralizeViewerWindowName, 500);
-      window.setTimeout(stopViewerNameTimer, 10000);
+      viewerNameStopTimer = window.setTimeout(stopViewerNameTimer, 10000);
     }
   }
 
@@ -1160,6 +1195,12 @@
     if (viewerNameTimer) {
       window.clearInterval(viewerNameTimer);
       viewerNameTimer = null;
+    }
+    if (viewerNameStopTimer) {
+      if (typeof window.clearTimeout === "function") {
+        window.clearTimeout(viewerNameStopTimer);
+      }
+      viewerNameStopTimer = null;
     }
   }
 

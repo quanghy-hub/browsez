@@ -107,8 +107,8 @@ async function refreshData() {
 }
 
 function restoreActiveProfile(activeProfile) {
-  const profileRadio = document.querySelector(
-    `input[name="syncProfile"][value="${activeProfile}"]`,
-  );
-  if (profileRadio) profileRadio.checked = true;
+  const radios = document.querySelectorAll('input[name="syncProfile"]');
+  radios.forEach((radio) => {
+    if (radio.value === activeProfile) radio.checked = true;
+  });
 }

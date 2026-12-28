@@ -49,7 +49,12 @@ export function createRestoreOps(ctx) {
   // Restore replaces local state with the backup (no merge), so deleting a
   // link after the backup and restoring brings it back, and links/groups added
   // since the backup go away — locally, in the cloud and on other devices.
-  async function restoreFromBackup(slot, prefetchedSnapshot = null, baselinePendingEpoch = null) {
+  async function restoreFromBackup(
+    slot,
+    prefetchedSnapshot = null,
+    baselinePendingEpoch = null,
+    baselineOpEpoch = null
+  ) {
     if (state.isRestoring || state.isBackupRestoring || state.disposed) return;
     if (isStorageReadFailed()) {
       setSyncStatus(
@@ -58,7 +63,11 @@ export function createRestoreOps(ctx) {
       );
       return;
     }
-    const opEpoch = captureEpoch();
+    const opEpoch = baselineOpEpoch || captureEpoch();
+    if (epochStale(opEpoch)) {
+      setSyncStatus('✗ Restore cancelled: sync settings/profile changed.', 'err');
+      return;
+    }
     // Edits after this baseline must survive the restore. For the two-click
     // flow the caller passes the epoch captured BEFORE its snapshot fetch
     // began (see onRestoreClick); for a direct call the baseline is this
@@ -238,18 +247,23 @@ export function createRestoreOps(ctx) {
   // First click: fetch the backup and say what it holds. Second click (same slot, in time): restore it.
   async function onRestoreClick(slot, button) {
     if (state.armedRestore?.slot === slot) {
-      const { snapshot, pendingEpoch: baselinePendingEpoch } = state.armedRestore;
+      const { snapshot, pendingEpoch: baselinePendingEpoch, opEpoch } = state.armedRestore;
       disarmRestore();
-      await restoreFromBackup(slot, snapshot, baselinePendingEpoch);
+      await restoreFromBackup(slot, snapshot, baselinePendingEpoch, opEpoch);
       return;
     }
     disarmRestore();
-    // Capture the edit baseline BEFORE the fetch: edits landing during the
-    // (possibly slow) fetch must abort the restore at confirm time, not be
-    // silently included in the armed baseline and then tombstoned.
-    const baselinePendingEpoch = state.pendingEpoch;
+    // Capture both edit and config/profile epochs BEFORE the fetch: edits or
+    // config switches landing during the fetch (or before confirm) must abort
+    // the restore instead of applying the old snapshot to the new state/profile.
+    const opEpoch = captureEpoch();
+    const baselinePendingEpoch = opEpoch.pendingEpoch;
     const config = getSyncSettings(dom);
     const snapshot = await pullCloudflareBackup(config.workerUrl, config.apiCode, slot);
+    if (epochStale(opEpoch) || state.disposed) {
+      setSyncStatus('✗ Restore cancelled: sync settings/profile changed.', 'err');
+      return;
+    }
     const label = slot.toUpperCase();
     const savedAt = Date.parse(snapshot?.backupUpdatedAt || '');
     const when = Number.isFinite(savedAt) ? formatSyncStamp(new Date(savedAt)) : 'an unknown time';
@@ -258,6 +272,7 @@ export function createRestoreOps(ctx) {
       slot,
       snapshot,
       pendingEpoch: baselinePendingEpoch,
+      opEpoch,
       button,
       label: button.textContent,
       timer: setTimeout(disarmRestore, RESTORE_CONFIRM_MS)

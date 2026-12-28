@@ -33,9 +33,10 @@ async function cloudflareBootstrap(workerUrl, apiCode) {
     // device first synced. Only auto-pull when local data is empty or
     // already matches the cloud profile.
     const localState = await getState();
+    const localVolumes = typeof getDomainVolumes === "function" ? await getDomainVolumes() : undefined;
     if (
       ns.stateSessionDataCount(localState) > 0 &&
-      !(inspected.profile && ns.cloudSitesMatch(localState, inspected.profile))
+      !(inspected.profile && ns.cloudSitesMatch(localState, inspected.profile, localVolumes))
     ) {
       await ns.persistSyncStatus(
         "Cloud profile found; kept local data. Pull manually to overwrite.",
@@ -106,8 +107,18 @@ async function cloudflarePull(workerUrl, apiCode, force = false) {
   }
 
   const cloudProfile = remoteProfiles[profileId];
-  const inspected = await ns.inspectCloudProfile(cloudProfile, profileId);
+  const inspected = await ns.inspectCloudProfile(cloudProfile, profileId, {
+    allowOlderSeq: force === true,
+  });
   if (inspected.error) {
+    if (
+      force !== true &&
+      /older than this device's last sync \(replayed\)/i.test(String(inspected.error?.message || ""))
+    ) {
+      throw new Error(
+        "NEEDS_CONFIRMATION:The cloud profile is older than data this device already synced (possible rollback). Run pull again to accept it anyway.",
+      );
+    }
     throw inspected.error;
   }
 
@@ -116,6 +127,7 @@ async function cloudflarePull(workerUrl, apiCode, force = false) {
     // local profile state. A cloud copy older than what this device already
     // synced is checked first, because it is the more specific hazard.
     const localState = await getState();
+    const localVolumes = typeof getDomainVolumes === "function" ? await getDomainVolumes() : undefined;
     if (await ns.isCloudProfileRollback(profileId, inspected.profile)) {
       throw new Error(
         "NEEDS_CONFIRMATION:The cloud profile is older than data this device already synced (possible rollback). Pull replaces this device's profile: this device has " +
@@ -127,7 +139,7 @@ async function cloudflarePull(workerUrl, apiCode, force = false) {
     }
     if (
       ns.stateSessionDataCount(localState) > 0 &&
-      !ns.cloudSitesMatch(localState, inspected.profile)
+      !ns.cloudSitesMatch(localState, inspected.profile, localVolumes)
     ) {
       throw new Error(
         "NEEDS_CONFIRMATION:Pull replaces this device's profile with the cloud copy, so anything that exists only here is deleted. This device: " +
@@ -170,7 +182,10 @@ async function cloudflarePush(
       return await cloudflarePushOnce(
         workerUrl,
         apiCode,
-        force,
+        // Never carry force=true across a 409 conflict: the cloud moved after
+        // the user confirmed the prior revision, so re-confirm instead of
+        // silently overwriting unseen changes.
+        attempt === 0 ? force : false,
         attempt === 0 ? prefetched : null,
       );
     } catch (error) {
@@ -212,7 +227,11 @@ async function cloudflarePushOnce(workerUrl, apiCode, force, prefetched) {
   if (Object.prototype.hasOwnProperty.call(remoteProfiles, profileId)) {
     const cloudProfile = remoteProfiles[profileId];
     const inspected = await ns.inspectCloudProfile(cloudProfile, profileId);
+    if (inspected.error) {
+      throw inspected.error;
+    }
     remoteSeq = ns.cloudProfileSeq(inspected.profile);
+    const localVolumes = typeof getDomainVolumes === "function" ? await getDomainVolumes() : undefined;
     // Only another device's push makes the cloud copy "newer"; the
     // revision is shared by every profile, so compare this profile's own
     // fingerprint with the copy this device last synced.
@@ -224,7 +243,7 @@ async function cloudflarePushOnce(workerUrl, apiCode, force, prefetched) {
         remoteRevision,
       )) &&
       !(
-        inspected.profile && ns.cloudSitesMatch(currentState, inspected.profile)
+        inspected.profile && ns.cloudSitesMatch(currentState, inspected.profile, localVolumes)
       )
     ) {
       throw new Error(

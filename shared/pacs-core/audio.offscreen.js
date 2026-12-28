@@ -1,4 +1,7 @@
 const audioProcessors = new Map();
+const audioEnsuring = new Map();
+const AUDIO_MIN_VOLUME = 0;
+const AUDIO_MAX_VOLUME = 400;
 
 // Keep the offscreen document around briefly after the last processor is
 // released so slider tweaks around 100% do not thrash document creation,
@@ -44,37 +47,73 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.target !== AUDIO_OFFSCREEN_TARGET) {
     return false;
   }
+  const runtimeId = chrome.runtime?.id;
+  if (!runtimeId || !sender || sender.id !== runtimeId || sender.tab) {
+    sendResponse({ ok: false, error: "Unauthorized sender." });
+    return false;
+  }
 
   handleAudioMessage(message)
     .then((data) => sendResponse({ ok: true, data }))
-    .catch((error) =>
-      sendResponse({ ok: false, error: error.message || String(error) }),
-    );
+    .catch((error) => {
+      console.error("Audio offscreen error:", error);
+      sendResponse({ ok: false, error: "Audio processor command failed." });
+    });
   return true;
 });
+
+function assertValidTabId(tabId) {
+  if (!Number.isInteger(tabId) || tabId < 0) {
+    throw new Error("Invalid tabId.");
+  }
+  return tabId;
+}
+
+function normalizeAudioVolume(volume) {
+  const numeric = Number(volume);
+  if (!Number.isFinite(numeric)) {
+    throw new Error("Invalid audio volume.");
+  }
+  return Math.min(AUDIO_MAX_VOLUME, Math.max(AUDIO_MIN_VOLUME, numeric));
+}
 
 async function handleAudioMessage(message) {
   switch (message.type) {
     case "audio.ensure":
       return ensureAudioProcessor(
-        message.tabId,
+        assertValidTabId(message.tabId),
         message.streamId,
-        message.volume,
+        normalizeAudioVolume(message.volume),
       );
     case "audio.set":
-      return setAudioProcessorVolume(message.tabId, message.volume);
+      return setAudioProcessorVolume(
+        assertValidTabId(message.tabId),
+        normalizeAudioVolume(message.volume),
+      );
     case "audio.stop":
-      return stopAudioProcessor(message.tabId);
+      return stopAudioProcessor(assertValidTabId(message.tabId));
     default:
       throw new Error("Unknown audio processor command.");
   }
 }
 
 async function ensureAudioProcessor(tabId, streamId, volume) {
+  if (typeof streamId !== "string" || !streamId.trim()) {
+    throw new Error("Invalid streamId.");
+  }
   const existing = audioProcessors.get(tabId);
   if (existing) {
     setGain(existing.gain, volume, existing.context);
     return { active: true, reused: true };
+  }
+  const inFlight = audioEnsuring.get(tabId);
+  if (inFlight) {
+    await inFlight;
+    const settled = audioProcessors.get(tabId);
+    if (settled) {
+      setGain(settled.gain, volume, settled.context);
+      return { active: true, reused: true };
+    }
   }
   if (idleCloser) {
     idleCloser.cancel();
@@ -83,30 +122,56 @@ async function ensureAudioProcessor(tabId, streamId, volume) {
   }
   idleCloseTimer = null;
 
-  const stream = await navigator.mediaDevices.getUserMedia({
-    audio: {
-      mandatory: {
-        chromeMediaSource: "tab",
-        chromeMediaSourceId: streamId,
-      },
-    },
-    video: false,
-  });
-  const context = new AudioContext();
-  const source = context.createMediaStreamSource(stream);
-  const gain = context.createGain();
-  setGain(gain, volume, context);
-  source.connect(gain).connect(context.destination);
-  await context.resume();
+  const task = (async () => {
+    let stream = null;
+    let context = null;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          mandatory: {
+            chromeMediaSource: "tab",
+            chromeMediaSourceId: streamId,
+          },
+        },
+        video: false,
+      });
+      context = new AudioContext();
+      const source = context.createMediaStreamSource(stream);
+      const gain = context.createGain();
+      setGain(gain, volume, context);
+      source.connect(gain).connect(context.destination);
+      await context.resume();
 
-  const processor = { context, gain, source, stream };
-  audioProcessors.set(tabId, processor);
-  stream.getTracks().forEach((track) => {
-    track.addEventListener("ended", () => disposeAudioProcessor(tabId, false), {
-      once: true,
-    });
-  });
-  return { active: true, reused: false };
+      const processor = { context, gain, source, stream };
+      audioProcessors.set(tabId, processor);
+      stream.getTracks().forEach((track) => {
+        track.addEventListener("ended", () => disposeAudioProcessor(tabId, false), {
+          once: true,
+        });
+      });
+      return { active: true, reused: false };
+    } catch (error) {
+      try {
+        stream?.getTracks?.().forEach((track) => track.stop());
+      } catch {}
+      try {
+        await context?.close?.();
+      } catch {}
+      if (audioProcessors.size === 0) {
+        scheduleIdleClose();
+      }
+      throw error;
+    }
+  })();
+
+  audioEnsuring.set(tabId, task);
+  try {
+    return await task;
+  } finally {
+    if (audioEnsuring.get(tabId) === task) {
+      audioEnsuring.delete(tabId);
+    }
+  }
 }
 
 function setAudioProcessorVolume(tabId, volume) {
@@ -140,7 +205,8 @@ async function disposeAudioProcessor(tabId, stopTracks) {
 }
 
 function setGain(gainNode, volume, context) {
-  const target = Number(volume) / 100;
+  const clamped = normalizeAudioVolume(volume);
+  const target = clamped / 100;
   const now = context.currentTime;
   gainNode.gain.cancelScheduledValues(now);
   gainNode.gain.setTargetAtTime(target, now, 0.015);

@@ -10,7 +10,11 @@
 
   let contentVolume = 100;
 
-  chrome.runtime.onMessage.addListener((message) => {
+  chrome.runtime.onMessage.addListener((message, sender) => {
+    const runtimeId = chrome.runtime?.id;
+    if (runtimeId && (sender?.id !== runtimeId || sender?.tab)) {
+      return false;
+    }
     if (
       message?.target !== AUDIO_CONTENT_TARGET ||
       message.type !== "audio.apply"

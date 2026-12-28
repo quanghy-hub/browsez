@@ -28,10 +28,17 @@ test('normalizeWorkerUrl: handles various formats and protocols', () => {
   assert.equal(normalizeWorkerUrl('worker.example.com///'), 'https://worker.example.com');
   assert.equal(normalizeWorkerUrl('http://localhost:8787/'), 'http://localhost:8787');
   assert.equal(normalizeWorkerUrl('https://api.worker.dev'), 'https://api.worker.dev');
+  assert.equal(normalizeWorkerUrl('http://sync.example.com'), '');
+  assert.equal(normalizeWorkerUrl('https://user:pass@sync.example.com'), '');
+  assert.equal(normalizeWorkerUrl('https://sync.example.com?x=1'), '');
+  assert.equal(normalizeWorkerUrl('https://sync.example.com/#frag'), '');
+  assert.equal(normalizeWorkerUrl('javascript:alert(1)'), '');
 });
 
 test('getEndpoints: formats state and backup endpoints correctly', () => {
   const endpoints = getEndpoints('https://sync.worker.dev', 'session');
   assert.equal(endpoints.state, 'https://sync.worker.dev/sync/session/state');
   assert.equal(endpoints.backup('slot-a'), 'https://sync.worker.dev/sync/session/backup/slot-a');
+  assert.equal(endpoints.backup('../state'), '');
+  assert.equal(getEndpoints('https://sync.worker.dev', '../evil').state, '');
 });

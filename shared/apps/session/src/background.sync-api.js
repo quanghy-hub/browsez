@@ -21,27 +21,48 @@ function syncEndpoint(workerUrl) {
   } catch {
     throw new Error("Worker URL is not a valid URL.");
   }
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+    throw new Error("Worker URL must not contain credentials, query strings, or fragments.");
+  }
   const local = parsed.protocol === "http:" && SYNC_LOCAL_HOSTS.has(parsed.hostname);
   if (parsed.protocol !== "https:" && !local) {
     throw new Error(
       "Worker URL must start with https:// so the API code and the encrypted profile are never sent in clear (http://localhost is allowed for development).",
     );
   }
-  return `${raw}/sync/${SYNC_APP_ID}/`;
+  const pathname = parsed.pathname.replace(/\/+$/, "");
+  return `${parsed.origin}${pathname}/sync/${encodeURIComponent(SYNC_APP_ID)}/`;
 }
 
-async function syncFetch(workerUrl, apiCode, path, options = {}) {
+async function syncFetchJson(workerUrl, apiCode, path, options = {}, { notFoundMessage } = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), SYNC_REQUEST_TIMEOUT_MS);
   try {
-    return await fetch(`${syncEndpoint(workerUrl)}${path}`, {
+    const res = await fetch(`${syncEndpoint(workerUrl)}${path}`, {
       ...options,
+      redirect: "error",
       headers: {
         Authorization: "Bearer " + sanitizeToken(apiCode),
         "Content-Type": "application/json",
       },
       signal: controller.signal,
     });
+    if (res.status === 404 && notFoundMessage) {
+      throw new Error(notFoundMessage);
+    }
+    if (res.status === 409) {
+      const err = new Error("Revision conflict");
+      err.status = 409;
+      throw err;
+    }
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}: ${res.statusText}`);
+    }
+    const data = await res.json();
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+      throw new Error("Invalid sync response payload.");
+    }
+    return data;
   } catch (error) {
     if (error?.name === "AbortError") {
       throw new Error("The sync Worker did not answer in time.");
@@ -53,29 +74,21 @@ async function syncFetch(workerUrl, apiCode, path, options = {}) {
 }
 
 async function fetchCloudflareState(workerUrl, apiCode) {
-  const res = await syncFetch(workerUrl, apiCode, "state", { method: "GET" });
-
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status}: ${res.statusText}`);
-  }
-
-  return res.json();
+  return syncFetchJson(workerUrl, apiCode, "state", { method: "GET" });
 }
 
 // Backup a (daily) or b (the state before a recent write), kept by the Worker.
 async function fetchCloudflareBackup(workerUrl, apiCode, slot) {
-  const res = await syncFetch(workerUrl, apiCode, `backup/${slot}`, {
-    method: "GET",
-  });
-
-  if (res.status === 404) {
-    throw new Error(`The Worker has no backup ${slot.toUpperCase()} yet.`);
+  if (slot !== "a" && slot !== "b") {
+    throw new Error("Unknown backup.");
   }
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status}: ${res.statusText}`);
-  }
-
-  return res.json();
+  return syncFetchJson(
+    workerUrl,
+    apiCode,
+    `backup/${slot}`,
+    { method: "GET" },
+    { notFoundMessage: `The Worker has no backup ${slot.toUpperCase()} yet.` },
+  );
 }
 
 async function putCloudflareProfile(
@@ -93,20 +106,8 @@ async function putCloudflareProfile(
     profile,
   };
 
-  const res = await syncFetch(workerUrl, apiCode, "state", {
+  return syncFetchJson(workerUrl, apiCode, "state", {
     method: "PUT",
     body: JSON.stringify(payload),
   });
-
-  if (res.status === 409) {
-    const err = new Error("Revision conflict");
-    err.status = 409;
-    throw err;
-  }
-
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status}: ${res.statusText}`);
-  }
-
-  return res.json();
 }

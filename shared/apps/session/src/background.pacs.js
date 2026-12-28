@@ -127,7 +127,9 @@ async function notifyPacsContentScripts(site) {
           touchScrollSpeed,
         });
       } catch {
-        await injectPacsContentScripts(tab.id);
+        if (site.pacsViewerTabsEnabled === true) {
+          await injectPacsContentScripts(tab.id);
+        }
       }
     }),
   );
