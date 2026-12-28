@@ -123,6 +123,7 @@
         saveLayout,
         applyConfig,
         iconPosStorage,
+        defaultIconPos: DEFAULT_ICON_POS,
         loadCfgAsync,
         ensureLayoutReady,
         bindStorageListener

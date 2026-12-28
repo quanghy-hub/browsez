@@ -301,13 +301,15 @@ module.exports = async ({ runTest, assert }) => {
         videoFloating.interactions = {};
         load(sandbox, 'content/video-floating/interactions/icon.js');
         const icon = new FakeElement('button');
-        Object.assign(icon, { offsetLeft: 100, offsetTop: 100 });
+        // Coherent fake: a fixed element rendered at left/top 100 has rect.left/top 100 too.
+        Object.assign(icon, { offsetLeft: 100, offsetTop: 100, getBoundingClientRect: () => ({ left: 100, top: 100, width: 46, height: 46 }) });
         const ctx = {
             iconRef: {
                 element: icon,
                 setPosition: (left, top) => Object.assign(icon.style, { left: `${left}px`, top: `${top}px` })
             },
             menuRef: { hide() {} },
+            state: {},
             cleanup: []
         };
         let floats = 0;
@@ -323,8 +325,99 @@ module.exports = async ({ runTest, assert }) => {
         assert.equal(icon.style.top, '150px');
         sandbox.emit('pointerup', { pointerId: 1, buttons: 0, clientX: 220, clientY: 170 });
         assert.equal(saves.length, 1, 'the new position is saved on release');
+        assert.equal(ctx.state.iconUserDragged, true, 'a real drag marks iconUserDragged so a late async position load cannot yank the icon back');
         assert.equal(floats, 0, 'a drag is not a tap');
         ctx.cleanup.forEach((fn) => fn());
+    });
+
+    await runTest('floating icon: drag origin comes from getBoundingClientRect, not offsetLeft (fixed elements report offsetParent null)', () => {
+        const sandbox = createSandbox({ innerWidth: 1200, innerHeight: 800 });
+        load(sandbox, 'shared/viewport-core.js');
+        load(sandbox, 'shared/floating-utils.js');
+        load(sandbox, 'shared/floating-behavior.js');
+        const { shared } = sandbox.GestureExtension;
+        shared.floatingCore = { ...shared.floatingUtils, ...shared.floatingBehavior };
+        load(sandbox, 'content/video-floating/constants.js');
+        load(sandbox, 'content/video-floating/core/utils.js');
+        const { videoFloating } = sandbox.GestureExtension;
+        const saves = [];
+        videoFloating.core.config = { iconPosStorage: { save: (left, top) => saves.push([left, top]) } };
+        videoFloating.interactions = {};
+        load(sandbox, 'content/video-floating/interactions/icon.js');
+        const icon = new FakeElement('button');
+        // A position:fixed icon's offsetLeft/Top do not track style.left/top (offsetParent is null);
+        // the true viewport position is only visible via getBoundingClientRect.
+        Object.assign(icon, { offsetLeft: 0, offsetTop: 0, getBoundingClientRect: () => ({ left: 300, top: 150, width: 46, height: 46 }) });
+        const ctx = {
+            iconRef: {
+                element: icon,
+                setPosition: (left, top) => Object.assign(icon.style, { left: `${left}px`, top: `${top}px` })
+            },
+            menuRef: { hide() {} },
+            state: {},
+            cleanup: []
+        };
+        videoFloating.interactions
+            .createIconHandler(ctx, { floatFirstAvailableMedia() {}, openMenuAtAnchor() {} }, { resetIdle() {} })
+            .setupIconGestures();
+
+        icon.emit('pointerdown', { button: 0, pointerId: 1, pointerType: 'mouse', clientX: 310, clientY: 160 });
+        sandbox.emit('pointermove', { pointerId: 1, buttons: 1, clientX: 360, clientY: 190 });
+        assert.equal(icon.style.left, '350px', 'first move continues from the rect position (300+50), not from offsetLeft 0');
+        assert.equal(icon.style.top, '180px', 'first move continues from the rect position (150+30), not from offsetTop 0');
+        sandbox.emit('pointerup', { pointerId: 1, buttons: 0, clientX: 360, clientY: 190 });
+        assert.deepEqual(saves, [['350px', '180px']], 'the saved position is where the icon was actually dropped');
+        ctx.cleanup.forEach((fn) => fn());
+    });
+
+    await runTest('floating icon shell: seeded at the default position synchronously, late load never overrides a user drag and is clamped', async () => {
+        const makeShellEnv = (loadImpl) => {
+            const sandbox = createSandbox({ innerWidth: 1200, innerHeight: 800 });
+            load(sandbox, 'content/video-floating/constants.js');
+            const { videoFloating } = sandbox.GestureExtension;
+            const calls = [];
+            const iconElement = new FakeElement('button');
+            sandbox.GestureExtension.shared.floatingCore = {
+                createTriggerElement: () => ({
+                    element: iconElement,
+                    setPosition: (left, top) => calls.push([left, top]),
+                    setOpacity() {},
+                    show() {},
+                    hide() {}
+                }),
+                createPanelRoot: () => ({ element: new FakeElement('div'), hide() {} }),
+                clampFixedPosition: ({ left, top }) => ({ left: Math.min(left, 900), top: Math.min(top, 700) })
+            };
+            videoFloating.core = videoFloating.core || {};
+            videoFloating.core.utils = { elHtml: (tag) => new FakeElement(tag), $: () => null };
+            videoFloating.core.config = {
+                iconPosStorage: { load: loadImpl, save() {} },
+                defaultIconPos: { left: 56, top: 200 },
+                ensureLayoutReady() {}
+            };
+            load(sandbox, 'content/video-floating/ui/shell.js');
+            const ctx = { state: {}, cleanup: [] };
+            const shell = videoFloating.ui.createShell(ctx);
+            return { ctx, shell, calls };
+        };
+
+        // Load still pending: the icon must already sit at the default position (no static-pos flash).
+        let resolveLoad;
+        const pending = makeShellEnv(() => new Promise((resolve) => { resolveLoad = resolve; }));
+        pending.shell.ensureInitialized('<svg class="fvp-menu-icon-svg"></svg>');
+        assert.deepEqual(pending.calls, [[56, 200]], 'default position is applied synchronously at create, before the async load');
+
+        // User dragged while the load was in flight: the late resolution must not yank it back.
+        pending.ctx.state.iconUserDragged = true;
+        resolveLoad({ left: 300, top: 300 });
+        await wait(10);
+        assert.deepEqual(pending.calls, [[56, 200]], 'late load does not override a user-dragged icon');
+
+        // No drag: the loaded position applies, clamped into the viewport.
+        const loaded = makeShellEnv(async () => ({ left: '5000px', top: 40 }));
+        loaded.shell.ensureInitialized('<svg class="fvp-menu-icon-svg"></svg>');
+        await wait(10);
+        assert.deepEqual(loaded.calls, [[56, 200], [900, 40]], 'loaded position applies clamped once storage resolves');
     });
 
     await runTest('floating drag: click bàn phím (.click()/detail=0) vẫn gọi onClick, click chuột không gọi trùng qua đường pointerup', () => {

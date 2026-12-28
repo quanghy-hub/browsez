@@ -58,10 +58,19 @@
             const unbindDrag = floating.bindDragBehavior({
                 target: icon,
                 threshold: DRAG_THRESHOLD,
-                getInitialPosition: () => ({ left: icon.offsetLeft, top: icon.offsetTop }),
+                // Drag origin must be viewport coords: for a position:fixed element offsetLeft/Top do
+                // not reliably equal style.left/top, so origin+delta snapped to the wrong place.
+                getInitialPosition: () => {
+                    const rect = icon.getBoundingClientRect?.();
+                    return rect
+                        ? { left: rect.left, top: rect.top }
+                        : { left: icon.offsetLeft, top: icon.offsetTop };
+                },
                 onMove: ({ deltaX, deltaY, origin }) => {
                     if (!dragStarted) {
                         dragStarted = true;
+                        // Late async icon-position load must not yank the icon back mid-drag.
+                        if (ctx.state) ctx.state.iconUserDragged = true;
                         clearTapTimer();
                         ctx.menuRef.hide();
                     }

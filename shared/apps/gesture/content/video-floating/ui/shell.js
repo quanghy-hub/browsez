@@ -44,9 +44,22 @@
             ctx.iconRef.element.setAttribute('aria-label', 'Floating video menu');
             ctx.iconRef.element.title = 'Floating video menu';
             ctx.iconRef.element.style.zIndex = String(videoFloating.Z_INDEX.icon);
+            // Seed the default position synchronously: a fixed element without left/top sits at its
+            // static flow position, so showing the icon before the async storage load resolves made
+            // it visibly jump once the saved position arrived.
+            ctx.iconRef.setPosition?.(config.defaultIconPos?.left ?? 56, config.defaultIconPos?.top ?? 200);
             config.iconPosStorage.load().then((pos) => {
-                // destroy() may have nulled iconRef while the load was in flight.
-                if (pos && ctx.iconRef) ctx.iconRef.setPosition?.(pos.left, pos.top);
+                // destroy() may have nulled iconRef while the load was in flight. Never override a
+                // position the user already dragged to while the load was pending.
+                if (!pos || !ctx.iconRef || ctx.state?.iconUserDragged) return;
+                const left = parseFloat(pos.left);
+                const top = parseFloat(pos.top);
+                if (Number.isFinite(left) && Number.isFinite(top) && floating.clampFixedPosition) {
+                    const clamped = floating.clampFixedPosition({ left, top, width: 46, height: 46, margin: 10 });
+                    ctx.iconRef.setPosition?.(clamped.left, clamped.top);
+                } else {
+                    ctx.iconRef.setPosition?.(pos.left, pos.top);
+                }
             }).catch(() => {});
             config.ensureLayoutReady();
 
