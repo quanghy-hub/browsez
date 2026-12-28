@@ -138,7 +138,9 @@
         // chỉ 429 hoặc phản hồi sorry/blocked rõ ràng mới khoá.
         // Manual redirects with per-hop public-https revalidation (a 'follow' redirect
         // could re-POST the body to an internal host). See translate-utils.
-        const response = await (utils.fetchWithRedirectValidation || utils.fetchWithTimeout)(
+        const fetchValidated = utils.fetchWithRedirectValidation;
+        if (!fetchValidated) throw new Error('Redirect-validated fetch unavailable');
+        const response = await fetchValidated(
             url.toString(),
             {
                 method: 'POST',

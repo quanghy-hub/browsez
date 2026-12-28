@@ -80,7 +80,11 @@ module.exports = async ({ runTest, assert }) => {
         const stateSends = () => fake.relayed().filter((message) => message.payload.data.kind === 'state');
 
         bridge.postIframeState();
-        assert.equal(fake.sent.length, 0, 'no unsolicited state before a command');
+        assert.equal(stateSends().length, 0, 'no unsolicited state before a command');
+        assert.ok(
+            fake.relayed().some((m) => m.payload.to === channel.key && m.payload.data.kind === 'register'),
+            'bridge self-registers its key on install so first-contact commands can be delivered'
+        );
 
         // Page scripts can post anything to this window; commands are never read from window messages.
         sandbox.emit('message', {

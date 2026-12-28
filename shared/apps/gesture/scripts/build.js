@@ -38,8 +38,19 @@ function loadExcludedPrefixes() {
     }
     return excludePrefixes;
 }
+const IS_WATCH = process.argv.includes('--watch');
 // `let`: watch-mode rebuilds re-load prefixes so editing build-excludes.json applies without a restart.
-let EXCLUDED_PREFIXES = loadExcludedPrefixes();
+// In watch mode an invalid file at startup must not kill the watcher before
+// it starts: log it, start with no exclusions, and let the next valid save
+// (watched below) rebuild. One-shot builds keep failing fast.
+let EXCLUDED_PREFIXES;
+try {
+    EXCLUDED_PREFIXES = loadExcludedPrefixes();
+} catch (error) {
+    if (!IS_WATCH) throw error;
+    console.error(`\x1b[33m⚠ build-excludes.json invalid at startup (continuing in watch mode, next valid save rebuilds): ${error.message}\x1b[0m`);
+    EXCLUDED_PREFIXES = [];
+}
 
 const ISOLATED_FILES = [
     'shared/namespace.js',
@@ -363,8 +374,14 @@ async function build() {
         buildCssBundle(CSS_FILES, 'content-bundle.css');
         console.log('\x1b[32m✔ All bundles built successfully.\x1b[0m');
     } catch (error) {
-        console.error('\x1b[31m✘ Build failed:\x1b[0m', error.message);
-        process.exit(1);
+        if (IS_WATCH) {
+            // Keep watching: the next valid save (e.g. fixing
+            // build-excludes.json mid-edit) triggers a rebuild below/in watch.
+            console.error(`\x1b[33m⚠ Build failed (watch mode, continuing):\x1b[0m ${error.message}`);
+        } else {
+            console.error('\x1b[31m✘ Build failed:\x1b[0m', error.message);
+            process.exit(1);
+        }
     } finally {
         buildRunning = false;
         if (rebuildQueued) {
@@ -374,7 +391,7 @@ async function build() {
     }
 }
 
-if (process.argv.includes('--watch')) {
+if (IS_WATCH) {
     void build();
     console.log('\x1b[35mWatching for changes in shared/, content/ and background/...\x1b[0m');
     const watchDirs = ['shared', 'content', 'background'].map((d) => path.join(ROOT_DIR, d));

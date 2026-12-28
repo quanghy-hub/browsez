@@ -41,6 +41,10 @@
                 applyingLayout = previous;
                 if (wasObserving && observer && !destroyed) {
                     try {
+                        // Residual limit: takeRecords() also discards any external mutations
+                        // queued during the disconnect (e.g. a connectedCallback). Re-applying
+                        // on every discarded batch would loop on our own layout mutations, so
+                        // those records stay dropped; the next relevant mutation re-syncs.
                         observer.takeRecords?.();
                     } catch {
                         // Observer giả lập không có takeRecords: bỏ qua, cờ applyingLayout đã reset.
@@ -48,6 +52,8 @@
                     if (document.body) {
                         observer.observe(document.body, { childList: true, subtree: true });
                         observerActive = true;
+                    } else {
+                        observerActive = false;
                     }
                 }
             }

@@ -148,11 +148,11 @@ module.exports = async ({ runTest, assert }) => {
         stuck.startUnblockCopy();
         stuck.dispatch(stuck.body, 'contextmenu');
         stuck.advance(1000);
+        assert.equal(stuck.isActive(), true, 'fallback learns the first cancelled gesture when the bubble outcome never arrives');
         assert.equal(
             stuck.mutationObservers.some((observer) => observer.connected),
-            false,
-            'fallback timeout disconnects the probe when the bubble handler never fires'
+            true,
+            'probe is replaced by the unlearn watch after fallback learning'
         );
-        assert.equal(stuck.isActive(), false, 'no bubble outcome means no learning');
     });
 };

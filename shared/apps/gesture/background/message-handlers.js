@@ -19,9 +19,19 @@
     // content script) không được đóng tab người dùng hay mở tab dưới danh nghĩa trang chủ. Chrome chỉ
     // gắn frameId số cho message từ content script, nên message từ extension page (không có frameId)
     // vẫn đi qua như trước.
+    // Another extension messaging this one by id arrives with no tab and no frameId,
+    // which would otherwise look like an extension page. Deny any sender whose id is
+    // present and is not our own runtime id (when the runtime id is known; direct/
+    // harness calls with no sender.id keep working).
+    const hasForeignSenderId = (sender) => {
+        const runtimeId = globalThis.chrome?.runtime?.id;
+        return sender?.id != null && sender.id !== '' && typeof runtimeId === 'string' && runtimeId !== '' && sender.id !== runtimeId;
+    };
+
     // Fail closed: a tab sender whose frameId is missing/non-numeric is NOT the top frame.
     // Extension pages (no tab, no frameId) and direct internal calls (no sender) still pass.
     const isTopFrameSender = (sender) => {
+        if (hasForeignSenderId(sender)) return false;
         if (sender?.frameId === 0) return true;
         if (!sender?.tab && sender?.frameId === undefined) return true;
         return false;
@@ -30,6 +40,7 @@
     // Valid sender for non-top-frame handlers: any numeric frameId, or an extension
     // page / direct internal call (no tab, no frameId). Malformed frameId fails closed.
     const hasValidSenderFrame = (sender) => {
+        if (hasForeignSenderId(sender)) return false;
         if (sender === undefined) return true;
         if (typeof sender?.frameId === 'number') return true;
         return !sender?.tab && sender?.frameId === undefined;
@@ -43,6 +54,7 @@
     // web-page sender — it is the shape of direct/internal callers and test harnesses.
     // A frameId that is present but malformed (string/null/object) still fails closed.
     const hasValidFetchSender = (sender) => {
+        if (hasForeignSenderId(sender)) return false;
         if (sender === undefined) return true;
         if (typeof sender?.frameId === 'number') return true;
         if (sender?.frameId !== undefined) return false;
@@ -270,11 +282,13 @@
         // Content script chỉ tải dữ liệu nó tự tạo (ảnh chụp, ảnh đã lấy về) dưới dạng data URL.
         // Strict allowlist (không chỉ prefix `data:image/`): chỉ các image mime không chạy được mã,
         // dạng base64, và payload base64 hợp lệ. SVG/html/application đều bị loại.
-        const dataMatch = /^data:(image\/(?:png|jpeg|gif|webp|bmp|avif|x-icon|vnd\.microsoft\.icon));base64,([A-Za-z0-9+/]+={0,2})$/i.exec(url);
+        const dataMatch = /^data:(image\/(?:png|jpeg|jpg|pjpeg|gif|webp|bmp|avif|tiff|heic|heif|x-icon|vnd\.microsoft\.icon));base64,([A-Za-z0-9+/]+={0,2})$/i.exec(url);
         if (!dataMatch) {
             return { ok: false, error: 'Unsupported download url' };
         }
-        const mime = dataMatch[1].toLowerCase();
+        // Normalize jpg/pjpeg aliases to jpeg; extension is forced from this verified mime.
+        const rawMime = dataMatch[1].toLowerCase();
+        const mime = rawMime === 'image/jpg' || rawMime === 'image/pjpeg' ? 'image/jpeg' : rawMime;
         const b64 = dataMatch[2];
         if (b64.replace(/=+$/, '').length % 4 === 1 || url.length > MAX_DATA_URL_CHARS) {
             return { ok: false, error: 'Unsupported download url' };
@@ -286,6 +300,9 @@
             'image/webp': '.webp',
             'image/bmp': '.bmp',
             'image/avif': '.avif',
+            'image/tiff': '.tiff',
+            'image/heic': '.heic',
+            'image/heif': '.heif',
             'image/x-icon': '.ico',
             'image/vnd.microsoft.icon': '.ico'
         };
@@ -371,13 +388,18 @@
     const MAX_FETCH_IMAGE_IN_FLIGHT_PER_SENDER = 8;
 
     const handleFetchImageDataUrl = async (payload, sender) => {
-        // Sender/commitment limits consistent with neighbours: a tab sender must carry a
-        // numeric frameId (sub-frames may fetch images, but malformed senders fail closed),
-        // and at most a few fetches per sender may be in flight at once.
+        // Sender/commitment limits consistent with neighbours: sub-frames may fetch
+        // images (malformed senders fail closed, per hasValidFetchSender), and at most
+        // a few fetches per sender FRAME may be in flight at once. Bucketing per
+        // tab+frameId (instead of per tab) stops one frame's favicon burst from
+        // starving sibling frames in the same tab.
         if (!hasValidFetchSender(sender)) {
             return { ok: false, error: 'Invalid sender' };
         }
-        const senderKey = String(sender?.tab?.id ?? sender?.url ?? 'unknown');
+        const senderKey =
+            typeof sender?.tab?.id === 'number'
+                ? `${sender.tab.id}:${typeof sender.frameId === 'number' ? sender.frameId : 'noframe'}`
+                : String(sender?.url ?? 'unknown');
         const inFlight = fetchImageInFlight.get(senderKey) || 0;
         if (inFlight >= MAX_FETCH_IMAGE_IN_FLIGHT_PER_SENDER) {
             return { ok: false, error: 'Too many image requests' };
@@ -456,8 +478,11 @@
             }
             if (response.type === 'opaqueredirect') {
                 // Google's s2 favicon endpoint always 301s to *.gstatic.com, but a manual
-                // redirect in a service worker comes back opaque with the Location hidden,
-                // so the loop above can never follow it. Retry only this fixed endpoint
+                // redirect in a service worker comes back opaque (opaqueredirect, Location
+                // hidden, status 0), so the loop above can never follow or validate it.
+                // The provider fetch in translate-utils.js shares this SW limitation and
+                // stays fail-closed there; per-hop validation is impossible on an opaque
+                // response. Retry only this fixed endpoint
                 // with redirect:'follow' and pin the final host; every other endpoint
                 // keeps the manual + blocked posture.
                 const isGoogleFavicon =
@@ -637,12 +662,18 @@
             if (existingFrameId !== undefined && existingFrameId !== sender.frameId) {
                 return { ok: false, error: 'Frame key already owned by another frame' };
             }
+            // Eviction is scoped to this frame's own keys within this tab's map only:
+            // never evict another frame's entry to make room. If the tab map is full
+            // and this frame has nothing of its own to evict (per-frame cap not hit),
+            // the new key simply stays unregistered this round (first-come claim kept)
+            // instead of evicting a victim such as the floated player's entry.
+            let shouldRegister = true;
             if (existingFrameId !== undefined) {
                 tabMap.delete(from);
             } else if (!evictOldestForFrame(tabMap, sender.frameId) && tabMap.size >= FVP_MAX_KEYS_PER_TAB) {
-                tabMap.delete(tabMap.keys().next().value);
+                shouldRegister = false;
             }
-            tabMap.set(from, sender.frameId);
+            if (shouldRegister) tabMap.set(from, sender.frameId);
         }
         const frameId = tabMap.get(to);
         if (typeof frameId !== 'number') {

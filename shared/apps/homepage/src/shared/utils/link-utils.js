@@ -177,12 +177,16 @@ export function getFaviconCandidates(url, source = FAVICON_SOURCES.google) {
 export function getFaviconCacheKey(url) {
   if (!isHttpUrl(url)) return '';
   try {
-    // Full normalized path + query: origin + first segment alone mis-icons
-    // distinct pages on one origin (e.g. /a/x vs /a/y sharing segment "a").
-    // Root ("/") keeps the bare origin for legacy cache compatibility.
+    // Full normalized path, but NOT the query: embedding `?token=...` in a
+    // persisted chrome.storage key copies credentials into every favicon
+    // entry key (retained after the link is deleted, visible to other-tab
+    // handling). A favicon is per origin+path anyway (Google/icon.horse key
+    // on hostname; path keeps /a/x vs /a/y distinct), so distinct queries
+    // on one path safely share an icon. Root ("/") keeps the bare origin
+    // for legacy cache compatibility.
     const parsed = new URL(url);
     const path = parsed.pathname === '/' ? '' : parsed.pathname;
-    return `${parsed.origin}${path}${parsed.search}`;
+    return `${parsed.origin}${path}`;
   } catch {
     return '';
   }

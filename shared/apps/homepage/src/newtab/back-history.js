@@ -3,18 +3,42 @@
  * settings, edit mode) so Back closes the topmost overlay instead of exiting
  * the new tab page. Desktop browsers keep their normal Back behaviour.
  */
+const SEQ_STORAGE_KEY = 'browsezBackSeq';
+
+function loadPersistedSeq() {
+  try {
+    if (typeof sessionStorage === 'undefined') return 0;
+    const value = Number(sessionStorage.getItem(SEQ_STORAGE_KEY));
+    return Number.isSafeInteger(value) && value > 0 ? value : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function persistSeq(value) {
+  try {
+    if (typeof sessionStorage === 'undefined') return;
+    sessionStorage.setItem(SEQ_STORAGE_KEY, String(value));
+  } catch {
+    /* session-only best effort */
+  }
+}
+
 export function createBackHistory({ enabled, onCloseModal, onCloseSettings, onExitEditMode }) {
   const stack = [];
   let skippedPopstates = 0;
   // Monotonic per-entry sequence so popstate direction is observable:
-  // landing on a higher-seq entry is Forward, lower is Back.
-  let seqCounter = 0;
-  let lastSeq = 0;
+  // landing on a higher-seq entry is Forward, lower is Back. Persisted in
+  // sessionStorage so a reload does not restart at 0 and collide with the
+  // pre-reload history entries it must still classify (Back vs Forward).
+  let seqCounter = loadPersistedSeq();
+  let lastSeq = seqCounter;
 
   function push(kind) {
     if (!enabled || stack.includes(kind)) return;
     try {
       seqCounter += 1;
+      persistSeq(seqCounter);
       history.pushState({ browsezView: kind, browsezSeq: seqCounter }, '');
       lastSeq = seqCounter;
       stack.push(kind);

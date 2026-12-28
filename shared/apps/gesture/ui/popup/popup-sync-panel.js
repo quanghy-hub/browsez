@@ -88,9 +88,13 @@
      * @param {() => void} deps.render — re-renders the entire popup
      * @param {() => Promise|null} deps.getPendingSave — returns pending save promise if any
      * @param {() => Promise<void>} [deps.flushPendingSave] — flushes the debounced autosave timer and drains in-flight saves
+     * @param {() => number} [deps.getFormSaveGeneration] — bumped whenever the form autosave (re)arms
      * @returns {{ renderSyncSettings, loadBackupStatus }}
      */
-    const initSyncPanel = ({ getConfig, setConfig, render, getPendingSave, flushPendingSave }) => {
+    const initSyncPanel = ({ getConfig, setConfig, render, getPendingSave, flushPendingSave, getFormSaveGeneration }) => {
+        const captureFormGeneration = () => (typeof getFormSaveGeneration === 'function' ? getFormSaveGeneration() : undefined);
+        const formDirtiedSince = (generation) =>
+            typeof generation === 'number' && typeof getFormSaveGeneration === 'function' && getFormSaveGeneration() !== generation;
         // Drain pending popup saves before replacing the config (pull/verify/
         // switch): a still-armed 250ms autosave timer would otherwise save the
         // re-rendered form afterwards and discard the typed edit. Prefer the
@@ -149,6 +153,7 @@
                 // a finishing save may queue a re-save, and snapshotting the
                 // config before this await would write stale data back below.
                 await drainPendingPopupSave();
+                const generationAtSwitchStart = captureFormGeneration();
                 const syncSettings = await cloudflareSync.loadSettings();
                 const currentProfile = syncSettings.profile;
                 if (currentProfile === nextProfileId) return;
@@ -156,6 +161,9 @@
                 // profile: the clicked radio already reports nextProfileId, and a
                 // plain flush would save it and make the switch look like a no-op.
                 await flushPendingSyncSave({ profile: currentProfile });
+                // Typing during the awaits above re-armed the autosave timer: flush again
+                // so the edit lands in the outgoing profile snapshot below, not discarded.
+                if (formDirtiedSince(generationAtSwitchStart)) await drainPendingPopupSave();
                 await cloudflareSync.saveSettings({ profile: nextProfileId });
 
                 const result = await storage.getLocal(['gestureSyncProfiles']);
@@ -163,6 +171,7 @@
 
                 // Re-read after all awaits above: a save completing meanwhile may
                 // have replaced appState.config; a pre-await snapshot is stale.
+                if (formDirtiedSince(generationAtSwitchStart)) await drainPendingPopupSave();
                 const freshConfig = getConfig();
                 if (!freshConfig) return;
                 profiles[currentProfile] = {
@@ -235,7 +244,15 @@
             try {
                 await flushPendingSyncSave();
                 await drainPendingPopupSave();
+                const generationAtVerifyStart = captureFormGeneration();
                 const result = await cloudflareSync.bootstrapProfile(getSyncSettingsFromControls());
+                if (result.config && formDirtiedSince(generationAtVerifyStart)) {
+                    // Typed during the network await: keep the user's form (flush it now)
+                    // instead of replacing it and letting the timer save the pulled form.
+                    await drainPendingPopupSave();
+                    setBackupStatus('Verify result ignored: unsaved edits were kept', 'err');
+                    return;
+                }
                 if (result.config) {
                     setConfig(result.config);
                     render();
@@ -283,7 +300,13 @@
             try {
                 await flushPendingSyncSave();
                 await drainPendingPopupSave();
+                const generationAtPullStart = captureFormGeneration();
                 const result = await cloudflareSync.pullConfig(getSyncSettingsFromControls());
+                if (formDirtiedSince(generationAtPullStart)) {
+                    await drainPendingPopupSave();
+                    setBackupStatus('Pull ignored: unsaved edits were kept', 'err');
+                    return;
+                }
                 setConfig(result.config);
                 render();
                 setBackupStatus(`Pull succeeded · ${syncStatusSuffix(result.state.revision)}`, 'ok');

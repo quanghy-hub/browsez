@@ -53,7 +53,8 @@
                     if (isStart) wheelSeekBase = null;
                     const iframeState = ctx.floatedIframe ? ctx.iframePlaybackState : null;
                     const duration = iframeState ? iframeState.duration || 0 : ctx.curVid?.duration || 0;
-                    if (!duration) return;
+                    // Infinity (live) must not pass: ratio would be 0 and seek to the start.
+                    if (!Number.isFinite(duration) || duration <= 0) return;
                     // Key the base to the current target: a switch inside the same wheel gesture
                     // (vertical wheel or touch) must restart from the new video's position.
                     const seekTarget = iframeState ? ctx.floatedIframe : ctx.curVid;
@@ -63,7 +64,9 @@
                     }
                     if (wheelSeekBase === null) wheelSeekBase = (iframeState ? iframeState.currentTime : ctx.curVid.currentTime) || 0;
                     const nextTime = clamp(wheelSeekBase + offset, 0, duration);
-                    if (iframeState) postToFloatedIframe?.({ command: 'seek-to-ratio', ratio: nextTime / duration });
+                    const ratio = nextTime / duration;
+                    if (!Number.isFinite(ratio)) return;
+                    if (iframeState) postToFloatedIframe?.({ command: 'seek-to-ratio', ratio });
                     else ctx.curVid.currentTime = nextTime;
                     seekController.renderSeekPreview(nextTime / duration);
                 },

@@ -906,6 +906,29 @@ module.exports = async ({ runTest, assert }) => {
         assert.equal(merged.keep, 2);
     });
 
+    await runTest('cloudflareSync: mergeConfigs 3-way set merge propagates deletions', () => {
+        const env = createSyncEnv();
+        // base [a,b]; local deletes b; remote keeps b and adds c -> result [a,c]: b stays deleted, c survives.
+        const merged = env.api.mergeConfigs(
+            { list: ['a', 'b'] },
+            { list: ['a'] },
+            { list: ['a', 'b', 'c'] }
+        );
+        assert.deepEqual(JSON.parse(JSON.stringify(merged.list)), ['a', 'c'], 'deletion on one side must not be resurrected by union');
+    });
+
+    await runTest('cloudflareSyncState: skip-token fingerprint ignores provider secrets', () => {
+        const env = createSyncEnv();
+        const base = { version: 1, translate: { providers: { deepl: { apiKey: 'k1', endpoint: 'https://x.example' } } } };
+        const rekeyed = { version: 1, translate: { providers: { deepl: { apiKey: 'k2', endpoint: 'https://y.example' } } } };
+        assert.equal(
+            env.state.fingerprintConfig(base),
+            env.state.fingerprintConfig(rekeyed),
+            'apiKey/endpoint rotation must not change the fingerprint (no secrets in the stored skip token)'
+        );
+        assert.ok(!env.state.fingerprintConfig(base).includes('k1'), 'fingerprint must not embed the plaintext apiKey');
+    });
+
     await runTest('cloudflareSyncAuto: failed auto-sync reschedules with backoff instead of stalling', async () => {
         const env = createSyncEnv({
             initialMemory: {

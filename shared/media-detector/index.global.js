@@ -101,18 +101,23 @@
   function hashParts(hash) {
     const parts = [];
     let path = "";
-    let frag = String(hash || "").replace(/^#/, "");
-    if (!frag) return { path, parts };
-    try {
-      frag = decodeURIComponent(frag);
-    } catch {
-      // keep the raw fragment
-    }
-    frag = frag.replace(/^!/, "");
-    if (!frag) return { path, parts };
-    if (/^https?:\/\//.test(frag)) {
+    const rawFrag = String(hash || "").replace(/^#/, "").replace(/^!/, "");
+    if (!rawFrag) return { path, parts };
+    // Decode ONE probe copy only for routing decisions (http/path shape).
+    // Structural parsing below splits the RAW fragment on ?/&/= first and
+    // decodes each key/value (and the path) exactly once, so %26/%3D inside
+    // a value stay data instead of becoming fake separators that invent
+    // params (e.g. ?title=a%26file%3Dclip.mp4 must not yield a file param).
+    const probe = safeDecodeComponent(rawFrag);
+    if (!probe) return { path, parts };
+    const httpCandidate = /^https?:\/\//.test(rawFrag)
+      ? rawFrag
+      : /^https?:\/\//.test(probe)
+        ? probe
+        : null;
+    if (httpCandidate) {
       try {
-        const inner = new URL(frag);
+        const inner = new URL(httpCandidate);
         path = inner.pathname || "";
         collectParams(inner.searchParams, parts);
         return { path, parts };
@@ -120,28 +125,34 @@
         // fall through to the path/query handling below
       }
     }
-    if (frag.startsWith("?")) {
-      collectParamsFromQueryString(frag.slice(1), parts);
+    if (rawFrag.startsWith("?")) {
+      collectParamsFromQueryString(rawFrag.slice(1), parts);
       return { path, parts };
     }
-    const qIndex = frag.indexOf("?");
+    const qIndex = rawFrag.indexOf("?");
+    const probeQ = probe.indexOf("?");
+    const probePath = probeQ >= 0 ? probe.slice(0, probeQ) : probe;
     const isRouted =
-      frag.startsWith("/") ||
-      frag.includes("/") ||
-      /\.(?:m3u8|mpd|mp4|m4v|mov|webm)(?:[?#&;]|$)/.test(frag);
-    if (!isRouted && qIndex < 0) {
-      // Bare parameter fragment, e.g. `#file=clip.mp4&type=video`.
-      if (frag.includes("=")) collectParamsFromQueryString(frag, parts);
+      probePath.startsWith("/") ||
+      probePath.includes("/") ||
+      /\.(?:m3u8|mpd|mp4|m4v|mov|webm)(?:[?#&;]|$)/.test(probePath);
+    if (qIndex >= 0 && !isRouted) {
+      // Plain anchor with a query (`#section-2?file=clip.mp4`): no
+      // media-looking routed structure, so its query params are not
+      // media candidates.
       return { path, parts };
     }
-    path = qIndex >= 0 ? frag.slice(0, qIndex) : frag.split("#")[0];
+    if (qIndex < 0 && rawFrag.includes("=") && !probePath.startsWith("/") && !probePath.includes("/")) {
+      // Bare parameter fragment, e.g. `#file=clip.mp4&type=video` (also
+      // when a media extension made it look routed above).
+      collectParamsFromQueryString(rawFrag, parts);
+      return { path, parts };
+    }
+    path = safeDecodeComponent(qIndex >= 0 ? rawFrag.slice(0, qIndex) : rawFrag.split("#")[0]);
     if (qIndex >= 0) {
-      collectParamsFromQueryString(frag.slice(qIndex + 1).split("#")[0], parts);
-    } else if (frag.includes("=")) {
-      // Routed-looking bare params, e.g. `#file=clip.mp4&type=video`:
-      // the extension check above made isRouted true, so harvest the
-      // k=v pairs here too.
-      collectParamsFromQueryString(frag, parts);
+      collectParamsFromQueryString(rawFrag.slice(qIndex + 1).split("#")[0], parts);
+    } else if (rawFrag.includes("=")) {
+      collectParamsFromQueryString(rawFrag, parts);
     }
     return { path, parts };
   }
@@ -312,9 +323,10 @@
     if (videoEl.isConnected === false) return false;
     // Only fatal media errors hard-reject: SRC_NOT_SUPPORTED (code 4) and
     // not-supported/not-allowed failures mean this element cannot play this
-    // source. Transient errors (aborted/network, codes 1-2) and any error
-    // on an element that already has data (readyState > 0) fall through to
-    // the normal duration/source/readiness checks below. An error with no
+    // source. Decode errors (code 3) also hard-reject unless the element
+    // already has playable frame data (readyState >= 2; readyState 1 is
+    // metadata only, not playable). Transient errors (aborted/network,
+    // codes 1-2) fall through to the normal checks below. An error with no
     // recognizable code/name keeps the old strict rejection unless the
     // element has ready data.
     if (videoEl.error) {
@@ -329,6 +341,10 @@
       const fatal =
         code === 4 || /not\s*-?\s*supported|not\s*-?\s*allowed/.test(errText);
       if (fatal) return false;
+      if (code === 3) {
+        const hasPlayableData = typeof videoEl.readyState === 'number' && videoEl.readyState >= 2;
+        if (!hasPlayableData) return false;
+      }
       const hasReadyData = typeof videoEl.readyState === 'number' && videoEl.readyState > 0;
       const transientKnown = code === 1 || code === 2;
       if (!hasReadyData && !transientKnown) return false;

@@ -182,15 +182,31 @@ def write_job_state_if_current(job_id, state):
             if str(current.get("run_id", "")) not in ("", run_id):
                 return False
         if current:
-            for field in ("stop_requested", "pause_requested"):
-                if current.get(field):
-                    state[field] = True
+            # Manager-owned stop/pause intent is copied authoritatively,
+            # including False: stop_job(pause=False) and the remove_job
+            # tombstone clearing these fields must clear the runner's
+            # in-memory copies too, not only survive when truthy.
+            state["stop_requested"] = bool(current.get("stop_requested"))
+            state["pause_requested"] = bool(current.get("pause_requested"))
             if current.get("deleted"):
                 state["deleted"] = True
                 state["stop_requested"] = True
-            if (current.get("stop_requested")
+                state["pause_requested"] = False
+                # Never overwrite a manager deletion back to a runner
+                # status: keep the manager's terminal status (or stopped
+                # during the tombstone window, before stop_job lands).
+                state["status"] = (
+                    current["status"]
+                    if current.get("status") in ("paused", "stopped")
+                    else "stopped"
+                )
+                state["speed"] = ""
+                state["eta"] = ""
+            elif (current.get("stop_requested")
                     and current.get("status") in ("paused", "stopped")):
                 state["status"] = current["status"]
+                state["speed"] = current.get("speed", "")
+                state["eta"] = current.get("eta", "")
         _write_job_state_unlocked(job_id, state)
         return True
 
@@ -231,7 +247,11 @@ def is_pid_alive(pid):
         return False
 
 
-def is_job_runner_pid(pid, job_id):
+def _job_runner_pid_status(pid, job_id):
+    """Tri-state runner identity: True/False when ps confirms it, None
+    when identity cannot be confirmed (ps error/timeout for a pid that
+    is still alive). Callers that must not fail open use this directly;
+    is_job_runner_pid keeps collapsing None to False."""
     if not is_pid_alive(pid):
         return False
     try:
@@ -243,9 +263,11 @@ def is_job_runner_pid(pid, job_id):
             timeout=5,
         )
     except (OSError, subprocess.TimeoutExpired):
-        return False
+        return None
     if res.returncode != 0 or not res.stdout:
-        return False
+        # No argv to check: unknown while the pid lives, a confirmed
+        # stop only if it vanished between the two probes.
+        return None if is_pid_alive(pid) else False
     try:
         tokens = shlex.split(res.stdout.strip())
     except ValueError:
@@ -254,6 +276,10 @@ def is_job_runner_pid(pid, job_id):
     # invocation (or a lookalike path/argument) must never match.
     has_script = any(token.rsplit("/", 1)[-1] == "job_runner.py" for token in tokens)
     return has_script and job_id in tokens
+
+
+def is_job_runner_pid(pid, job_id):
+    return _job_runner_pid_status(pid, job_id) is True
 
 
 def reconcile_state(job_id, state):
@@ -554,6 +580,10 @@ def wait_for_job_runner_stopped(job_id, timeout=STOP_WAIT_TIMEOUT_SECONDS):
 
     A missing state (removed/cleared) counts as stopped. Pids are
     re-read each poll because a dying runner rewrites state as it exits.
+    Fail closed: "cannot confirm stopped" (ps timeout/error for a live
+    pid, or the pre-Popen runner_pid=None window of a freshly touched
+    active job) counts as NOT stopped, so the caller refuses to spawn
+    a replacement runner instead of racing the old one.
     """
     deadline = time.monotonic() + max(0.0, timeout)
     while True:
@@ -562,15 +592,29 @@ def wait_for_job_runner_stopped(job_id, timeout=STOP_WAIT_TIMEOUT_SECONDS):
             return True
         runner_pid = state.get("runner_pid")
         child_pid = state.get("child_pid")
-        runner_alive = (
-            isinstance(runner_pid, int) and not isinstance(runner_pid, bool)
-            and is_job_runner_pid(runner_pid, job_id)
-        )
+        runner_alive = False
+        runner_unknown = False
+        if isinstance(runner_pid, int) and not isinstance(runner_pid, bool):
+            runner_status = _job_runner_pid_status(runner_pid, job_id)
+            runner_alive = runner_status is True
+            runner_unknown = runner_status is None
+        elif runner_pid is None:
+            # State is written with runner_pid=None before Popen. While
+            # the job is still active and recently touched (the same
+            # 2s grace reconcile_state uses) a runner may be starting
+            # that we cannot yet see: unconfirmed, not stopped. Older
+            # or non-active pid-less jobs have no runner coming.
+            touched = max(
+                _safe_float(state.get("created_at"), 0.0),
+                _safe_float(state.get("updated_at"), 0.0),
+            )
+            if state.get("status") in ACTIVE_STATUSES and time.time() - touched < 2.0:
+                runner_unknown = True
         child_alive = (
             isinstance(child_pid, int) and not isinstance(child_pid, bool)
             and _pid_still_running(child_pid)
         )
-        if not runner_alive and not child_alive:
+        if not runner_alive and not child_alive and not runner_unknown:
             return True
         if time.monotonic() >= deadline:
             return False
@@ -580,14 +624,12 @@ def wait_for_job_runner_stopped(job_id, timeout=STOP_WAIT_TIMEOUT_SECONDS):
 def _remove_job_files(job_id):
     for path in job_paths(job_id):
         remove_quietly(path)
-    try:
-        remove_quietly(_job_lock_path(job_id))
-    except Exception:
-        pass
-    try:
-        remove_quietly(os.path.join(os.path.dirname(job_paths(job_id)[0]), f"{job_id}.runner.lock"))
-    except Exception:
-        pass
+    # Deliberately leave {job}.lock / {job}.runner.lock behind: those
+    # files are never replaced (see _JobStateLock), and unlinking one
+    # while a holder flocks it would let a second writer create+flock a
+    # fresh inode and enter the critical section concurrently. The
+    # small lock files are harmless leftovers; a future same-id job
+    # reuses the same inode/synchronisation domain.
 
 
 def _prune_finished_jobs(entries=None):

@@ -4,7 +4,7 @@ import sys
 import job_manager
 from cli_status import check_cli_status
 from cookie_jar import export_cookies, remove_cookie_file
-from download_dispatcher import _parse_auto_fallback, fallback_chain, open_save_folder, run_download
+from download_dispatcher import LAZY_COOKIE_FILE, _parse_auto_fallback, fallback_chain, open_save_folder, run_download
 from mpv_player import play_url
 from runtime import (
     DOWNLOADERS,
@@ -79,8 +79,11 @@ def _dispatch():
     if isinstance(url, dict):
         return respond(url)
 
-    cookie_file = export_cookies(cookie_urls(message, action, downloader, url, fallback_url))
-    cookies_refreshed = bool(cookie_file)
+    if action == "download":
+        cookie_file, message = _prepare_download_cookies(message, downloader, url, fallback_url)
+    else:
+        cookie_file = export_cookies(cookie_urls(message, action, downloader, url, fallback_url))
+    cookies_refreshed = bool(cookie_file) and cookie_file != LAZY_COOKIE_FILE
 
     if action == "play":
         try:
@@ -141,7 +144,7 @@ def handle_retry_job(message):
         "auto_fallback": 0 if switching else message.get("auto_fallback", 0),
         "page_url": state.get("page_url") or url,
     }
-    cookie_file = export_cookies(cookie_urls(retry_message, "download", downloader, url, ""))
+    cookie_file, retry_message = _prepare_download_cookies(retry_message, downloader, url, "")
     # Resume or switch engine directly on the same job card.
     return run_download(
         retry_message,
@@ -170,6 +173,24 @@ def cookie_urls(message, action, downloader, url, fallback_url):
         item for item in (url, fallback_url, page_url)
         if isinstance(item, str) and item
     ]
+
+
+def _prepare_download_cookies(message, downloader, url, fallback_url):
+    """Cookie file (or lazy placeholder) for a download request.
+
+    When the primary engine reads no cookies (gopeed/N_m3u8DL-RE), do
+    not extract browser cookies up front: bake a placeholder into any
+    cookie-reading fallback candidate and let the runner export only
+    if that candidate is actually attempted. Cookie-reading primaries
+    still export immediately. Returns (cookie_file, message) where the
+    message carries cookie_urls for the runner's lazy export.
+    """
+    urls = cookie_urls(message, "download", downloader, url, fallback_url)
+    if urls and normalize_downloader(downloader) not in COOKIE_DOWNLOADERS:
+        prepared = dict(message) if isinstance(message, dict) else {}
+        prepared["cookie_urls"] = urls
+        return LAZY_COOKIE_FILE, prepared
+    return export_cookies(urls), message
 
 
 def normalize_downloader(value):

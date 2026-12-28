@@ -3,7 +3,9 @@ const DEFAULT_TIMEOUT_MS = 30000;
 const LONG_TIMEOUT_MS = 60000;
 // get_formats on big extractions (large playlists/pages) routinely runs
 // for minutes; a 60s cap caused spurious timeouts. Give it a generous
-// separate budget instead of the generic long-call cap.
+// separate budget instead of the generic long-call cap. Must match
+// YTDLP_INFO_TIMEOUT_SECONDS in native-host-reel/video_info.py (300s):
+// a larger JS budget is dead if the host kills yt-dlp sooner.
 const GET_FORMATS_TIMEOUT_MS = 300000;
 
 export function sendToNativeHost(message, callback) {

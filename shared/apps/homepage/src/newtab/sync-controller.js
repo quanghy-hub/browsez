@@ -96,6 +96,10 @@ export function createSyncController({
   function syncConfigKey() {
     try {
       const config = getSyncSettings(dom);
+      // Blank/incomplete config has no identity: returning '' keeps epoch
+      // captures from stamping a junk "\0\0<profile>" fingerprint that
+      // dropStalePending would later treat as a config switch.
+      if (!config.workerUrl || !config.apiCode) return '';
       let profileId = '';
       try {
         profileId = getState()?.profileId || '';
@@ -131,6 +135,14 @@ export function createSyncController({
     return 'B synced';
   }
 
+  const isStorageReadFailed = () => {
+    try {
+      return !!getState()?.storageReadFailed;
+    } catch {
+      return false;
+    }
+  };
+
   const ctx = {
     applyRemoteState,
     captureSyncEpoch,
@@ -139,6 +151,11 @@ export function createSyncController({
     formatSyncStamp,
     getRevision,
     getState,
+    // Live storage-read probe for the push/pull/restore ops: getState now
+    // surfaces store.storageReadFailed (index.js), so this mirrors it for
+    // callers that only consult a ctx helper. Never cached on `state`.
+    getStorageReadFailed: isStorageReadFailed,
+    isStorageReadFailed,
     isStaleSyncEpoch,
     persistCurrentProfile,
     refreshSettingsControls,

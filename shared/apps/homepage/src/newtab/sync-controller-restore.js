@@ -59,8 +59,12 @@ export function createRestoreOps(ctx) {
       return;
     }
     const opEpoch = captureEpoch();
-    // Edits after this baseline (fetch/arm start) must survive: track from
-    // when the snapshot fetch began, not just from the confirm click.
+    // Edits after this baseline must survive the restore. For the two-click
+    // flow the caller passes the epoch captured BEFORE its snapshot fetch
+    // began (see onRestoreClick); for a direct call the baseline is this
+    // entry point. The confirm click alone is too late: edits made while
+    // the backup fetched would otherwise be baked into the baseline and
+    // then tombstoned by buildRestoredState.
     const fetchBaseline = Number.isSafeInteger(baselinePendingEpoch)
       ? baselinePendingEpoch
       : opEpoch.pendingEpoch;
@@ -120,7 +124,17 @@ export function createRestoreOps(ctx) {
       state.hasPendingLocalChanges = true;
       saveSyncPending(true);
       replaceState(snapshot, cloud);
-      saveData({ skipAutoSync: true });
+      if (saveData({ skipAutoSync: true }) === false) {
+        // The pre-replace probe passed, but refuse to claim (or push) a
+        // restore that could not be persisted locally: keep the pending
+        // flag set above so a retry/restore re-attempt can surface it.
+        setSyncStatus(
+          '✗ Backup restored in memory but could not be saved locally (storage read/write failed). It will retry syncing; do not edit until it succeeds.',
+          'err'
+        );
+        ctx.scheduleRetry?.();
+        return;
+      }
       render();
       refreshSettingsControls();
 
@@ -190,19 +204,19 @@ export function createRestoreOps(ctx) {
       }
 
       if (updated?.syncConflict) {
-        ctx.scheduleAutoSync?.(CONFLICT_RETRY_MS);
+        ctx.scheduleAutoSync?.(CONFLICT_RETRY_MS, { reschedule: true });
         setSyncStatus(
           `✓ Restored backup ${label} locally; cloud was busy (conflict) — merged data will sync, retrying push · ${revisionText(updated?.revision)} · ${formatSyncStamp()}`,
           'ok'
         );
       } else if (updated?.syncMerged) {
-        if (state.pendingEpoch !== pushedEpoch) ctx.scheduleAutoSync?.();
+        if (state.pendingEpoch !== pushedEpoch) ctx.scheduleAutoSync?.(undefined, { reschedule: true });
         setSyncStatus(
           `✓ Restored backup ${label} · merged with newer cloud data · ${revisionText(updated?.revision)} · ${formatSyncStamp()}`,
           'ok'
         );
       } else {
-        if (state.pendingEpoch !== pushedEpoch) ctx.scheduleAutoSync?.();
+        if (state.pendingEpoch !== pushedEpoch) ctx.scheduleAutoSync?.(undefined, { reschedule: true });
         setSyncStatus(
           `✓ Restored backup ${label} · ${revisionText(updated?.revision)} · ${formatSyncStamp()}`,
           'ok'
@@ -230,6 +244,10 @@ export function createRestoreOps(ctx) {
       return;
     }
     disarmRestore();
+    // Capture the edit baseline BEFORE the fetch: edits landing during the
+    // (possibly slow) fetch must abort the restore at confirm time, not be
+    // silently included in the armed baseline and then tombstoned.
+    const baselinePendingEpoch = state.pendingEpoch;
     const config = getSyncSettings(dom);
     const snapshot = await pullCloudflareBackup(config.workerUrl, config.apiCode, slot);
     const label = slot.toUpperCase();
@@ -239,7 +257,7 @@ export function createRestoreOps(ctx) {
     state.armedRestore = {
       slot,
       snapshot,
-      pendingEpoch: state.pendingEpoch,
+      pendingEpoch: baselinePendingEpoch,
       button,
       label: button.textContent,
       timer: setTimeout(disarmRestore, RESTORE_CONFIRM_MS)

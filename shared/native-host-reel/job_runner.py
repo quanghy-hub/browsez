@@ -14,7 +14,8 @@ import subprocess
 import sys
 import time
 
-from cookie_jar import remove_cookie_file
+from cookie_jar import export_cookies, remove_cookie_file
+from download_dispatcher import LAZY_COOKIE_FILE
 from job_manager import (
     DEST_LINE_RE,
     YTDLP_ALREADY_RE,
@@ -49,7 +50,7 @@ def did_cyberdrop_fail_silently(engine, tail_text):
         return False
     return bool(CDL_ZERO_DL_RE.search(tail_text) and CDL_ERROR_RE.search(tail_text))
 
-_STATE = {"stop_requested": False, "child_pid": None, "run_id": ""}
+_STATE = {"stop_requested": False, "child_pid": None, "child_pgid": None, "run_id": ""}
 
 
 def _run_is_current(job_id, run_id):
@@ -135,27 +136,43 @@ def should_fallback(engine, returncode, tail_text, remaining_count, stop_request
     return True
 
 
-def _kill_child_group(pid, sig=signal.SIGTERM):
+def _kill_child_group(pid, sig=signal.SIGTERM, pgid=None):
     if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 1:
         return
-    # Children are started with start_new_session=True, so pid is the
-    # process-group id. killpg(pid) must be tried even after the leader
-    # exits and is reaped (getpgid(leader) then fails): the pgid lives
-    # as long as any grandchild (e.g. ffmpeg) remains in the group.
-    try:
-        os.killpg(pid, sig)
+    # Children are started with start_new_session=True, so the leader's
+    # pid is its pgid while it lives. Callers capture and verify that
+    # pgid (getpgid(pid) == pid) BEFORE the leader is reaped and pass it
+    # in: the captured pgid stays valid for surviving grandchildren
+    # even after getpgid(leader) starts failing, and killpg on it can
+    # never hit a recycled pid's unrelated group. With no captured pgid
+    # we re-verify against a still-live leader, and if the leader is
+    # already gone we skip signalling entirely rather than bare-kill a
+    # pid that may have been recycled.
+    if isinstance(pgid, int) and not isinstance(pgid, bool) and pgid > 1:
+        try:
+            os.killpg(pgid, sig)
+        except OSError:
+            pass
         return
-    except (ProcessLookupError, PermissionError, OSError):
-        pass
+    try:
+        current_pgid = os.getpgid(pid)
+    except OSError:
+        return
+    if current_pgid == pid:
+        try:
+            os.killpg(pid, sig)
+        except OSError:
+            pass
+        return
     try:
         os.kill(pid, sig)
-    except (ProcessLookupError, PermissionError, OSError):
+    except OSError:
         pass
 
 
 def _handle_sigterm(_signum, _frame):
     _STATE["stop_requested"] = True
-    _kill_child_group(_STATE.get("child_pid"), signal.SIGTERM)
+    _kill_child_group(_STATE.get("child_pid"), signal.SIGTERM, pgid=_STATE.get("child_pgid"))
 
 
 def _append_log(log_file, text):
@@ -200,6 +217,37 @@ def _is_stop_requested(job_id):
     return False
 
 
+def _materialize_lazy_cookies(candidate, cookie_urls):
+    """Resolve a LAZY_COOKIE_FILE placeholder baked into candidate args.
+
+    Exports browser cookies only now, when a cookie-reading candidate
+    is actually about to run; replaces the placeholder (dropping the
+    --cookies pair entirely when no export is available). Returns the
+    exported path ("" when none) so the caller can own its cleanup.
+    """
+    args = candidate.get("args") or []
+    if LAZY_COOKIE_FILE not in args:
+        return ""
+    exported = export_cookies(cookie_urls or [])
+    resolved = []
+    index = 0
+    while index < len(args):
+        if args[index] == "--cookies" and index + 1 < len(args) and args[index + 1] == LAZY_COOKIE_FILE:
+            if exported:
+                resolved.extend(["--cookies", exported])
+            index += 2
+            continue
+        if args[index] == LAZY_COOKIE_FILE:
+            if exported:
+                resolved.append(exported)
+            index += 1
+            continue
+        resolved.append(args[index])
+        index += 1
+    candidate["args"] = resolved
+    return exported
+
+
 def _run_attempt(job_id, state, candidate, save_dir, log_file):
     cmd = [candidate["binary"], *candidate["args"]]
     engine = candidate["engine"]
@@ -222,6 +270,12 @@ def _run_attempt(job_id, state, candidate, save_dir, log_file):
         env=env,
     )
     _STATE["child_pid"] = proc.pid
+    try:
+        captured_pgid = os.getpgid(proc.pid)
+    except OSError:
+        captured_pgid = None
+    child_pgid = captured_pgid if captured_pgid == proc.pid else None
+    _STATE["child_pgid"] = child_pgid
     state["child_pid"] = proc.pid
     _save_state(job_id, state)
 
@@ -254,7 +308,7 @@ def _run_attempt(job_id, state, candidate, save_dir, log_file):
                     if stop_since is None:
                         stop_since = time.monotonic()
                     elif not kill_sent and time.monotonic() - stop_since >= 1.0:
-                        _kill_child_group(proc.pid, signal.SIGKILL)
+                        _kill_child_group(proc.pid, signal.SIGKILL, pgid=child_pgid)
                         kill_sent = True
                 continue
             try:
@@ -297,12 +351,12 @@ def _run_attempt(job_id, state, candidate, save_dir, log_file):
                 if stop_since is None:
                     stop_since = time.monotonic()
                 elif not kill_sent and time.monotonic() - stop_since >= 1.0:
-                    _kill_child_group(proc.pid, signal.SIGKILL)
+                    _kill_child_group(proc.pid, signal.SIGKILL, pgid=child_pgid)
                     kill_sent = True
     except BaseException:
         # Interrupt/error: never leave the child's process group behind.
-        _kill_child_group(proc.pid, signal.SIGTERM)
-        _kill_child_group(proc.pid, signal.SIGKILL)
+        _kill_child_group(proc.pid, signal.SIGTERM, pgid=child_pgid)
+        _kill_child_group(proc.pid, signal.SIGKILL, pgid=child_pgid)
         raise
     finally:
         try:
@@ -327,12 +381,13 @@ def _run_attempt(job_id, state, candidate, save_dir, log_file):
     try:
         returncode = proc.wait(timeout=2)
     except subprocess.TimeoutExpired:
-        _kill_child_group(proc.pid, signal.SIGKILL)
+        _kill_child_group(proc.pid, signal.SIGKILL, pgid=child_pgid)
         returncode = proc.wait()
-    _kill_child_group(proc.pid, signal.SIGTERM)
+    _kill_child_group(proc.pid, signal.SIGTERM, pgid=child_pgid)
     time.sleep(0.05)
-    _kill_child_group(proc.pid, signal.SIGKILL)
+    _kill_child_group(proc.pid, signal.SIGKILL, pgid=child_pgid)
     _STATE["child_pid"] = None
+    _STATE["child_pgid"] = None
     state["child_pid"] = None
     tail_text = "".join(tail_chunks)[-65536:]
     if cdl_zero_seen and cdl_error_seen:
@@ -407,6 +462,7 @@ def _run_job_inner(job_id, expected_run_id=""):
     signal.signal(signal.SIGTERM, _handle_sigterm)
     _STATE["stop_requested"] = False
     _STATE["child_pid"] = None
+    _STATE["child_pgid"] = None
 
     _, spec_path, log_path = job_paths(safe_id)
     try:
@@ -485,6 +541,12 @@ def _run_job_inner(job_id, expected_run_id=""):
                     final_status = "stopped"
                     break
                 engine = candidate["engine"]
+                # Lazy cookies: export only when this candidate actually
+                # runs (a succeeding cookie-less primary never triggers
+                # a browser-cookie extraction).
+                exported = _materialize_lazy_cookies(candidate, spec.get("cookie_urls"))
+                if exported:
+                    cookie_file = exported
                 try:
                     code, tail_text = _run_attempt(safe_id, state, candidate, save_dir, log_file)
                 except OSError as error:

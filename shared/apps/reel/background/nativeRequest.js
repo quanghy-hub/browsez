@@ -113,13 +113,18 @@ export function isExtensionPageSender(sender, extensionBaseUrl) {
  */
 export function isContentScriptSender(sender, extensionId) {
   if (!sender || sender.id !== extensionId) return false;
-  if (sender.frameId != null && sender.frameId !== 0) return false;
+  // Fail closed: a content-script sender must carry a numeric frameId
+  // (top frame = 0). Missing/non-numeric frameId is never admitted.
+  if (typeof sender.frameId !== "number" || !Number.isFinite(sender.frameId) || sender.frameId !== 0) return false;
   if (sender.tab?.id == null) return false;
   if (typeof sender.url !== "string" || !sender.url) return false;
   try {
     const senderUrl = new URL(sender.url);
     if (senderUrl.protocol !== "http:" && senderUrl.protocol !== "https:") return false;
     // Top-frame content script: sender.url must match its tab's URL origin.
+    // Residual: when sender.tab.url is absent/empty the origin check is
+    // skipped (sender.url scheme + browser-set id/tab/frameId still hold);
+    // there is no tab URL to verify the origin against in that case.
     if (typeof sender.tab.url === "string" && sender.tab.url) {
       const tabUrl = new URL(sender.tab.url);
       if (tabUrl.protocol !== senderUrl.protocol || tabUrl.host !== senderUrl.host) return false;

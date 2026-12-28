@@ -124,6 +124,11 @@ export function createPullOps(ctx) {
         return false;
       }
 
+      // Probe before the destructive apply: saveData returns false when
+      // the initial storage read failed, so a blocked save must not apply
+      // remote state in memory nor claim syncReady/pull-time success.
+      if (saveData({ skipAutoSync: true }) === false) return false;
+
       applyRemoteState(remote);
 
       // A previous auto-restore error is now stale — clear it.
@@ -132,9 +137,13 @@ export function createPullOps(ctx) {
         setSyncStatus('');
       }
 
+      if (saveData({ skipAutoSync: true }) === false) {
+        state.syncReady = false;
+        saveSyncReady(false);
+        return false;
+      }
       state.syncReady = true;
       saveSyncReady(true);
-      saveData({ skipAutoSync: true });
       render();
       refreshSettingsControls();
       // Only record the pull time once the remote state applied cleanly.
@@ -197,15 +206,25 @@ export function createPullOps(ctx) {
         const remoteRevision = Number.isSafeInteger(remote?.revision) ? remote.revision : 0;
         const localRevision = Number.isSafeInteger(getRevision()) ? getRevision() : 0;
 
+        let saveBlocked = false;
         if (remoteRevision > 0 && remoteRevision > localRevision) {
+          if (saveData({ skipAutoSync: true }) === false) return false;
           applyRemoteState(remote);
-          saveData({ skipAutoSync: true });
+          saveBlocked = saveData({ skipAutoSync: true }) === false;
+          if (saveBlocked) {
+            state.syncReady = false;
+            saveSyncReady(false);
+            return false;
+          }
           render();
           refreshSettingsControls();
           setSyncStatus(
             `✓ B restored · ${revisionText(remoteRevision)} · ${formatSyncStamp()}`,
             'ok'
           );
+        } else if (saveData({ skipAutoSync: true }) === false) {
+          // Even with nothing to apply, do not claim syncReady on a blocked save.
+          return false;
         }
         // When the cloud is at or behind the local revision, keep the local one:
         // adopting a smaller remote revision (e.g. after a worker/bucket reset)

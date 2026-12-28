@@ -54,14 +54,20 @@ export function createPushOps(ctx) {
   }
 
   function currentConfigKey() {
-    try {
-      const cap = typeof ctx.captureSyncEpoch === 'function' ? ctx.captureSyncEpoch() : null;
-      if (cap?.configKey) return cap.configKey;
-    } catch {
-      /* fall through */
-    }
+    // Never fingerprint a blank/incomplete config: the "\0\0<profile>" junk
+    // key stamped from a pre-configuration (or mid-typing) DOM read made
+    // dropStalePending later discard legitimate pending edits as "stale"
+    // once sync was configured. Incomplete config => '' (no stamp/drop);
+    // callers keep the last good key instead.
     try {
       const config = getSyncSettings(dom);
+      if (!config.workerUrl || !config.apiCode) return '';
+      try {
+        const cap = typeof ctx.captureSyncEpoch === 'function' ? ctx.captureSyncEpoch() : null;
+        if (cap?.configKey) return cap.configKey;
+      } catch {
+        /* fall through to the DOM read below */
+      }
       let profileId = '';
       try {
         profileId = getState()?.profileId || '';
@@ -111,7 +117,7 @@ export function createPushOps(ctx) {
       state.onlineHandler = null;
       state.onlineTarget = null;
       if (state.disposed) return;
-      if (state.hasPendingLocalChanges) scheduleAutoSync();
+      if (state.hasPendingLocalChanges) scheduleAutoSync(undefined, { reschedule: true });
     };
     state.onlineHandler = handler;
     state.onlineTarget = window;
@@ -233,10 +239,12 @@ export function createPushOps(ctx) {
       }
 
       if (updated?.syncConflict) {
-        scheduleAutoSync(CONFLICT_RETRY_MS);
+        scheduleAutoSync(CONFLICT_RETRY_MS, { reschedule: true });
       } else if (state.pendingEpoch !== pushedEpoch) {
-        // Edits landed while this push was in flight; never strand them.
-        scheduleAutoSync();
+        // Edits landed while this push was in flight (their own
+        // scheduleAutoSync already bumped the epoch); never strand them,
+        // but do not bump again for this pure reschedule.
+        scheduleAutoSync(undefined, { reschedule: true });
       }
 
       if (showStatus) {
@@ -310,7 +318,11 @@ export function createPushOps(ctx) {
   // Loops (bounded) so edits made during an in-flight push are flushed too.
   async function flushPendingPush() {
     if (state.isBackupRestoring) return false;
+    // Consult the live probe (getState now surfaces storageReadFailed, and
+    // saveData is the synchronous false-when-blocked check) so a blocked
+    // flush reports didPush=false instead of counting a null push.
     if (isStorageReadFailed()) return false;
+    if (saveData({ skipAutoSync: true }) === false) return false;
     let didPush = false;
     for (let pass = 0; pass < MAX_FLUSH_PASSES; pass++) {
       if (state.activePushPromise) {
@@ -322,6 +334,7 @@ export function createPushOps(ctx) {
           if (isTransientSyncError(err)) scheduleRetry();
           throw err;
         }
+        if (!awaited) break; // blocked/stale/superseded: nothing was pushed
         didPush = true;
         if (awaited?.syncConflict) break; // backoff retry already scheduled
         if (state.pendingEpoch === epochAtAwait && !hasUnpushedChanges()) break;
@@ -345,6 +358,7 @@ export function createPushOps(ctx) {
         if (isTransientSyncError(err)) scheduleRetry();
         throw err;
       }
+      if (!updated) break; // blocked/stale: do not count or loop on a null push
       didPush = true;
       if (updated?.syncConflict) break; // retry scheduled with backoff
       if (state.pendingEpoch === epochBeforePush && !hasUnpushedChanges()) break;
@@ -369,14 +383,22 @@ export function createPushOps(ctx) {
     state.retryTimer = setTimeout(() => {
       state.retryTimer = null;
       if (state.disposed) return;
-      if (state.hasPendingLocalChanges) scheduleAutoSync();
+      if (state.hasPendingLocalChanges) scheduleAutoSync(undefined, { reschedule: true });
     }, delay);
   }
 
-  function scheduleAutoSync(delayOverrideMs) {
+  // Only edit-driven calls bump pendingEpoch: a pure reschedule (retry,
+  // conflict backoff, post-bootstrap pump, restore deferral) carries no new
+  // edits, and bumping there made a concurrent restore spuriously abort
+  // (its baseline comparison saw a changed epoch with no edit behind it).
+  // Edit-driven callers are saveData -> onScheduleSync (no options).
+  function scheduleAutoSync(delayOverrideMs, options = {}) {
     if (state.disposed) return;
-    state.pendingEpoch += 1; // New (or not-yet-confirmed) local edits exist.
+    if (!options?.reschedule) state.pendingEpoch += 1;
     state.hasPendingLocalChanges = true;
+    // Stamp only a complete config's key (currentConfigKey is '' when the
+    // DOM config is blank/incomplete); otherwise keep the last good key so
+    // dropStalePending cannot drop legit pending on a junk stamp.
     state.pendingConfigKey = currentConfigKey() || state.pendingConfigKey || '';
     if (isStorageReadFailed()) return;
     clearTimeout(state.autoSyncTimer);
@@ -390,7 +412,7 @@ export function createPushOps(ctx) {
         ctx
           .bootstrapCloud()
           .then((isReady) => {
-            if (isReady) scheduleAutoSync();
+            if (isReady) scheduleAutoSync(undefined, { reschedule: true });
           })
           .catch((err) => {
             setSyncStatus('✗ Cloud check error: ' + (err?.message ?? String(err)), 'err');
@@ -413,7 +435,7 @@ export function createPushOps(ctx) {
       if (state.isRestoring) {
         // Restore owns the cloud write; defer instead of racing it. Edits
         // stay pending and the timer is re-armed.
-        scheduleAutoSync(delayOverrideMs);
+        scheduleAutoSync(delayOverrideMs, { reschedule: true });
         return;
       }
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {

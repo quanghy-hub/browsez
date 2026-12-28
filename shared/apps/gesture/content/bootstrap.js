@@ -97,8 +97,13 @@
 
                 const controller = feature.init(context);
                 // Chỉ đánh dấu đã start khi init thành công: init ném lỗi thì lượt đổi config sau
-                // thử lại được. Phần listener init đã kịp đăng ký trước khi ném lỗi không có tay
-                // cầm để gỡ (controller chưa kịp trả về), giới hạn này chấp nhận được.
+                // thử lại được. Residual limit (mitigated, không sửa được an toàn): bootstrap không
+                // có addListener wrapper chung để ghi nhận listener đăng ký dở dang trong lúc init
+                // ném lỗi (vd. unblock-copy đăng ký capture listener trước refresh), và controller
+                // chưa kịp trả về nên không có tay cầm để gỡ. Monkey-patch addEventListener toàn cục
+                // trong lúc init sẽ bỏ sót target giả/object thường và rủi ro phá init đồng bộ hợp lệ,
+                // nên giới hạn này được chấp nhận: feature tự khóa idempotent (startedFeatures ở
+                // tầng feature) là lớp chắn còn lại chống trùng listener khi thử lại.
                 startedFeatures.add(feature);
                 if (controller) controllers.push(controller);
             } catch (error) {

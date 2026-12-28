@@ -86,7 +86,14 @@
             const applyApiKey = (service, selectEl, keyEl) => {
                 if (!isRealControl(selectEl) || !isRealControl(keyEl)) return;
                 const provider = nextScoped.apiServices[service].providers[selectEl.value];
-                if (provider) provider.apiKey = keyEl.value.trim();
+                if (!provider) return;
+                // Only write when the user actually changed the field vs the rendered base:
+                // an untouched (possibly stale/masked) field must not overwrite a key that
+                // changed elsewhere — the 3-way merge then takes the remote value.
+                const baseProvider = base.apiServices?.[service]?.providers?.[selectEl.value];
+                const typedKey = keyEl.value.trim();
+                if (baseProvider && typedKey === (baseProvider.apiKey || '')) return;
+                provider.apiKey = typedKey;
             };
             applyApiKey('translate', els.apiTranslateProvider, els.apiTranslateApiKey);
             applyApiKey('translate', els.apiTranslateFallbackProvider, els.apiTranslateFallbackApiKey);

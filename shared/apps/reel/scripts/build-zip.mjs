@@ -47,7 +47,18 @@ async function main() {
     fs.cpSync(REEL_ROOT, staging, {
       recursive: true,
       dereference: true,
-      filter: (srcPath) => !EXCLUDED.has(path.basename(srcPath)),
+      // Dereferencing makes cpSync follow symlinks; one broken symlink
+      // anywhere in the tree must not abort the whole zip build, so skip
+      // entries that cannot be stat'ed (broken symlink / vanished file).
+      filter: (srcPath) => {
+        if (EXCLUDED.has(path.basename(srcPath))) return false;
+        try {
+          fs.statSync(srcPath);
+        } catch {
+          return false;
+        }
+        return true;
+      },
     });
     copyKitsForApp('reel', staging);
     copySharedDirsForApp('reel', staging);

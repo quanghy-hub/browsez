@@ -441,6 +441,13 @@
     // request (incl. the DeepL Authorization header and POST body) to a redirected
     // internal host. Each hop is revalidated as a public https URL; only 307/308 keep a
     // non-GET method/body, and Authorization is stripped on cross-origin hops.
+    // Residual (mitigated, not fixed): in a Chromium service worker redirect:'manual'
+    // returns an opaqueredirect response (type 'opaqueredirect', status 0, no readable
+    // Location/url), so per-hop validation is impossible there and a legitimate
+    // provider redirect cannot be validated+followed. Falling back to 'follow' would
+    // re-issue method/body/Authorization mid-chain to an origin we never validated
+    // (credentials cannot be stripped reliably mid-chain), so we stay fail-closed but
+    // with a distinguishable error instead of claiming validation happened.
     const fetchWithRedirectValidation = async (url, options = {}, timeoutMs, timeoutMessage) => {
         const totalMs = Math.max(1, Number(timeoutMs) || 1);
         const deadline = Date.now() + totalMs;
@@ -451,10 +458,10 @@
             const remaining = deadline - Date.now();
             if (remaining <= 0) throw new Error(timeoutMessage, { cause: new Error('Provider fetch timed out') });
             const response = await fetchWithTimeout(currentUrl, { ...currentOptions, redirect: 'manual' }, remaining, timeoutMessage);
-            if (response?.type === 'opaqueredirect') {
-                throw new Error('Provider redirect blocked');
-            }
             const status = Number(response?.status) || 0;
+            if (response?.type === 'opaqueredirect' || (status === 0 && !response?.url)) {
+                throw new Error('Provider redirect (opaque in SW) blocked');
+            }
             if (!(status >= 300 && status < 400)) {
                 if (response?.url) assertPublicHttpsUrl(response.url);
                 return response;

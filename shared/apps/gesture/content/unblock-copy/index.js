@@ -501,8 +501,24 @@
                 attributes: true,
                 attributeFilter: ['style', 'class', 'hidden', 'open']
             });
-            // Fallback: if the bubble-phase outcome never arrives, the probe must not leak.
-            probe = { observer, timer: setTimeout(() => stopProbe(), CONTEXT_MENU_PROBE_MS) };
+            // Fallback: if the bubble-phase outcome never arrives (page stopped propagation
+            // before the window bubble handler), the probe must not leak — and the first
+            // real cancelled gesture is not lost: learn from the stored event's outcome
+            // here, under the same user-event/editable guards as detectContextMenu.
+            probe = {
+                observer,
+                event,
+                timer: setTimeout(() => {
+                    const probeEvent = event;
+                    stopProbe();
+                    if (!probeEvent?.defaultPrevented || !canDetect(probeEvent) || isEditableEvent(probeEvent)) return;
+                    if (!isEnabled() || blockedTypes.has('contextmenu')) return;
+                    const { clientX: x, clientY: y } = probeEvent;
+                    learn(['contextmenu']);
+                    armContextMenuWatch();
+                    ext.shared.toastCore?.createToast?.('Đã mở khoá chuột phải — bấm lại', x, y, 2000);
+                }, CONTEXT_MENU_PROBE_MS)
+            };
         };
 
         // The 300ms probe can fire before a slow app (fetch/lazy render) builds its menu.
@@ -513,7 +529,16 @@
             stopContextMenuWatch();
             if (!document.documentElement || typeof MutationObserver !== 'function') return;
             const observer = new MutationObserver((records) => {
-                if (!isMenuLikeMutation(records)) return;
+                // Unlearn only when menu content actually changed: added/removed menu-like
+                // nodes, or a visibility attribute flipping on a menu-like node. Unrelated
+                // attribute churn (class toggles) within the watch window must not unlearn.
+                const contentChanged = (records || []).some((record) => {
+                    const changedNodes = [...(record.addedNodes || []), ...(record.removedNodes || [])];
+                    if (changedNodes.length) return changedNodes.some((node) => node && typeof node === 'object' && isMenuLikeNode(node));
+                    if (record.attributeName !== 'hidden' && record.attributeName !== 'open') return false;
+                    return !!record.target && isMenuLikeNode(record.target);
+                });
+                if (!contentChanged) return;
                 stopContextMenuWatch();
                 if (destroyed || isForcedEverywhere() || !learnedTypes.has('contextmenu')) return;
                 learnedTypes.delete('contextmenu');
@@ -581,6 +606,19 @@
         addListener(document, 'keydown', unblockCopyShortcut, true);
 
         addListener(window, 'contextmenu', armContextMenuProbe, { capture: true, passive: true });
+        // First-gesture selectstart learning even when the page stops propagation before
+        // the window bubble handler: re-check the outcome after dispatch (macrotask) under
+        // detectSelectStart's own real-user-event/editable/text guards.
+        addListener(
+            window,
+            'selectstart',
+            (event) => {
+                setTimeout(() => {
+                    if (event.defaultPrevented) detectSelectStart(event);
+                }, 0);
+            },
+            { capture: true, passive: true }
+        );
         const outcomeHandlers = {
             contextmenu: detectContextMenu,
             selectstart: detectSelectStart,

@@ -63,8 +63,43 @@ export const lifecycleMethods = {
       this.onSaveError(this.storageError || 'storage read failed');
       return false;
     }
-    const write = () =>
-      saveAppData(
+    // Cheap write-start snapshot for the applyMerged guard below: shallow
+    // copies of the collections this write is about to merge/prune.
+    const snapshotForGuard = () => ({
+      links: Array.isArray(this.links) ? [...this.links] : this.links,
+      groupsList: Array.isArray(this.groups?.list) ? [...this.groups.list] : this.groups?.list,
+      groupsPinned: Array.isArray(this.groups?.pinned)
+        ? [...this.groups.pinned]
+        : this.groups?.pinned,
+      groupsSelected: this.groups?.selected,
+      profiles: this.profiles && typeof this.profiles === 'object' ? { ...this.profiles } : this.profiles
+    });
+    const shallowArrayEqual = (a, b) => {
+      if (!Array.isArray(a) || !Array.isArray(b)) return a === b;
+      return a.length === b.length && a.every((value, index) => value === b[index]);
+    };
+    const shallowObjectEqual = (a, b) => {
+      if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return a === b;
+      const keysA = Object.keys(a);
+      return (
+        keysA.length === Object.keys(b).length && keysA.every((key) => a[key] === b[key])
+      );
+    };
+    // True when nothing changed in memory while this write was in flight.
+    // Edits mutate the same arrays/objects in place or replace them via an
+    // external-change merge, so any difference means applying the
+    // write-start merged snapshot would silently drop those edits.
+    const unchangedSince = (snap) =>
+      snap &&
+      shallowArrayEqual(this.links, snap.links) &&
+      shallowArrayEqual(this.groups?.list, snap.groupsList) &&
+      shallowArrayEqual(this.groups?.pinned, snap.groupsPinned) &&
+      this.groups?.selected === snap.groupsSelected &&
+      shallowObjectEqual(this.profiles, snap.profiles);
+    let writeSnapshot = null;
+    const write = () => {
+      writeSnapshot = snapshotForGuard();
+      return saveAppData(
         {
           links: this.links,
           groups: this.groups,
@@ -80,9 +115,10 @@ export const lifecycleMethods = {
         },
         this.writerId
       );
+    };
     // A failed write (storage full) is retried once after dropping icons of
     // deleted links; if it still fails the UI is told instead of losing edits silently.
-    const applyMerged = (result) => {
+    const applyMerged = (result, snap) => {
       if (!result?.merged) return;
       this.deletedMap = mergeDeletedMaps(this.deletedMap, result.merged.deletedMap);
       this.deletedGroupsMap = mergeDeletedMaps(
@@ -93,6 +129,12 @@ export const lifecycleMethods = {
         this.groupsCreatedMap,
         result.merged.groupsCreatedMap
       );
+      // Tombstone maps merge above unconditionally (union is safe). The
+      // collections below come from this write's start snapshot, though:
+      // overwriting them when edits landed during the async flight would
+      // revert those edits in memory. Skip the overwrite in that case —
+      // the edits' own queued save carries the newer state.
+      if (!unchangedSince(snap)) return;
       // Apply the pruned collections the write merged with stored state
       // (tombstoned groups/links/profiles/selection) now, not on reload.
       if (Array.isArray(result.merged.links)) this.links = result.merged.links;
@@ -106,15 +148,19 @@ export const lifecycleMethods = {
         this.profiles = result.merged.profiles;
       }
     };
-    write().then((result) => {
+    const firstSnapshotPromise = write();
+    const firstSnapshot = writeSnapshot;
+    firstSnapshotPromise.then((result) => {
       if (result?.ok !== false) {
-        applyMerged(result);
+        applyMerged(result, firstSnapshot);
         return;
       }
       this.collectFaviconGarbage({ force: true }, () => {
-        write().then((retry) => {
+        const retryPromise = write();
+        const retrySnapshot = writeSnapshot;
+        retryPromise.then((retry) => {
           if (retry?.ok === false) this.onSaveError(retry.error);
-          else applyMerged(retry);
+          else applyMerged(retry, retrySnapshot);
         });
       });
     });

@@ -166,8 +166,11 @@ import { createUndoBar } from './undo-bar.js';
     dom,
     deleteGroup: (groupName) => deleteGroupWithUndo(groupName),
     deleteLink: (linkId) => deleteLinkWithUndo(linkId),
+    getDeletedGroupsMap: () => store.deletedGroupsMap,
     getGroups: () => store.groups,
+    getGroupsCreatedMap: () => store.groupsCreatedMap,
     getLinks: () => store.links,
+    getProfiles: () => store.profiles,
     getLinksForGroup: (groupName) => store.getLinksForGroup(groupName),
     getSelectedGroup: () => store.selectedGroup,
     normalizeGroupOrders: (...groupNames) => store.normalizeGroupOrders(...groupNames),
@@ -417,7 +420,10 @@ import { createUndoBar } from './undo-bar.js';
       profileId: store.profileId,
       deletedMap: store.deletedMap,
       deletedGroupsMap: store.deletedGroupsMap,
-      groupsCreatedMap: store.groupsCreatedMap
+      groupsCreatedMap: store.groupsCreatedMap,
+      // Live flag backing the sync ops' isStorageReadFailed probes; omitted
+      // before, which made every such gate silently false in production.
+      storageReadFailed: store.storageReadFailed
     }),
     persistCurrentProfile: () => store.persistCurrentProfile(),
     refreshSettingsControls,

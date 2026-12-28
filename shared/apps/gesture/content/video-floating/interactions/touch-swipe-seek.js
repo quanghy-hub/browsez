@@ -210,6 +210,7 @@
             const delta = Math.round((dx > 0 ? 1 : -1) * magnitude);
             swipe.lastDelta = delta;
             const seekDuration = swipe.bridge ? swipe.bridge.getDuration() : swipe.video?.duration || 0;
+            const hasSeekDuration = Number.isFinite(seekDuration) && seekDuration > 0;
             if (swipe.bridge)
                 noticeUI.showSeekNotice({ duration: seekDuration, parentElement: videoFloating.core.utils.$('fvp-container') }, delta);
             else noticeUI.showSeekNotice(swipe.video, delta);
@@ -217,10 +218,10 @@
             if (vfConfig.realtimePreview && now - swipe.lastUpdate > vfConfig.throttle) {
                 swipe.lastUpdate = now;
                 if (swipe.bridge) {
-                    if (seekDuration > 0)
+                    if (hasSeekDuration)
                         swipe.bridge.seekToRatio(videoFloating.core.utils.clamp(swipe.startTime + delta, 0, seekDuration) / seekDuration);
-                } else {
-                    swipe.video.currentTime = videoFloating.core.utils.clamp(swipe.startTime + delta, 0, swipe.video.duration);
+                } else if (hasSeekDuration) {
+                    swipe.video.currentTime = videoFloating.core.utils.clamp(swipe.startTime + delta, 0, seekDuration);
                 }
             }
         };
@@ -240,11 +241,11 @@
             } else if (!swipe.cancelled && !vfConfig.realtimePreview) {
                 if (swipe.bridge) {
                     const duration = swipe.bridge.getDuration();
-                    if (duration > 0)
+                    if (Number.isFinite(duration) && duration > 0)
                         swipe.bridge.seekToRatio(
                             videoFloating.core.utils.clamp(swipe.startTime + (swipe.lastDelta || 0), 0, duration) / duration
                         );
-                } else if (swipe.video?.isConnected) {
+                } else if (swipe.video?.isConnected && Number.isFinite(swipe.video.duration) && swipe.video.duration > 0) {
                     swipe.video.currentTime = videoFloating.core.utils.clamp(
                         swipe.startTime + (swipe.lastDelta || 0),
                         0,
@@ -253,9 +254,15 @@
                 }
             } else if (!swipe.cancelled && swipe.bridge && swipe.lastDelta) {
                 const duration = swipe.bridge.getDuration();
-                if (duration > 0)
+                if (Number.isFinite(duration) && duration > 0)
                     swipe.bridge.seekToRatio(videoFloating.core.utils.clamp(swipe.startTime + swipe.lastDelta, 0, duration) / duration);
-            } else if (!swipe.cancelled && swipe.video?.isConnected && swipe.lastDelta) {
+            } else if (
+                !swipe.cancelled &&
+                swipe.video?.isConnected &&
+                swipe.lastDelta &&
+                Number.isFinite(swipe.video.duration) &&
+                swipe.video.duration > 0
+            ) {
                 swipe.video.currentTime = videoFloating.core.utils.clamp(swipe.startTime + swipe.lastDelta, 0, swipe.video.duration);
             }
             resetSwipe();

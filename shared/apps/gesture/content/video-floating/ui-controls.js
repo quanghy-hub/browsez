@@ -120,10 +120,12 @@
                 // While dragging seek, keep the local preview stable and ignore iframe polling updates.
                 deps.renderSeekPreview(ctx.state.seekPreviewRatio);
             } else {
-            if (seek && duration > 0) seek.value = Math.max(0, Math.min(10000, (current / duration) * 10000));
-            else if (seek && duration <= 0) seek.value = 0;
+            const finiteDuration = Number.isFinite(duration) && duration > 0 ? duration : 0;
+            if (seek && finiteDuration > 0) seek.value = Math.max(0, Math.min(10000, (current / finiteDuration) * 10000));
+            else if (seek) seek.value = 0;
             const td = $('fvp-time-display');
-            if (td) td.textContent = `${formatTime(current)}/${formatTime(duration)}`;
+            // Live (Infinity) reads LIVE instead of a misleading 0:00 total.
+            if (td) td.textContent = `${formatTime(current)}/${duration === Infinity ? 'LIVE' : formatTime(finiteDuration)}`;
         }
         const buffer = $('fvp-buffer');
         if (buffer) {

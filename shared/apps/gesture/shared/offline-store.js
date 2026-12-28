@@ -144,14 +144,22 @@
         return out.buffer;
     }
 
-    // timeoutMs là hạn chế luồng ĐỨNG (không phải tổng): mỗi chunk nhận được hẹn lại
-    // timer, nên tải file model nhiều MB trên link chậm vẫn chạy miễn là còn tiến
-    // triển; chỉ khi im lặng quá timeoutMs mới abort. Response không có body stream
-    // (môi trường giả lập/test) rơi về arrayBuffer() với timer tổng như cũ.
-    async function fetchBuffer(url, { timeoutMs = DEFAULT_FETCH_TIMEOUT_MS, signal, onProgress } = {}) {
+    const DEFAULT_MAX_FETCH_BYTES = DEFAULT_MAX_DECOMPRESSED_BYTES;
+    // timeoutMs là ngân sách TỔNG của toàn bộ lượt tải (kể cả lúc chờ chunk):
+    // timer tổng không hẹn lại khi có chunk nên trickle-server (chunk cách nhau
+    // < timeoutMs nhưng kéo dài vô hạn) vẫn bị dừng. Idle timer theo timeoutMs
+    // cũ giữ lại làm lớp bảo vệ thứ hai: im lặng quá timeoutMs giữa hai chunk
+    // cũng abort ngay cả khi caller truyền totalTimeoutMs dài hơn.
+    // maxBytes (mặc định 128MB như gunzip) chặn ngay trong lúc streaming, không
+    // chờ tới khi buffer đủ lớn mới phát hiện ở bước giải nén.
+    async function fetchBuffer(url, { timeoutMs = DEFAULT_FETCH_TIMEOUT_MS, totalTimeoutMs, maxBytes = DEFAULT_MAX_FETCH_BYTES, signal, onProgress } = {}) {
+        const totalBudgetMs = Number.isFinite(totalTimeoutMs) && totalTimeoutMs > 0 ? totalTimeoutMs : timeoutMs;
+        const byteLimit = Number.isFinite(maxBytes) && maxBytes > 0 ? maxBytes : Infinity;
         const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
         let timer = null;
+        let totalTimer = null;
         let idleTimedOut = false;
+        let totalTimedOut = false;
         const onAbort = () => controller?.abort(signal?.reason);
         const armIdleTimer = () => {
             if (!controller || !Number.isFinite(timeoutMs) || timeoutMs <= 0) return;
@@ -168,14 +176,30 @@
                 signal.addEventListener?.('abort', onAbort, { once: true });
             }
             armIdleTimer();
+            if (Number.isFinite(totalBudgetMs) && totalBudgetMs > 0) {
+                totalTimer = setTimeout(() => {
+                    totalTimedOut = true;
+                    controller.abort(new Error(`Fetch timeout sau ${totalBudgetMs}ms quá hạn tổng — ${url}`));
+                }, totalBudgetMs);
+            }
         }
+        const assertWithinLimit = (size) => {
+            if (size > byteLimit) {
+                throw new Error(`Dữ liệu tải quá lớn (vượt giới hạn ${byteLimit} bytes) — ${url}`);
+            }
+        };
         try {
             const response = await fetch(url, controller ? { signal: controller.signal } : undefined);
             if (!response.ok) {
                 throw new Error(`HTTP ${response.status} — ${url}`);
             }
+            const declaredLength = Number(response.headers?.get?.('content-length'));
+            const expectedTotal = Number.isFinite(declaredLength) && declaredLength > 0 ? declaredLength : 0;
+            if (expectedTotal) assertWithinLimit(expectedTotal);
             if (!response.body?.getReader) {
-                return await response.arrayBuffer();
+                const buffer = await response.arrayBuffer();
+                assertWithinLimit(buffer.byteLength);
+                return buffer;
             }
             const reader = response.body.getReader();
             const chunks = [];
@@ -186,8 +210,12 @@
                     if (done) break;
                     armIdleTimer();
                     total += value.byteLength;
+                    if (total > byteLimit) {
+                        await reader.cancel?.().catch(() => {});
+                        assertWithinLimit(total);
+                    }
                     chunks.push(value);
-                    onProgress?.(total);
+                    onProgress?.(total, expectedTotal || total);
                 }
             } finally {
                 reader.releaseLock?.();
@@ -200,12 +228,16 @@
             }
             return out.buffer;
         } catch (error) {
+            if (totalTimedOut) {
+                throw new Error(`Fetch timeout sau ${totalBudgetMs}ms quá hạn tổng — ${url}`, { cause: error });
+            }
             if (idleTimedOut) {
                 throw new Error(`Fetch timeout sau ${timeoutMs}ms không có dữ liệu — ${url}`, { cause: error });
             }
             throw error;
         } finally {
             if (timer) clearTimeout(timer);
+            if (totalTimer) clearTimeout(totalTimer);
             signal?.removeEventListener?.('abort', onAbort);
         }
     }

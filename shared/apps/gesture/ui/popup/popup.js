@@ -15,6 +15,9 @@
 
     const fieldMapElements = Object.fromEntries(FIELD_MAP.map((f) => [f.elementId, safeGetElementById(f.elementId)]));
 
+    // Bumped on every (re)armed autosave: sync-panel network ops compare it across
+    // their await and abort applying a stale result if the user typed meanwhile.
+    let formSaveGeneration = 0;
     const appState = {
         config: null,
         activeHost: null,
@@ -28,6 +31,7 @@
             if (!appState.isReady || !appState.config) {
                 return;
             }
+            formSaveGeneration += 1;
             if (appState.saveTimer) {
                 window.clearTimeout(appState.saveTimer);
             }
@@ -60,6 +64,8 @@
         },
         render: () => appState.render(),
         getPendingSave: () => appState.pendingSave,
+        getFormSaveGeneration: () => formSaveGeneration,
+        hasPendingFormSave: () => !!(appState.saveTimer || appState.pendingSave),
         // Function declaration below is hoisted, so referencing it here is safe.
         flushPendingSave
     });

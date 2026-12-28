@@ -204,6 +204,7 @@ declare global {
         revision: number | null;
         profile: string;
         authFailed: boolean;
+        mergeConflict: boolean;
         [key: string]: unknown;
     }
 
@@ -215,8 +216,8 @@ declare global {
         persistStatus(message: string, type?: string): Promise<void>;
         loadSettings(): Promise<CloudflareSyncSettings>;
         saveSettings(patch?: Partial<CloudflareSyncSettings>): Promise<CloudflareSyncSettings>;
-        saveRevision(revision: unknown): Promise<number | null>;
         setAuthFailed(failed: boolean): Promise<boolean>;
+        setMergeConflict(conflicted: boolean): Promise<boolean>;
         markReady(revision: unknown, profileId?: string): Promise<void>;
         consumeSkipNextConfigChange(changedConfig?: unknown): Promise<boolean>;
         markSkipNextConfigChange(config?: unknown): Promise<void>;
@@ -430,7 +431,16 @@ declare global {
             idbDelete(key: string): Promise<void>;
             sha256Hex(buffer: ArrayBuffer): Promise<string>;
             gunzipIfNeeded(buffer: ArrayBuffer, isGz: boolean): Promise<ArrayBuffer>;
-            fetchBuffer(url: string): Promise<ArrayBuffer>;
+            fetchBuffer(
+                url: string,
+                opts?: {
+                    timeoutMs?: number;
+                    totalTimeoutMs?: number;
+                    maxBytes?: number;
+                    signal?: AbortSignal;
+                    onProgress?: (loaded: number, total: number) => void;
+                }
+            ): Promise<ArrayBuffer>;
             prepareAligned(buffer: ArrayBuffer, ModuleRef: unknown, alignment: number): unknown;
             ensureOffscreen(): Promise<void>;
             sendToEngine(type: string, payload: unknown, timeoutMs?: number): Promise<unknown>;
@@ -474,7 +484,7 @@ declare global {
             preventCancelable(event: any): void;
         };
         translateCore?: {
-            createMemoryCache(options?: { maxSize?: number }): TranslateCache;
+            createMemoryCache(options?: { maxSize?: number; ttlMs?: number }): TranslateCache;
             translate(text: string, options?: TranslateOptions): Promise<string>;
             translateDetailed(text: string, options?: TranslateOptions): Promise<TranslateDetailedResult>;
         };

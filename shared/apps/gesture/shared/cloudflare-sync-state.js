@@ -19,7 +19,8 @@
         statusType: 'gestureSyncStatusType',
         skipNextConfigChange: 'gestureSyncSkipNextConfigChange',
         baseConfigs: 'gestureSyncBaseConfigs',
-        authFailed: 'gestureSyncAuthFailed'
+        authFailed: 'gestureSyncAuthFailed',
+        mergeConflict: 'gestureSyncMergeConflict'
     };
 
     const getLocal = (keys) => ext.shared.storage.getLocal(keys);
@@ -95,7 +96,8 @@
             KEYS.readyProfiles,
             KEYS.revision,
             KEYS.profile,
-            KEYS.authFailed
+            KEYS.authFailed,
+            KEYS.mergeConflict
         ]);
         const profile = normalizeProfileId(result[KEYS.profile]);
         const readyProfiles = normalizeReadyProfiles(result[KEYS.readyProfiles], result[KEYS.ready], profile);
@@ -108,7 +110,8 @@
             readyProfiles,
             revision: isSafeRevision(result[KEYS.revision]),
             profile,
-            authFailed: result[KEYS.authFailed] === true
+            authFailed: result[KEYS.authFailed] === true,
+            mergeConflict: result[KEYS.mergeConflict] === true
         };
     };
 
@@ -137,6 +140,14 @@
               ? false
               : current.authFailed === true;
 
+        // Latch 409-không-có-merge-base hoạt động như authFailed: đổi credentials
+        // (resetReady) hoặc patch tường minh mới xoá; pull/push thành công xoá qua markReady.
+        next.mergeConflict = Object.prototype.hasOwnProperty.call(patch, 'mergeConflict')
+            ? patch.mergeConflict === true
+            : resetReady
+              ? false
+              : current.mergeConflict === true;
+
         const payload = {
             [KEYS.workerUrl]: next.workerUrl,
             [KEYS.apiCode]: next.apiCode,
@@ -144,7 +155,8 @@
             [KEYS.ready]: resetReady ? false : next.ready,
             [KEYS.readyProfiles]: resetReady ? {} : next.readyProfiles,
             [KEYS.profile]: next.profile,
-            [KEYS.authFailed]: next.authFailed
+            [KEYS.authFailed]: next.authFailed,
+            [KEYS.mergeConflict]: next.mergeConflict
         };
 
         if (resetReady) {
@@ -165,10 +177,9 @@
         return failed === true;
     };
 
-    const saveRevision = async (revision) => {
-        if (!Number.isSafeInteger(revision)) return null;
-        await setLocal({ [KEYS.revision]: revision });
-        return revision;
+    const setMergeConflict = async (conflicted) => {
+        await setLocal({ [KEYS.mergeConflict]: conflicted === true });
+        return conflicted === true;
     };
 
     const markReady = async (revision, profileId) => {
@@ -180,7 +191,10 @@
         };
         const payload = {
             [KEYS.ready]: readyProfiles[settings.profile] === true,
-            [KEYS.readyProfiles]: readyProfiles
+            [KEYS.readyProfiles]: readyProfiles,
+            // Pull/bootstrap/push thành công nghĩa là conflict đã được xử lý:
+            // xoá latch mergeConflict để auto-sync chạy lại bình thường.
+            [KEYS.mergeConflict]: false
         };
         if (Number.isSafeInteger(revision)) {
             payload[KEYS.revision] = revision;
@@ -211,10 +225,23 @@
             await setLocal({ [KEYS.baseConfigs]: bases });
             const verify = await getLocal([KEYS.baseConfigs]);
             const verifyBases = verify[KEYS.baseConfigs];
-            if (verifyBases && typeof verifyBases === 'object' && Object.prototype.hasOwnProperty.call(verifyBases, activeProfile)) {
+            // Verify theo GIÁ TRỊ (canonical JSON), không chỉ tồn tại key: realm
+            // khác có thể đã ghi đè profile bằng bản cũ của họ giữa set và verify.
+            if (
+                verifyBases &&
+                typeof verifyBases === 'object' &&
+                Object.prototype.hasOwnProperty.call(verifyBases, activeProfile) &&
+                canonicalStringify(verifyBases[activeProfile]) === canonicalStringify(config)
+            ) {
                 return;
             }
         }
+        // Hết lượt thử mà vẫn không khớp: không âm thầm "thành công" để caller
+        // (đã markReady) dùng base sai ở lần conflict sau. Ném lỗi để pull/push
+        // báo thất bại và người dùng pull lại; đây là hardening, không phải CAS
+        // (chrome.storage không có CAS nên race liên-realm vẫn còn về lý thuyết).
+        console.error(`[GestureExtension] Failed to persist sync base config for profile ${activeProfile} after retries`);
+        throw new Error('Failed to save sync merge base config; please pull from cloud again');
     };
 
     // Skip-token cũ là boolean dùng chung: một thay đổi ghi xen vào (vd layout-save
@@ -238,6 +265,36 @@
         const encoded = JSON.stringify(value);
         return encoded === undefined ? 'null' : encoded;
     };
+    // Fingerprint không chứa secret: cùng quy tắc strip với sync payload
+    // (apiKey/endpoint của provider translate/ocr về ''). Token nằm ở storage
+    // key riêng nên bản sao plaintext của apiKey không được nhân đôi ở đó.
+    // Giới hạn còn lại: thay đổi CHỈ ở secret cũng sẽ khớp token (auto-push có
+    // thể bị bỏ qua một lần cho đến hết TTL 120s); config ở hai đầu không có
+    // secret vẫn khớp chính xác như trước vì cả hai đầu đều strip trước khi so.
+    const stripProviderSecretsForFingerprint = (config) => {
+        if (!config || typeof config !== 'object') return config;
+        let copy;
+        try {
+            copy = JSON.parse(JSON.stringify(config));
+        } catch {
+            return config;
+        }
+        const blankProviders = (providers) => {
+            if (!providers || typeof providers !== 'object' || Array.isArray(providers)) return;
+            for (const provider of Object.values(providers)) {
+                if (provider && typeof provider === 'object' && !Array.isArray(provider)) {
+                    provider.apiKey = '';
+                    provider.endpoint = '';
+                }
+            }
+        };
+        for (const service of ['translate', 'ocr']) {
+            blankProviders(copy.apiServices?.[service]?.providers);
+            // Legacy top-level shape lọt qua normalize: cùng lý do như stripProviderSecrets.
+            blankProviders(copy[service]?.providers);
+        }
+        return copy;
+    };
     const fingerprintConfig = (config) => {
         let target = config ?? null;
         try {
@@ -245,7 +302,7 @@
         } catch {
             // Normalize lỗi trên dữ liệu lạ: fingerprint thô vẫn so khớp được hai đầu.
         }
-        return canonicalStringify(target);
+        return canonicalStringify(stripProviderSecretsForFingerprint(target));
     };
     const markSkipNextConfigChange = async (config) => {
         await setLocal({ [KEYS.skipNextConfigChange]: `${fingerprintConfig(config)}|${Date.now()}` });
@@ -288,8 +345,8 @@
         persistStatus,
         loadSettings,
         saveSettings,
-        saveRevision,
         setAuthFailed,
+        setMergeConflict,
         markReady,
         consumeSkipNextConfigChange,
         markSkipNextConfigChange,

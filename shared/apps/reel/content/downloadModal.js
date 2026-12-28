@@ -3,9 +3,11 @@ window.Reel = window.Reel || {};
 Reel.downloadModalHost = null;
 
 Reel.closeDownloadModal = function (expectedHost) {
-  // With expectedHost, only close that exact modal session: a stale async
-  // completion must not close a replacement modal for another video.
-  if (expectedHost && Reel.downloadModalHost !== expectedHost) return;
+  // Only close that exact modal session: a stale async completion must
+  // not close a replacement modal for another video. A missing/null
+  // expectedHost never closes anything (callers pass the current host
+  // explicitly when they mean "the current modal").
+  if (!expectedHost || Reel.downloadModalHost !== expectedHost) return;
   Reel.downloadModalHost?.remove();
   Reel.downloadModalHost = null;
 };
@@ -66,7 +68,7 @@ Reel.renderDownloadModal = function (
   mediaUrl = "",
   _mediaCandidateCount = 0,
 ) {
-  Reel.closeDownloadModal();
+  Reel.closeDownloadModal(Reel.downloadModalHost);
   const safeInfo = Reel.normalizeDownloadInfo(info);
   const { host, root } = Reel.createDownloadModalRoot();
 
@@ -116,10 +118,10 @@ Reel.renderDownloadModal = function (
   // A trusted click on the backdrop (the dialog itself, outside its content)
   // closes it; Esc and the Cancel button are handled by the dialog.
   modal.addEventListener("click", (event) => {
-    if (event.isTrusted && event.target === modal) Reel.closeDownloadModal();
+    if (event.isTrusted && event.target === modal) Reel.closeDownloadModal(host);
   });
   modal.addEventListener("close", () => {
-    if (Reel.downloadModalHost === host) Reel.closeDownloadModal();
+    if (Reel.downloadModalHost === host) Reel.closeDownloadModal(host);
   });
   root.appendChild(modal);
   (document.body || document.documentElement).appendChild(host);
@@ -245,7 +247,7 @@ Reel.createModalButtons = function (inputs) {
     Reel.createElement("button", {
       className: "tenzaa-btn-cancel",
       textContent: "Hủy",
-      onclick: Reel.trustedClick(() => Reel.closeDownloadModal()),
+      onclick: Reel.trustedClick(() => Reel.closeDownloadModal(Reel.downloadModalHost)),
     }),
   );
   buttons.appendChild(
@@ -318,7 +320,10 @@ Reel.submitModalDownload = function (inputs) {
   // up-to-20s checkDownloaderReady wait is in flight, abort silently
   // instead of starting a download / closing the wrong modal.
   const sessionHost = Reel.downloadModalHost || null;
-  const modalStillLive = () => !sessionHost || Reel.downloadModalHost === sessionHost;
+  // A null sessionHost is NOT live: without a host captured at submit
+  // time there is no session to complete, so async completions abort
+  // instead of acting on (or closing) whatever modal is current.
+  const modalStillLive = () => !!sessionHost && Reel.downloadModalHost === sessionHost;
   Reel.setModalSubmitPending(inputs, true);
   Reel.checkDownloaderReady(
     downloader,
@@ -334,8 +339,10 @@ Reel.submitModalDownload = function (inputs) {
       const onResponse = (response) => {
         if (settled) return;
         settled = true;
-        // Modal was cancelled/replaced after sending: never close a
-        // replacement modal (the download itself already started).
+        // Modal was cancelled/replaced after dispatch: suppress every
+        // success side effect (toast/close/auto-open) and never close a
+        // replacement modal. Residual: the dispatched download itself
+        // cannot be recalled once sendMessage has gone out.
         if (!modalStillLive()) return;
         if (chrome.runtime.lastError || !response?.success || response.data?.status === "error") {
           Reel.setModalSubmitPending(inputs, false);
@@ -353,8 +360,9 @@ Reel.submitModalDownload = function (inputs) {
       };
       // Detected direct media URL must reach engines that need it
       // (n-m3u8dl-re/gopeed operate on the media file, not the page);
-      // the host ignores fallback_url for downloads. Other engines keep
-      // the page/media URL with mediaUrl as fallback_url.
+      // the page URL rides along as fallback_url, which the host's
+      // download dispatcher uses for its yt-dlp fallback candidate.
+      // Other engines keep the page/media URL with mediaUrl as fallback_url.
       const detectedMediaUrl =
         typeof inputs.mediaUrl === "string" && inputs.mediaUrl &&
         (!Reel.isValidHttpUrl || Reel.isValidHttpUrl(inputs.mediaUrl))

@@ -85,8 +85,17 @@ function isAllowedFaviconUrl(url) {
     if (host.includes(':')) {
       // IPv6 literal (URL strips the brackets): block loopback/ULA/link-local.
       if (/^(::1|::|fe[89ab]|fc|fd)/i.test(host)) return false;
+      // NAT64 well-known/local-use prefixes (64:ff9b::/96, 64:ff9b:1::/48)
+      // embed an IPv4 target in the low 32 bits — a literal screener cannot
+      // prove that target public, so block the translation prefixes outright.
+      if (/^64:ff9b:/i.test(host)) return false;
       const mapped = host.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
       if (mapped && isPrivateOrReservedIpv4(mapped[1].split('.').map(Number))) return false;
+      // Hex-mapped/translated forms (URL canonicalizes ::ffff:a.b.c.d to
+      // ::ffff:xxxx:xxxx, and ::ffff:0:xxxx:xxxx is the translated range):
+      // expand to 8 groups and screen the embedded IPv4 like the dotted form.
+      const embedded = ipv4FromHexMappedIpv6(host);
+      if (embedded && isPrivateOrReservedIpv4(embedded)) return false;
       return true;
     }
     const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
@@ -94,6 +103,69 @@ function isAllowedFaviconUrl(url) {
     return true;
   } catch {
     return false;
+  }
+}
+
+function ipv4FromHexMappedIpv6(host) {
+  // Expand a compressed IPv6 literal to its 8 16-bit groups, or null when
+  // it is not a well-formed literal. Dotted-quad tails count as 2 groups.
+  let text = host.toLowerCase();
+  const dotted = text.match(/(\d+\.\d+\.\d+\.\d+)$/);
+  if (dotted) {
+    const parts = dotted[1].split('.').map(Number);
+    if (parts.some((p) => !Number.isInteger(p) || p < 0 || p > 255)) return null;
+    const hi = ((parts[0] << 8) | parts[1]).toString(16);
+    const lo = ((parts[2] << 8) | parts[3]).toString(16);
+    text = `${text.slice(0, dotted.index)}${hi}:${lo}`;
+  }
+  const halves = text.split('::');
+  if (halves.length > 2) return null;
+  const head = halves[0] ? halves[0].split(':').filter(Boolean) : [];
+  const tail = halves.length === 2 && halves[1] ? halves[1].split(':').filter(Boolean) : [];
+  if (halves.length === 1 && head.length !== 8) return null;
+  if (head.length + tail.length > 8) return null;
+  const groups = [...head, ...Array(8 - head.length - tail.length).fill('0'), ...tail].map(
+    (g) => parseInt(g, 16)
+  );
+  if (groups.some((g) => !Number.isInteger(g) || g < 0 || g > 0xffff)) return null;
+  const isMapped = groups.slice(0, 5).every((g) => g === 0) && groups[5] === 0xffff; // ::ffff:0:0/96
+  const isTranslated =
+    groups.slice(0, 4).every((g) => g === 0) && groups[4] === 0xffff && groups[5] === 0; // ::ffff:0:0:0/96
+  if (!isMapped && !isTranslated) return null;
+  return [groups[6] >> 8, groups[6] & 0xff, groups[7] >> 8, groups[7] & 0xff];
+}
+
+const SVG_UNSAFE_RE = /<script\b|<foreignObject\b|javascript\s*:|on[a-z]+\s*=|<!ENTITY/i;
+
+function decodeSvgEntities(text) {
+  // Numeric character references an attacker could hide a script payload behind.
+  return String(text)
+    .replace(/&#x([0-9a-f]+);/gi, (_m, hex) => {
+      const code = parseInt(hex, 16);
+      return Number.isInteger(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&#(\d+);/g, (_m, dec) => {
+      const code = parseInt(dec, 10);
+      return Number.isInteger(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+    });
+}
+
+function decodeDataUrlText(dataUrl) {
+  const comma = String(dataUrl).indexOf(',');
+  if (comma < 0) return null;
+  const meta = String(dataUrl).slice(0, comma);
+  const payload = String(dataUrl).slice(comma + 1);
+  try {
+    if (/;base64$/i.test(meta) || meta.includes(';base64')) {
+      if (typeof atob !== 'function') return null;
+      const binary = atob(payload);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+      return new TextDecoder().decode(bytes);
+    }
+    return decodeURIComponent(payload);
+  } catch {
+    return null;
   }
 }
 
@@ -228,11 +300,29 @@ export async function fetchFaviconDataUrl(
         continue;
       }
       if (dataUrl?.startsWith('data:image/')) {
-        // Curated icons come from mutable CDN URLs (@latest/branch): at
-        // minimum require a declared SVG/image type or an SVG-looking
-        // payload sniffed from the data URL prefix, never HTML.
-        if (/\.svg(?:[?#]|$)/i.test(url) && !dataUrl.toLowerCase().startsWith('data:image/')) {
-          throw definitiveError('Curated SVG candidate did not return an image');
+        // Curated icons come from mutable CDN URLs (@latest/branch): inspect
+        // SVG payloads (curated .svg candidates and any svg+xml data URL)
+        // with the Worker's rule — decode the bytes and reject an HTML/root
+        // payload or any script/event-handler content, instead of trusting
+        // the declared image type. (The previous check sat inside this
+        // data:image/ branch yet required !startsWith('data:image/'), so
+        // it could never fire.) Residual: a benign-looking non-SVG text
+        // payload is not root-tag-rejected here; as an <img> it cannot
+        // execute, and the cache validator still gates what is stored.
+        const isSvgCandidate =
+          /\.svg(?:[?#]|$)/i.test(url) || /^data:image\/svg\+xml/i.test(dataUrl);
+        if (isSvgCandidate) {
+          const text = decodeDataUrlText(dataUrl);
+          if (text === null) {
+            throw definitiveError('Curated SVG candidate payload could not be inspected');
+          }
+          const trimmed = text.replace(/^\uFEFF/, '').trimStart();
+          const looksLikeHtml = /^<!doctype\s+html|^<html[\s>]|^<head[\s>]|^<body[\s>]|^<script[\s>]/i.test(
+            trimmed
+          );
+          if (looksLikeHtml || SVG_UNSAFE_RE.test(text) || SVG_UNSAFE_RE.test(decodeSvgEntities(text))) {
+            throw definitiveError('Curated SVG candidate did not return a safe SVG image');
+          }
         }
         return { dataUrl, sourceUrl: url };
       }

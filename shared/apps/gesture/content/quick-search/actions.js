@@ -170,7 +170,10 @@
         clearActiveSelection,
         suppressSelectionFor,
         getSelectionSnapshot,
-        getCurrentSelectionKey
+        getCurrentSelectionKey,
+        // Optional: lets the cache key track the effective translate provider when
+        // the caller wires config through (controller currently does not).
+        getConfig
     }) => {
         // Mọi translate box do module này tạo đều được đăng ký tại đây, để destroy/config-off
         // dọn được kể cả khi orphan watcher của Inline Translate không chạy.
@@ -409,28 +412,60 @@
                 if (controller) activeTranslateControllers.add(controller);
 
                 try {
-                    const options = {
-                        cleanResult: true,
-                        offlineBudgetMs: 8000,
-                        ...(controller ? { signal: controller.signal } : {})
-                    };
-                    let detailed = getCachedQuickTranslation(text);
+                    // Cache/dedup key includes the effective provider so a config change
+                    // cannot serve a stale-language/provider result. No explicit target
+                    // language is sent ('' = background auto-detects per text, stable).
+                    // Residual: until the controller passes getConfig, provider falls back
+                    // to '' and a provider-only config change still keys the same — the
+                    // entry's returned provider below then re-keys future hits by entry.
+                    const effectiveProvider =
+                        (() => {
+                            try {
+                                const cfg = typeof getConfig === 'function' ? getConfig() : null;
+                                return cfg?.apiServices?.translate?.activeProvider || cfg?.inlineTranslate?.provider || '';
+                            } catch {
+                                return '';
+                            }
+                        })() || '';
+                    const cacheKey = `${effectiveProvider}|${text}`;
+                    let detailed = getCachedQuickTranslation(cacheKey);
+                    // Stored entry was produced by another provider than the one now
+                    // effective: treat as miss so the new provider re-translates.
+                    if (detailed && effectiveProvider && detailed.provider && detailed.provider !== effectiveProvider) {
+                        detailed = null;
+                    }
                     if (!detailed) {
-                        let pending = quickTranslateInFlight.get(text);
+                        let pending = quickTranslateInFlight.get(cacheKey);
                         if (!pending) {
+                            // Shared request carries NO caller's AbortSignal: aborting one
+                            // caller must not poison a deduped second caller. Each caller
+                            // races the shared promise against its own signal below.
+                            const sharedOptions = { cleanResult: true, offlineBudgetMs: 8000 };
                             pending = (async () =>
                                 typeof translateDetailed === 'function'
-                                    ? await translateDetailed(text, options)
-                                    : { translatedText: await translate(text, options), provider: '', fallbackReason: '' })();
-                            quickTranslateInFlight.set(text, pending);
+                                    ? await translateDetailed(text, sharedOptions)
+                                    : { translatedText: await translate(text, sharedOptions), provider: '', fallbackReason: '' })();
+                            quickTranslateInFlight.set(cacheKey, pending);
                             const clearPending = () => {
-                                if (quickTranslateInFlight.get(text) === pending) quickTranslateInFlight.delete(text);
+                                if (quickTranslateInFlight.get(cacheKey) === pending) quickTranslateInFlight.delete(cacheKey);
                             };
                             pending.then(clearPending, clearPending);
                         }
-                        detailed = await pending;
+                        detailed = controller
+                            ? await Promise.race([
+                                  pending,
+                                  new Promise((_, reject) => {
+                                      if (controller.signal.aborted) reject(new Error('Aborted'));
+                                      else controller.signal.addEventListener?.('abort', () => reject(new Error('Aborted')), { once: true });
+                                  })
+                              ]).catch((error) => {
+                                  if (controller.signal.aborted) return null;
+                                  throw error;
+                              })
+                            : await pending;
+                        if (!detailed) return;
                         if (detailed?.translatedText && detailed.translatedText !== text) {
-                            setCachedQuickTranslation(text, {
+                            setCachedQuickTranslation(cacheKey, {
                                 translatedText: detailed.translatedText,
                                 provider: detailed?.provider || '',
                                 fallbackReason: detailed?.fallbackReason || ''

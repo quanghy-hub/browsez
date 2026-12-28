@@ -1,8 +1,16 @@
 import { CORS_HEADERS, errorResponse } from './utils.js';
 
-export const FAVICON_RESOLVER_VERSION = 4;
+export const FAVICON_RESOLVER_VERSION = 5;
 export const FAVICON_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export const FAVICON_MISS_TTL_MS = 6 * 60 * 60 * 1000;
+// A stale-but-good entry may be served past its TTL only for this grace
+// period beyond TTL expiry (i.e. until servedAt + TTL + this bound;
+// revalidation only happens after TTL, so a bound from servedAt alone
+// could never apply), and a failed re-resolve backs off
+// for this long (via stored lastAttempt) instead of re-scraping upstream
+// on every post-TTL request.
+export const FAVICON_STALE_MAX_MS = 7 * 24 * 60 * 60 * 1000;
+export const FAVICON_RETRY_BACKOFF_MS = FAVICON_MISS_TTL_MS;
 export const FAVICON_RATE_LIMIT_MAX_REQUESTS = 120;
 export const FAVICON_MAX_BYTES = 512 * 1024;
 export const FAVICON_HTML_MAX_BYTES = 256 * 1024;
@@ -124,7 +132,9 @@ export function isSafePublicUrl(rawUrl) {
 }
 
 export function getFaviconKey(domain) {
-  return `favicons/v4/${domain}`;
+  // v5 (was v4): orphaning v4 entries discards any pre-fix poisoned bytes
+  // (e.g. SVG mislabelled as PNG) stored under the old key.
+  return `favicons/v5/${domain}`;
 }
 
 function bytesToBase64(bytes) {
@@ -210,12 +220,13 @@ export function parseImageDimensions(bytes, rawContentType = '') {
     const width = readUint32BE(bytes, 16);
     const height = readUint32BE(bytes, 20);
     if (!(width > 0 && height > 0 && width <= 8192 && height <= 8192)) return null;
-    // When the full IHDR chunk (incl. CRC) is present, verify its CRC and
-    // that the declared chunk fits the bytes actually received.
-    if (bytes.length >= 33) {
-      if (8 + 4 + ihdrLength + 4 > bytes.length) return null;
-      if (crc32(bytes, 12, 29) !== readUint32BE(bytes, 29)) return null;
-    }
+    // Require the FULL IHDR chunk incl. CRC: a truncated header (e.g. a
+    // 24-byte prefix) is rejected, and the CRC is verified at the real
+    // chunk end (type+data end = 16 + ihdrLength), not a hard-coded
+    // offset that only works for ihdrLength=13.
+    const chunkEnd = 16 + ihdrLength;
+    if (ihdrLength < 13 || chunkEnd + 4 > bytes.length) return null;
+    if (crc32(bytes, 12, chunkEnd) !== readUint32BE(bytes, chunkEnd)) return null;
     return { width, height, contentType: 'image/png', isSvg: false };
   }
 
@@ -230,30 +241,27 @@ export function parseImageDimensions(bytes, rawContentType = '') {
   }
 
   // ICO: pick the largest image entry in the directory (0 means 256).
-  // The directory must fit the file; entries declaring image data must
-  // point inside it (offset/size validated). Directory-only legacy entries
-  // (size 0) are still scored by declared dimensions.
+  // The directory must fit the file. ALL entries (entry count capped at a
+  // sane 256, no early stop at #32) have their data offset/size validated,
+  // and only sized, in-bounds entries are scored: size-0 entries carry no
+  // image bytes, so their declared dimensions must not earn a score.
   if (bytes.length >= 6 && bytes[0] === 0 && bytes[1] === 0 && bytes[2] === 1 && bytes[3] === 0) {
     const rawCount = readUint16LE(bytes, 4);
     if (rawCount < 1 || rawCount > 256 || 6 + rawCount * 16 > bytes.length) return null;
-    const count = Math.min(rawCount, 32);
     const dirEnd = 6 + rawCount * 16;
     let best = 0;
     let bestW = 0;
     let bestH = 0;
     let sawSizedEntry = false;
-    let sawValidSizedEntry = false;
-    for (let i = 0; i < count; i += 1) {
+    for (let i = 0; i < rawCount; i += 1) {
       const offset = 6 + i * 16;
       const w = bytes[offset] || 256;
       const h = bytes[offset + 1] || 256;
       const size = readUint32LE(bytes, offset + 8);
       const imageOffset = readUint32LE(bytes, offset + 12);
-      if (size > 0) {
-        sawSizedEntry = true;
-        if (imageOffset < dirEnd || imageOffset + size > bytes.length) continue;
-        sawValidSizedEntry = true;
-      }
+      if (size === 0) continue;
+      sawSizedEntry = true;
+      if (imageOffset < dirEnd || imageOffset + size > bytes.length) continue;
       const m = Math.min(w, h);
       if (m > best) {
         best = m;
@@ -261,8 +269,8 @@ export function parseImageDimensions(bytes, rawContentType = '') {
         bestH = h;
       }
     }
-    if (sawSizedEntry && !sawValidSizedEntry) return null;
-    return best > 0 ? { width: bestW, height: bestH, contentType: 'image/x-icon', isSvg: false } : null;
+    if (!sawSizedEntry || best <= 0) return null;
+    return { width: bestW, height: bestH, contentType: 'image/x-icon', isSvg: false };
   }
 
   // WebP: RIFF....WEBP (VP8X / VP8L / VP8 ).
@@ -334,21 +342,59 @@ export function parseImageDimensions(bytes, rawContentType = '') {
   // AVIF: require ftyp plus a real ispe box with dimensions. A bare ftyp
   // header is truncated; never fabricate 128x128 for it (which scored at
   // the >=328 provider short-circuit and cached broken icons for 30d).
+  // Walk boxes with bounds (top-level and known containers such as
+  // meta>iprp>ipco where ispe lives) instead of scanning the whole payload
+  // for the first "ispe" bytes, which could be payload data.
   if (
     ct === 'image/avif' &&
     bytes.length >= 12 &&
     bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70
   ) {
-    for (let i = 0; i + 16 <= bytes.length; i += 1) {
-      if (bytes[i] === 0x69 && bytes[i + 1] === 0x73 && bytes[i + 2] === 0x70 && bytes[i + 3] === 0x65) {
-        const width = readUint32BE(bytes, i + 8);
-        const height = readUint32BE(bytes, i + 12);
-        return width > 0 && height > 0
-          ? { width, height, contentType: 'image/avif', isSvg: false }
-          : null;
+    const CONTAINERS = new Set(['meta', 'iprp', 'ipco', 'moov', 'trak', 'mdia', 'minf', 'stbl', 'mvex', 'moof', 'traf']);
+    let boxesSeen = 0;
+    const findIspe = (start, end, depth) => {
+      let off = start;
+      while (off + 8 <= end && depth <= 8 && boxesSeen < 512) {
+        boxesSeen += 1;
+        const size32 = readUint32BE(bytes, off);
+        const type = String.fromCharCode(bytes[off + 4], bytes[off + 5], bytes[off + 6], bytes[off + 7]);
+        let header = 8;
+        let size = size32;
+        if (size32 === 1) {
+          if (off + 16 > end) return null;
+          const hi = readUint32BE(bytes, off + 8);
+          const lo = readUint32BE(bytes, off + 12);
+          if (hi !== 0) return null; // absurd >4GiB box in a <=512KiB favicon
+          size = lo;
+          header = 16;
+        } else if (size32 === 0) {
+          size = end - off;
+        }
+        if (size < header || off + size > end) return null;
+        const boxEnd = off + size;
+        if (type === 'ispe') {
+          // size(4) type(4) version/flags(4) width(4) height(4)
+          if (size < header + 12) return null;
+          const width = readUint32BE(bytes, off + header + 4);
+          const height = readUint32BE(bytes, off + header + 8);
+          return width > 0 && height > 0 && width <= 16384 && height <= 16384
+            ? { width, height }
+            : null;
+        }
+        if (CONTAINERS.has(type)) {
+          // `meta` carries 4 version/flags bytes before its children.
+          const childStart = off + header + (type === 'meta' ? 4 : 0);
+          if (childStart <= boxEnd) {
+            const found = findIspe(childStart, boxEnd, depth + 1);
+            if (found) return found;
+          }
+        }
+        off = boxEnd;
       }
-    }
-    return null;
+      return null;
+    };
+    const dims = findIspe(0, bytes.length, 0);
+    return dims ? { ...dims, contentType: 'image/avif', isSvg: false } : null;
   }
 
   return null;
@@ -644,12 +690,17 @@ export async function resolveBestFavicon(domain, { fetchImpl = fetch } = {}) {
 }
 
 function faviconImageResponse(bytes, { contentType, source, score, cacheStatus }) {
-  const isSvg = contentType === 'image/svg+xml';
+  // Derive the served type (and thus the SVG CSP below) from the SNIFFED
+  // bytes, never from a stored/declared contentType alone: a legacy entry
+  // mislabelled image/png whose bytes are SVG must still get the CSP.
+  const sniffed = parseImageDimensions(bytes, contentType);
+  const servedType = sniffed?.contentType || contentType;
+  const isSvg = servedType === 'image/svg+xml';
   return new Response(bytes, {
     status: 200,
     headers: {
       ...CORS_HEADERS,
-      'Content-Type': contentType,
+      'Content-Type': servedType,
       // Attacker-controlled SVG must never execute as a document on this
       // origin: sandbox it with scripts/networks off, regardless of what
       // the regex screening above missed (e.g. entity-encoded payloads).
@@ -659,7 +710,9 @@ function faviconImageResponse(bytes, { contentType, source, score, cacheStatus }
             'Content-Disposition': 'inline; filename="favicon.svg"'
           }
         : {}),
-      'Cache-Control': 'private, max-age=86400',
+      // STALE bytes are past their TTL: never hand downstream caches a
+      // fresh 24h lifetime for them.
+      'Cache-Control': cacheStatus === 'STALE' ? 'private, max-age=0' : 'private, max-age=86400',
       'X-Content-Type-Options': 'nosniff',
       'X-Favicon-Source': String(source || ''),
       'X-Favicon-Score': String(score || 0),
@@ -697,6 +750,9 @@ export async function handleFaviconRequest(request, env, url, { fetchImpl = fetc
   // Always peek at the cache first: even on refresh=1 (and on natural
   // expiry) a previous good entry is kept in hand so a failed re-resolve
   // can serve it stale instead of overwriting it with a zero-byte miss.
+  // Stale entries are NOT immortal: they are re-sniffed before serving,
+  // served only within FAVICON_STALE_MAX_MS of their stored servedAt, and
+  // a recent failed re-resolve (stored lastAttempt) backs off re-scraping.
   let staleGood = null;
   if (bucket && typeof bucket.get === 'function') {
     try {
@@ -704,23 +760,49 @@ export async function handleFaviconRequest(request, env, url, { fetchImpl = fetc
       if (cached) {
         const meta = cached.customMetadata || {};
         const updatedAt = Number(meta.updatedAt) || 0;
-        const age = now - updatedAt;
+        const servedAt = Number(meta.servedAt) || updatedAt;
+        const lastAttempt = Number(meta.lastAttempt) || 0;
+        const age = updatedAt ? now - updatedAt : Infinity;
+        const inBackoff = lastAttempt > 0 && now - lastAttempt < FAVICON_RETRY_BACKOFF_MS && now >= lastAttempt;
         if (meta.status === 'ok') {
           const buf = new Uint8Array(await cached.arrayBuffer());
           if (buf.byteLength > 0) {
-            staleGood = {
-              bytes: buf,
-              contentType: cached.httpMetadata?.contentType || 'image/png',
-              source: meta.source || 'cache',
-              score: meta.score || 0
-            };
-            if (!refresh && age < FAVICON_CACHE_TTL_MS) {
-              return faviconImageResponse(staleGood.bytes, {
-                contentType: staleGood.contentType,
-                source: staleGood.source,
-                score: staleGood.score,
-                cacheStatus: 'HIT',
-              });
+            const sniffed = parseImageDimensions(buf, cached.httpMetadata?.contentType || '');
+            if (sniffed && ALLOWED_IMAGE_TYPES.has(sniffed.contentType)) {
+              staleGood = {
+                bytes: buf,
+                contentType: sniffed.contentType,
+                source: meta.source || 'cache',
+                score: meta.score || 0,
+                width: sniffed.width,
+                height: sniffed.height,
+                updatedAt,
+                servedAt,
+              };
+              if (!refresh && age < FAVICON_CACHE_TTL_MS) {
+                return faviconImageResponse(staleGood.bytes, {
+                  contentType: staleGood.contentType,
+                  source: staleGood.source,
+                  score: staleGood.score,
+                  cacheStatus: 'HIT',
+                });
+              }
+              const withinStaleBound = servedAt > 0 && now - servedAt <= FAVICON_CACHE_TTL_MS + FAVICON_STALE_MAX_MS;
+              if (!refresh && inBackoff) {
+                if (withinStaleBound) {
+                  return faviconImageResponse(staleGood.bytes, {
+                    contentType: staleGood.contentType,
+                    source: staleGood.source,
+                    score: staleGood.score,
+                    cacheStatus: 'STALE',
+                  });
+                }
+                return faviconMissResponse('HIT');
+              }
+            } else if (!refresh && inBackoff) {
+              // Cached bytes no longer validate: back off instead of
+              // re-scraping upstream on every post-TTL request.
+              return faviconMissResponse('HIT');
             }
           }
         } else if (!refresh && meta.status === 'miss' && age < FAVICON_MISS_TTL_MS) {
@@ -734,9 +816,32 @@ export async function handleFaviconRequest(request, env, url, { fetchImpl = fetc
 
   const resolved = await resolveBestFavicon(domain, { fetchImpl });
   if (!resolved) {
-    // Never overwrite a good cached entry with a miss (refresh or expiry):
-    // serve the stale icon and leave the cache untouched.
-    if (staleGood) {
+    // Serve a sniff-valid stale icon only within its bounded age, and
+    // record this attempt (bytes/servedAt untouched) so post-TTL requests
+    // back off for FAVICON_RETRY_BACKOFF_MS instead of re-scraping.
+    if (staleGood && staleGood.servedAt > 0 && now - staleGood.servedAt <= FAVICON_CACHE_TTL_MS + FAVICON_STALE_MAX_MS) {
+      if (bucket && typeof bucket.put === 'function') {
+        try {
+          await bucket.put(key, staleGood.bytes, {
+            httpMetadata: {
+              contentType: staleGood.contentType,
+              cacheControl: 'private, max-age=86400',
+            },
+            customMetadata: {
+              status: 'ok',
+              source: staleGood.source,
+              score: String(staleGood.score || 0),
+              width: String(staleGood.width || 0),
+              height: String(staleGood.height || 0),
+              updatedAt: String(staleGood.updatedAt || staleGood.servedAt),
+              servedAt: String(staleGood.servedAt),
+              lastAttempt: String(now),
+            },
+          });
+        } catch (err) {
+          console.error('Favicon stale-attempt cache write failed', err);
+        }
+      }
       return faviconImageResponse(staleGood.bytes, {
         contentType: staleGood.contentType,
         source: staleGood.source,
@@ -748,7 +853,7 @@ export async function handleFaviconRequest(request, env, url, { fetchImpl = fetc
       try {
         await bucket.put(key, new Uint8Array(0), {
           httpMetadata: { contentType: 'application/octet-stream' },
-          customMetadata: { status: 'miss', updatedAt: String(now) },
+          customMetadata: { status: 'miss', updatedAt: String(now), lastAttempt: String(now) },
         });
       } catch (err) {
         console.error('Favicon miss cache write failed', err);
@@ -771,6 +876,8 @@ export async function handleFaviconRequest(request, env, url, { fetchImpl = fetc
           width: String(resolved.width),
           height: String(resolved.height),
           updatedAt: String(now),
+          servedAt: String(now),
+          lastAttempt: String(now),
         },
       });
     } catch (err) {

@@ -31,8 +31,13 @@ export function createModalController({
   dom,
   deleteGroup,
   deleteLink,
+  // Optional live-collection getters (wired in index.js) so a failed group
+  // save can also undo its tombstone/created/profile side effects.
+  getDeletedGroupsMap,
+  getGroupsCreatedMap,
   getGroups,
   getLinks,
+  getProfiles,
   getLinksForGroup,
   getSelectedGroup,
   normalizeGroupOrders,
@@ -69,6 +74,10 @@ export function createModalController({
   let editingGroupName = null;
   let modalMode = null;
   let faviconPreviewTimer = null;
+  // Double-submit guard: while a save attempt is in flight (async saveData
+  // included), further clicks/Enter repeats are ignored so a retry cannot
+  // duplicate a link/group or race a second snapshot/rollback.
+  let saveInFlight = false;
   const dialogFocus = createDialogFocus(modalOverlay);
 
   // Deleting a group takes all of its links (and syncs to every device), so a group
@@ -104,6 +113,16 @@ export function createModalController({
     faviconPreviewTimer = null;
   }
 
+  function clearFaviconPreviews() {
+    [faviconPreviewGoogle, faviconPreviewChrome].forEach((el) => {
+      try {
+        el?.removeAttribute?.('src');
+      } catch {
+        /* best effort */
+      }
+    });
+  }
+
   function scheduleFaviconPreview(pageUrl) {
     if (!isPreviewableHttpUrl(pageUrl)) {
       stopFaviconPreview();
@@ -112,8 +131,13 @@ export function createModalController({
     // The picker refresh() loads BOTH previews, including the Google S2 one.
     // Only run it when the user actually picked the Google source; with the
     // browser (`_favicon/`) source selected, typing a URL must not send its
-    // hostname to Google/icon.horse at all.
-    if (faviconPicker.getSelected() !== FAVICON_SOURCES.google) return;
+    // hostname to Google/icon.horse at all. Cancel any timer armed while
+    // Google was picked before bailing, or it would fire refresh() anyway
+    // and load icon.horse despite the chrome pick.
+    if (faviconPicker.getSelected() !== FAVICON_SOURCES.google) {
+      stopFaviconPreview();
+      return;
+    }
     stopFaviconPreview();
     faviconPreviewTimer = setTimeout(() => {
       faviconPreviewTimer = null;
@@ -204,6 +228,9 @@ export function createModalController({
         faviconSourceOptions.classList.remove('hidden');
         // Avoid leaking chrome-source hostnames to Google S2 just by opening
         // Edit Link: refresh previews only for an explicit Google source.
+        // Clear stale preview images either way so the previous link's icon
+        // is never shown for this one.
+        clearFaviconPreviews();
         if (normalizeFaviconSource(link.faviconSource) === FAVICON_SOURCES.google) {
           faviconPicker.refresh(link.url);
         }
@@ -271,6 +298,9 @@ export function createModalController({
     let groupsSnap;
     let linksSnap;
     let selectedSnap;
+    let profilesSnap;
+    let deletedGroupsSnap;
+    let groupsCreatedSnap;
     try {
       groupsSnap = cloneSnapshot(getGroups());
     } catch {
@@ -286,7 +316,45 @@ export function createModalController({
     } catch {
       // best-effort snapshot
     }
-    return { groups: groupsSnap, links: linksSnap, selected: selectedSnap };
+    // A group rename/add also mutates tombstone + created stamps and every
+    // profile (recordDeletedGroups/recordCreatedGroups/
+    // renameGroupInProfiles in saveGroup). Snapshot deep clones of those
+    // collections too, or a rolled-back rename would leave the old-name
+    // tombstone + renamed profiles behind and the next save would prune
+    // the group. Getters are optional (older callers/tests omit them).
+    try {
+      profilesSnap = cloneSnapshot(getProfiles?.());
+    } catch {
+      // best-effort snapshot
+    }
+    try {
+      deletedGroupsSnap = cloneSnapshot(getDeletedGroupsMap?.());
+    } catch {
+      // best-effort snapshot
+    }
+    try {
+      groupsCreatedSnap = cloneSnapshot(getGroupsCreatedMap?.());
+    } catch {
+      // best-effort snapshot
+    }
+    return {
+      groups: groupsSnap,
+      links: linksSnap,
+      selected: selectedSnap,
+      profiles: profilesSnap,
+      deletedGroupsMap: deletedGroupsSnap,
+      groupsCreatedMap: groupsCreatedSnap
+    };
+  }
+
+  function restoreClonedMap(live, snap) {
+    if (!live || !snap || typeof live !== 'object' || typeof snap !== 'object') return;
+    for (const key of Object.keys(live)) {
+      if (!(key in snap)) delete live[key];
+    }
+    for (const key of Object.keys(snap)) {
+      live[key] = cloneSnapshot(snap[key]);
+    }
   }
 
   function rollbackSnapshot(snapshot) {
@@ -326,6 +394,21 @@ export function createModalController({
     } catch {
       // best-effort rollback
     }
+    try {
+      restoreClonedMap(getDeletedGroupsMap?.(), snapshot.deletedGroupsMap);
+    } catch {
+      // best-effort rollback
+    }
+    try {
+      restoreClonedMap(getGroupsCreatedMap?.(), snapshot.groupsCreatedMap);
+    } catch {
+      // best-effort rollback
+    }
+    try {
+      restoreClonedMap(getProfiles?.(), snapshot.profiles);
+    } catch {
+      // best-effort rollback
+    }
   }
 
   function reportSaveFailure(inputEl, err) {
@@ -342,17 +425,30 @@ export function createModalController({
   // on throw/rejection roll back the in-memory mutation and keep the modal
   // open so a retry cannot duplicate a link/group or report it already exists.
   // Returns boolean for the sync path, or a Promise<boolean> for async saveData.
+  //
+  // Residual limitation (mitigated, not fixed): the real lifecycle saveData
+  // returns true synchronously once the write is DISPATCHED; a later async
+  // quota/write failure surfaces via onSaveError AFTER this modal has
+  // already closed as success, so that path cannot roll back here. The
+  // rollback below therefore covers only a synchronous false/throw/reject
+  // (e.g. storageReadFailed). Covering the async failure honestly needs a
+  // lifecycle contract change (an acknowledged save), out of scope here.
   function attemptSave(snapshot, inputEl) {
+    if (saveInFlight) return false;
+    saveInFlight = true;
     const fail = (err) => {
+      saveInFlight = false;
       rollbackSnapshot(snapshot);
+      render();
       reportSaveFailure(inputEl, err);
       return false;
     };
-    // saveData() resolves false (sync or async) when the write failed
-    // (quota, storageReadFailed — those paths also fire onSaveError but
-    // never throw here). Treat false exactly like a throw: roll back and
-    // keep the modal open with its error state so a retry cannot duplicate.
+    // saveData() === false means the save was blocked synchronously
+    // (storageReadFailed). Treat it exactly like a throw: roll back and
+    // keep the modal open so a retry cannot duplicate. (Async quota
+    // failures are NOT signalled this way — see the residual note above.)
     const succeed = (value) => {
+      saveInFlight = false;
       if (value === false) return fail(new Error('saveData reported failure'));
       closeModal();
       render();
@@ -381,6 +477,7 @@ export function createModalController({
   }
 
   function saveGroup() {
+    if (saveInFlight) return;
     const groups = getGroups();
     const links = getLinks();
     const name = inputGroupName.value.trim();
@@ -436,6 +533,7 @@ export function createModalController({
   }
 
   function saveLink() {
+    if (saveInFlight) return;
     const links = getLinks();
     const url = inputUrl.value.trim();
     if (!isHttpUrl(url)) {
@@ -564,6 +662,17 @@ export function createModalController({
   });
   inputGroupName.addEventListener('input', () => {
     inputGroupName.setCustomValidity?.('');
+  });
+  // Switching the favicon source away from Google cancels an armed preview
+  // (and drops stale preview icons) so a pending timer cannot fire a
+  // Google/icon.horse load after the user picked the browser source.
+  faviconSourceInputs.forEach((input) => {
+    input?.addEventListener?.('change', () => {
+      if (faviconPicker.getSelected() !== FAVICON_SOURCES.google) {
+        stopFaviconPreview();
+        clearFaviconPreviews();
+      }
+    });
   });
 
   return {

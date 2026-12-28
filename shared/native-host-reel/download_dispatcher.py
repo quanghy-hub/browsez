@@ -31,6 +31,11 @@ from url_tools import is_facebook_reels_listing, is_magnet_url, normalize_option
 
 # Pure video platforms where falling back to cyberdrop-dl/gallery-dl adds noise.
 VIDEO_ONLY_HOSTS = ("youtube.com", "youtu.be", "tiktok.com", "vimeo.com", "twitch.tv", "bilibili.com")
+# Placeholder baked into a cookie-reading candidate's args when the
+# primary engine needs no cookies: the runner replaces it with a real
+# exported cookie file only if that candidate is actually attempted,
+# so a cookie-less primary that succeeds never triggers an export.
+LAZY_COOKIE_FILE = "__REEL_LAZY_COOKIES__"
 BROWSER_USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -190,6 +195,8 @@ def run_download(message, url, downloader, cookie_file="", existing_job_id="", r
     if no job starts (including when building the request/candidates or
     spawning the job raises)."""
     safe_url = _redact_url_userinfo(url) if isinstance(url, str) else url
+    # A lazy-cookie placeholder is not an export (yet): only a real file counts.
+    cookies_refreshed = bool(cookie_file) and cookie_file != LAZY_COOKIE_FILE
     job_started = False
     res = None
     request = None
@@ -202,10 +209,12 @@ def run_download(message, url, downloader, cookie_file="", existing_job_id="", r
             _remove_cookie_file_safely(cookie_file)
             if isinstance(candidates.get("message"), str):
                 candidates["message"] = _redact_text(candidates["message"])
-            candidates["cookies_refreshed"] = bool(cookie_file)
+            candidates["cookies_refreshed"] = cookies_refreshed
             return candidates
         spec = {
             "url": safe_url,
+            "fallback_url": request.get("fallback_url", ""),
+            "cookie_urls": request.get("cookie_urls", []),
             "page_url": _redact_url_userinfo(request.get("page_url", "")),
             "title": request["page_title"],
             "requested_engine": downloader,
@@ -223,7 +232,7 @@ def run_download(message, url, downloader, cookie_file="", existing_job_id="", r
             _remove_cookie_file_safely(cookie_file)
             if isinstance(res.get("message"), str):
                 res["message"] = _redact_text(res["message"])
-            res["cookies_refreshed"] = bool(cookie_file)
+            res["cookies_refreshed"] = cookies_refreshed
             return res
         job_started = True
     except Exception as error:
@@ -242,12 +251,12 @@ def run_download(message, url, downloader, cookie_file="", existing_job_id="", r
                 "downloader": candidates[0]["engine"] if candidates else downloader,
                 "format": request.get("format_val") if isinstance(request, dict) else "best",
                 "save_dir": request.get("save_dir") if isinstance(request, dict) else "",
-                "cookies_refreshed": bool(cookie_file),
+                "cookies_refreshed": cookies_refreshed,
             }
         return {
             "status": "error",
             "message": "Failed to start download",
-            "cookies_refreshed": bool(cookie_file),
+            "cookies_refreshed": cookies_refreshed,
         }
     return {
         "status": "success",
@@ -257,7 +266,7 @@ def run_download(message, url, downloader, cookie_file="", existing_job_id="", r
         "downloader": candidates[0]["engine"],
         "format": request["format_val"],
         "save_dir": request["save_dir"],
-        "cookies_refreshed": bool(cookie_file),
+        "cookies_refreshed": cookies_refreshed,
     }
 
 
@@ -288,10 +297,20 @@ def build_download_request(message, url, downloader):
     # Fresh requests default auto_fallback to 1; only an explicit 0/False/
     # "0"/"false" (see _parse_auto_fallback) disables it.
     auto_fallback = _parse_auto_fallback(message.get("auto_fallback", 1))
+    raw_fallback_url = normalize_optional_url(message.get("fallback_url", ""))
+    fallback_url = _redact_url_userinfo(raw_fallback_url) if isinstance(raw_fallback_url, str) else ""
+    raw_cookie_urls = message.get("cookie_urls")
+    cookie_urls = (
+        [item for item in raw_cookie_urls if isinstance(item, str) and item]
+        if isinstance(raw_cookie_urls, list)
+        else []
+    )
     raw_downloader = downloader if isinstance(downloader, str) else "ytdlp"
     raw_platform = message.get("source_platform", "")
     return {
         "url": _redact_url_userinfo(url) if isinstance(url, str) else "",
+        "fallback_url": fallback_url,
+        "cookie_urls": cookie_urls,
         "page_url": normalize_optional_url(message.get("page_url", "")),
         "downloader": raw_downloader,
         "auto_fallback": auto_fallback,
@@ -351,7 +370,17 @@ def build_engine_candidates(request):
     for fb_name in fallback_chain(primary_name, request["url"]):
         if fb_name in seen:
             continue
-        candidate = build_candidate(fb_name, request, require=False)
+        # The primary/direct engines run on request["url"] (the media
+        # URL when the modal detected one); the yt-dlp fallback instead
+        # runs on fallback_url (the page URL) when one was supplied and
+        # differs, so a failed direct-media attempt can still be
+        # rescued by extracting from the page.
+        fb_request = request
+        if fb_name == "ytdlp":
+            fb_url = request.get("fallback_url", "")
+            if fb_url and fb_url != request["url"]:
+                fb_request = dict(request, url=fb_url)
+        candidate = build_candidate(fb_name, fb_request, require=False)
         if candidate and not (isinstance(candidate, dict) and candidate.get("status") == "error"):
             candidates.append(candidate)
             seen.add(candidate["engine"])

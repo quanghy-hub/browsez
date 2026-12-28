@@ -20,6 +20,20 @@
             if (session) channel.send(session.replyTo, { ...data, root: session.root });
         };
 
+        // Self-register the routing key with the SW (first-contact fix): the SW learns
+        // key->frameId only from a frame's own sends, but a cold player frame cannot
+        // send anything before a session exists, and a session needs a delivered
+        // command. Sending a relay message to our OWN key registers from->frameId
+        // (browser-supplied, trustworthy) and the self-delivery is ignored below
+        // (non-command kind). Throttled for the periodic reportVideos contact point.
+        let lastRegisteredAt = 0;
+        const registerRelayKey = (force = false) => {
+            const now = Date.now();
+            if (!force && now - lastRegisteredAt < 5000) return;
+            lastRegisteredAt = now;
+            channel.send(channel.key, { kind: 'register' });
+        };
+
         // Same-window only (page world); nothing leaves this frame.
         const postIframeBridgeMessage = (payload) => {
             try {
@@ -101,6 +115,7 @@
                 if (!frame?.isConnected) childFrames.delete(frame);
             }
             ownVideoCount = videoManager.getOwnVideoCount();
+            registerRelayKey();
             postVideoCount({ force });
             return getTotalCount();
         };
@@ -225,7 +240,10 @@
             if (data.kind !== 'command') return;
             const command = String(data.command || '').trim();
             if (!ALLOWED_IFRAME_COMMANDS.has(command)) return;
-            const replyTo = videoFloating.isFrameKey(data.replyTo) ? data.replyTo : from;
+            // No replyTo default: a sender omitting replyTo must not satisfy the
+            // from===replyTo direct-controller adoption check by accident. Legit
+            // senders always set replyTo (top controller; pickForwarded for relays).
+            const replyTo = data.replyTo;
             const root = videoFloating.isFrameKey(data.root) ? data.root : channel.key;
             if (!videoFloating.isFrameKey(replyTo)) return;
             handleCommand(command, data, { replyTo, root, from });
@@ -256,6 +274,9 @@
                 if (event.source !== window.parent) return;
                 const origin = event.origin && event.origin !== 'null' ? event.origin : '*';
                 announceTo(origin, getTotalCount(), { includeKey: true });
+                // Re-register after an SW restart: the parent just proved it knows our
+                // key exists, so bind it again before its next command (heartbeat path).
+                registerRelayKey(true);
                 return;
             }
 
@@ -283,7 +304,13 @@
                 }
                 const count = Math.max(0, Math.min(1000, Number(event.data.count) || 0));
                 if (count > 0 && videoFloating.isFrameKey(incomingKey)) childFrames.set(frame, { key: incomingKey, count });
-                else childFrames.delete(frame);
+                else if (count > 0) {
+                    // Count-only announce: keep a known frame's key (update count only)
+                    // instead of deleting the entry — deleting strands nested forwarding
+                    // when the keyed hello was missed. Only count==0 deletes.
+                    const existing = childFrames.get(frame);
+                    if (existing) childFrames.set(frame, { key: existing.key, count });
+                } else childFrames.delete(frame);
                 postVideoCount();
             }
         };
@@ -308,6 +335,7 @@
             window.addEventListener('message', onWindowMessage);
             window.addEventListener('load', onFrameLoad, true);
             const removeChannelListener = channel.onMessage(onChannelMessage);
+            registerRelayKey(true);
             return () => {
                 window.removeEventListener('message', onWindowMessage);
                 window.removeEventListener('load', onFrameLoad, true);

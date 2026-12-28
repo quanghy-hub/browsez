@@ -28,6 +28,9 @@
         let lastDrawnVideoTime = null;
         let stopFallbackTimer = 0;
         let overlaysSuspended = false;
+        // In-flight forceStop promise (destroy() callers may not await it): a new
+        // recording on this instance awaits it before starting so recordings never overlap.
+        let pendingForceStop = null;
 
         const makeAbortError = (message) => {
             const error = new Error(message);
@@ -322,8 +325,16 @@
         function onRecorderPageHide(event) {
             if (event?.persisted) return; // bfcache entry: page may resume, keep recording
             if (!recorder || recorderFinalized) return;
+            // Residual limit: requestData/stop only queue async events that may not fire
+            // before teardown, so finalize synchronously from buffered chunks immediately
+            // after requesting; the last unsent timeslice can still be lost on unload.
             try {
                 recorder.requestData?.();
+            } catch {
+                // Finalize with already-buffered chunks.
+            }
+            try {
+                if (recorder.state !== 'inactive') recorder.stop?.();
             } catch {
                 // Finalize with already-buffered chunks.
             }
@@ -401,6 +412,13 @@
         };
 
         const startScreenRecording = async (region, stream) => {
+            if (pendingForceStop) {
+                try {
+                    await pendingForceStop;
+                } catch {
+                    // Fall through: forceStop already finalized/cleaned up on settle.
+                }
+            }
             if (!ctx.isFeatureEnabled() || !canUseScreenRecorder() || recorder || startingRecording) {
                 stopStream(stream);
                 return;
@@ -733,14 +751,31 @@
         // Must wait for the async 'stop' event (final dataavailable) before building
         // the Blob; finalizing synchronously loses the last timeslice + flush.
         // The returned promise resolves once finalized (3s fallback like stopScreenRecording).
-        const forceStopScreenRecording = () => {
+        const forceStopScreenRecordingInner = () => {
             if (!recorder) {
                 cleanupRecorder();
                 return Promise.resolve();
             }
             if (recorder.state === 'inactive') {
-                finalizeRecording();
-                return Promise.resolve();
+                // stop() already requested: the final dataavailable + 'stop' events are
+                // still queued, so wait briefly for them instead of finalizing before
+                // the last chunk lands. Short fallback covers engines that never fire.
+                if (!stoppingRecording || recorderFinalized) {
+                    finalizeRecording();
+                    return Promise.resolve();
+                }
+                const inactiveRecorder = recorder;
+                return new Promise((resolve) => {
+                    let settled = false;
+                    const done = () => {
+                        if (settled) return;
+                        settled = true;
+                        finalizeRecording();
+                        resolve();
+                    };
+                    inactiveRecorder.addEventListener?.('stop', done, { once: true });
+                    setTimeout(done, 1000);
+                });
             }
             const currentRecorder = recorder;
             stoppingRecording = true;
@@ -775,6 +810,16 @@
                     }
                 }
             });
+        };
+
+        const forceStopScreenRecording = () => {
+            if (pendingForceStop) return pendingForceStop;
+            const promise = forceStopScreenRecordingInner();
+            pendingForceStop = promise;
+            promise.finally(() => {
+                if (pendingForceStop === promise) pendingForceStop = null;
+            });
+            return promise;
         };
 
         return {

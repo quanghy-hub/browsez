@@ -219,7 +219,9 @@
                 };
                 const overflowX = getOverflowX();
                 const scrollableOverflow = overflowX === 'auto' || overflowX === 'scroll' || overflowX === 'overlay';
-                if (scrollableOverflow || (typeof node.tabIndex === 'number' && node.tabIndex >= 0)) return true;
+                // tabIndex alone is not proof of scrollability: require an actual scrollable
+                // overflow style too (hasScrollableBox above already requires real overflow).
+                if (scrollableOverflow) return true;
             }
             return false;
         };

@@ -24,6 +24,11 @@
         const flushPendingSeek = (force = false) => {
             ctx.state.seekApplyRaf = 0;
             if (ctx.state.pendingSeekRatio === null) return;
+            // NaN ratio (unparsable slider value) must never be posted to the iframe.
+            if (!Number.isFinite(ctx.state.pendingSeekRatio)) {
+                ctx.state.pendingSeekRatio = null;
+                return;
+            }
             const ratio = clamp(ctx.state.pendingSeekRatio, 0, 1);
             const now = performance.now();
             if (!force && now - ctx.state.lastSeekCommitAt < 70) {

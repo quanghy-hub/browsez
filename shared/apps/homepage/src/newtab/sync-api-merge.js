@@ -34,15 +34,26 @@ function sanitizeHttpUrl(value) {
   }
 }
 
+function linkIdKey(id) {
+  // Legacy numeric ids tombstone under their string form, mirroring
+  // sanitizeMergeLinks (which stringifies finite numeric ids for valid
+  // links); otherwise a numeric-id invalid link is dropped on every merge
+  // but its tombstone never propagates and stale devices keep it.
+  if (typeof id === 'string' && id) return id;
+  if (typeof id === 'number' && Number.isFinite(id)) return String(id);
+  return null;
+}
+
 function droppedLinkTombstones(lists, validIds, now, cap) {
   const out = {};
   lists.forEach((list) => {
     (Array.isArray(list) ? list : []).forEach((link) => {
-      if (!isPlainObject(link) || typeof link._id !== 'string' || !link._id) return;
-      if (validIds.has(link._id)) return;
+      if (!isPlainObject(link)) return;
+      const id = linkIdKey(link._id);
+      if (!id || validIds.has(id)) return;
       if (sanitizeHttpUrl(link.url) !== null) return;
       const ts = Number.isFinite(link.updatedAt) ? Math.max(now, link.updatedAt) : now;
-      out[link._id] = Math.min(ts, cap);
+      out[id] = Math.min(ts, cap);
     });
   });
   return out;
@@ -171,10 +182,9 @@ export function buildExportData(state, baseRevision = null) {
     deletedMap: (() => {
       const validIds = new Set(
         (Array.isArray(safeState.links) ? safeState.links : [])
-          .filter(
-            (l) => isPlainObject(l) && sanitizeHttpUrl(l.url) !== null && typeof l._id === 'string'
-          )
-          .map((l) => l._id)
+          .filter((l) => isPlainObject(l) && sanitizeHttpUrl(l.url) !== null)
+          .map((l) => linkIdKey(l._id))
+          .filter(Boolean)
       );
       const now = Date.now();
       return {
@@ -402,7 +412,27 @@ export function mergeLocalAddsIntoRemote(remote, localState) {
  * @param {{ local?: any, cloud?: any, now?: number }} [options]
  */
 export function buildRestoredState(snapshot, { local = {}, cloud = {}, now = Date.now() } = {}) {
-  const effectiveNow = Number.isFinite(now) ? now : Date.now();
+  const baseNow = Number.isFinite(now) ? now : Date.now();
+  // Tombstones stamped at plain `now` lose to a future-dated copy of the
+  // same link (clock skew): isDeleted needs ts >= updatedAt, so a local/
+  // cloud link stamped ahead of the restoring clock would resurrect at the
+  // next merge. Raise effectiveNow to the newest deletedAt/updatedAt seen
+  // on any side (capped at now + MAX_CLOCK_SKEW_MS, the same clamp merges
+  // apply) so restored tombstones actually win.
+  let newestSeen = baseNow;
+  const noteTimestamp = (value) => {
+    if (Number.isFinite(value) && value > newestSeen) newestSeen = value;
+  };
+  [snapshot, local, cloud].forEach((side) => {
+    const safeSide = isPlainObject(side) ? side : {};
+    if (isPlainObject(safeSide.deletedMap)) {
+      Object.values(safeSide.deletedMap).forEach(noteTimestamp);
+    }
+    (Array.isArray(safeSide.links) ? safeSide.links : []).forEach((link) => {
+      if (isPlainObject(link)) noteTimestamp(link.updatedAt);
+    });
+  });
+  const effectiveNow = Math.min(newestSeen, baseNow + MAX_CLOCK_SKEW_MS);
   const source = snapshot && typeof snapshot === 'object' ? snapshot : {};
   const safeLocal = isPlainObject(local) ? local : {};
   const safeCloud = isPlainObject(cloud) ? cloud : {};

@@ -1,12 +1,15 @@
 import json
 import os
+import signal
 import subprocess
 import threading
 
 from runtime import CACHE_DIR, YTDLP_BIN, YTDLP_COMMON_ARGS, log_event, native_env, resolve_executable
 from url_tools import is_tiktok_url, normalize_optional_url
 
-YTDLP_INFO_TIMEOUT_SECONDS = 60
+# Must match GET_FORMATS_TIMEOUT_MS in apps/reel/background/native.js
+# (300000ms): the JS budget is useless if the host kills yt-dlp sooner.
+YTDLP_INFO_TIMEOUT_SECONDS = 300
 MAX_YTDLP_OUTPUT_BYTES = 2 * 1024 * 1024
 MAX_OUTPUT_BYTES = MAX_YTDLP_OUTPUT_BYTES
 MAX_ERROR_TEXT_BYTES = 8 * 1024
@@ -167,6 +170,7 @@ def _run_bounded(cmd, timeout=YTDLP_INFO_TIMEOUT_SECONDS):
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         env=native_env(),
+        start_new_session=True,
     )
     threads = [
         threading.Thread(target=stdout_sink.drain, args=(proc.stdout,), daemon=True),
@@ -177,10 +181,16 @@ def _run_bounded(cmd, timeout=YTDLP_INFO_TIMEOUT_SECONDS):
     try:
         returncode = proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
+        # Kill the whole process group (start_new_session makes the
+        # leader's pid its pgid) so grandchildren such as ffmpeg do not
+        # survive holding the pipes; fall back to the leader alone.
         try:
-            proc.kill()
+            os.killpg(proc.pid, signal.SIGKILL)
         except OSError:
-            pass
+            try:
+                proc.kill()
+            except OSError:
+                pass
         try:
             proc.wait(timeout=5)
         except subprocess.TimeoutExpired:

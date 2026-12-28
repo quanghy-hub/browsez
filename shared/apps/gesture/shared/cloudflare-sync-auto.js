@@ -46,7 +46,7 @@
         try {
             // Reload fresh settings at fire time in case mode/credentials changed during delay.
             const settings = await stateManager.loadSettings();
-            if (settings.mode !== 'auto' || !settings.workerUrl || !settings.apiCode || settings.authFailed) {
+            if (settings.mode !== 'auto' || !settings.workerUrl || !settings.apiCode || settings.authFailed || settings.mergeConflict) {
                 return;
             }
             if (!settings.ready) {
@@ -67,7 +67,14 @@
             await stateManager.persistStatus(message, 'ok');
             onStatus?.(message, 'ok');
         } catch (error) {
-            if (error.status === 401) {
+            // 409 'without a merge base' là terminal: retry bao nhiêu cũng vậy
+            // cho tới khi pull (markReady) hoặc đổi settings xoá latch.
+            const isMergeBaseMissing =
+                error?.code === 'MERGE_BASE_MISSING' ||
+                (error?.status === 409 && /without a merge base/i.test(String(error?.message || '')));
+            if (isMergeBaseMissing) {
+                await stateManager.setMergeConflict?.(true);
+            } else if (error.status === 401) {
                 await stateManager.setAuthFailed?.(true);
             } else {
                 consecutiveFailures += 1;
@@ -124,6 +131,9 @@
         // A 401 latched auth-failed state: retrying on every config change would spam
         // the worker until the user fixes the API code (which clears the latch).
         if (settings.authFailed) return;
+        // Tương tự authFailed: 409-no-base đã latch thì không hẹn lại; pull
+        // thành công (markReady) hoặc đổi credentials (saveSettings) mới xoá.
+        if (settings.mergeConflict) return;
 
         const delayMs = nextAutoSyncDelay();
         const alarms = getAlarmsApi();

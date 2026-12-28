@@ -16,18 +16,41 @@ import {
   scoreFaviconCandidate,
 } from '../src/favicon.js';
 
+function crc32Png(bytes) {
+  let crc = 0xffffffff;
+  for (const b of bytes) {
+    crc ^= b;
+    for (let k = 0; k < 8; k++) crc = crc & 1 ? 0xedb88320 ^ (crc >>> 1) : crc >>> 1;
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
 function makePng(width, height) {
-  const bytes = new Uint8Array(24);
+  // Full signature + IHDR chunk (13 data bytes) + CRC32 — truncated headers must be rejected.
+  const data = new Uint8Array(13);
+  data[0] = (width >>> 24) & 0xff;
+  data[1] = (width >>> 16) & 0xff;
+  data[2] = (width >>> 8) & 0xff;
+  data[3] = width & 0xff;
+  data[4] = (height >>> 24) & 0xff;
+  data[5] = (height >>> 16) & 0xff;
+  data[6] = (height >>> 8) & 0xff;
+  data[7] = height & 0xff;
+  data[8] = 8;
+  data[9] = 2;
+  const type = new Uint8Array([0x49, 0x48, 0x44, 0x52]);
+  const chunk = new Uint8Array(17);
+  chunk.set(type, 0);
+  chunk.set(data, 4);
+  const crc = crc32Png(chunk);
+  const bytes = new Uint8Array(33);
   bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
-  bytes.set([0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52], 8);
-  bytes[16] = (width >>> 24) & 0xff;
-  bytes[17] = (width >>> 16) & 0xff;
-  bytes[18] = (width >>> 8) & 0xff;
-  bytes[19] = width & 0xff;
-  bytes[20] = (height >>> 24) & 0xff;
-  bytes[21] = (height >>> 16) & 0xff;
-  bytes[22] = (height >>> 8) & 0xff;
-  bytes[23] = height & 0xff;
+  bytes.set([0, 0, 0, 13], 8);
+  bytes.set(chunk, 12);
+  bytes[29] = (crc >>> 24) & 0xff;
+  bytes[30] = (crc >>> 16) & 0xff;
+  bytes[31] = (crc >>> 8) & 0xff;
+  bytes[32] = crc & 0xff;
   return bytes;
 }
 
@@ -42,12 +65,27 @@ function makeGif(width, height) {
 }
 
 function makeIco(sizes) {
-  const bytes = new Uint8Array(6 + sizes.length * 16);
+  // Sized entries only (size-0 entries must not score): every entry points at one shared PNG payload.
+  const payload = makePng(16, 16);
+  const payloadOffset = 6 + sizes.length * 16;
+  const bytes = new Uint8Array(payloadOffset + payload.length);
   bytes.set([0, 0, 1, 0, sizes.length & 0xff, 0], 0);
   sizes.forEach(([w, h], idx) => {
-    bytes[6 + idx * 16] = w === 256 ? 0 : w;
-    bytes[6 + idx * 16 + 1] = h === 256 ? 0 : h;
+    const at = 6 + idx * 16;
+    bytes[at] = w === 256 ? 0 : w;
+    bytes[at + 1] = h === 256 ? 0 : h;
+    bytes[at + 4] = 1;
+    bytes[at + 6] = 32;
+    bytes[at + 8] = payload.length & 0xff;
+    bytes[at + 9] = (payload.length >>> 8) & 0xff;
+    bytes[at + 10] = (payload.length >>> 16) & 0xff;
+    bytes[at + 11] = (payload.length >>> 24) & 0xff;
+    bytes[at + 12] = payloadOffset & 0xff;
+    bytes[at + 13] = (payloadOffset >>> 8) & 0xff;
+    bytes[at + 14] = (payloadOffset >>> 16) & 0xff;
+    bytes[at + 15] = (payloadOffset >>> 24) & 0xff;
   });
+  bytes.set(payload, payloadOffset);
   return bytes;
 }
 
@@ -481,5 +519,5 @@ test('resolveBestFavicon uses curated 2026 Google Workspace SVGs and GitHub ligh
   assert.match(seenUrl, /@thesvg\/static@latest\/dist\/svg\/google-drive-2026\/default\.svg$/);
   assert.equal(best?.source, 'curated');
   assert.equal(best?.score, 1200);
-  assert.ok(getFaviconKey('drive.google.com').startsWith('favicons/v4/'));
+  assert.ok(getFaviconKey('drive.google.com').startsWith('favicons/v5/'));
 });

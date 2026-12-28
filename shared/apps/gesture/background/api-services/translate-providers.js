@@ -23,7 +23,9 @@
             url.searchParams.set('langpair', `${langpairSource}|${targetLanguage}`);
             // Manual redirects with per-hop public-https revalidation ('follow' could
             // bounce the request to an internal host). See translate-utils.
-            const response = await (utils.fetchWithRedirectValidation || utils.fetchWithTimeout)(
+            const fetchValidated = utils.fetchWithRedirectValidation;
+            if (!fetchValidated) throw new Error('Redirect-validated fetch unavailable');
+            const response = await fetchValidated(
                 url.toString(),
                 {
                     method: 'GET',
@@ -53,7 +55,9 @@
             throw new Error('DeepL requires API key');
         }
 
-        const response = await (utils.fetchWithRedirectValidation || utils.fetchWithTimeout)(
+        const fetchValidated = utils.fetchWithRedirectValidation;
+        if (!fetchValidated) throw new Error('Redirect-validated fetch unavailable');
+        const response = await fetchValidated(
             buildDeepLEndpoint(providerSettings.endpoint),
             {
                 method: 'POST',

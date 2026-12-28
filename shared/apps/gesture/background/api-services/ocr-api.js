@@ -288,7 +288,9 @@
             {
                 method: 'POST',
                 // Manual: a 'follow' redirect could re-POST the image (and apikey form field)
-                // to a redirected internal host; a 3xx becomes a plain HTTP error below.
+                // to a redirected internal host. In Chromium SW a manual redirect surfaces as
+                // opaqueredirect (status 0, Location hidden), so any 3xx lands as 'OCR HTTP 0'
+                // below — fail-closed, but per-hop validation is impossible from the SW.
                 redirect: 'manual',
                 body: formData
             },

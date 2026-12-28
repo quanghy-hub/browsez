@@ -16,6 +16,10 @@
     // thử tuần tự nhiều candidate mà mỗi cái treo 8s sẽ chặn đường tải chính quá lâu.
     const CANDIDATE_FETCH_TIMEOUT_MS = 2500;
     const MAX_OWN_REQUEST_URLS = 64;
+    // Per-entry cue cap for live merges: stop appending past this many cues per track
+    // entry so an endless stream (or ASR re-splits at fresh startTimes) cannot grow the
+    // cache without bound within the TTL. Updates to existing startTimes still apply.
+    const MAX_CUES_PER_ENTRY = 5000;
 
     // URL fetch do chính requestCues phát ra: resource timing cũng báo chúng, nhưng đó không
     // phải URL player gọi — record lại sẽ ghi đè captured track/cú pháp cache (reload storm).
@@ -231,6 +235,7 @@
             const startTime = Number(cue?.startTime);
             const text = normalizeCueText(cue?.text);
             if (!Number.isFinite(startTime) || !text) continue;
+            if (!byStartTime.has(startTime) && byStartTime.size >= MAX_CUES_PER_ENTRY) continue;
             byStartTime.set(startTime, { startTime, endTime: Number(cue?.endTime), text });
         }
         const merged = [...byStartTime.values()].sort((a, b) => a.startTime - b.startTime);
@@ -474,7 +479,17 @@
         const previousCues =
             segmentChanged && (current?.sourceKey ?? current?.trackKey) === sourceKey ? [...(current?.cues || [])] : [];
         // sourceKey: track player đang gọi (để biết khi nào đổi track); trackKey: track thật sự đã lấy cue (có thể là track gốc).
-        const entry = { cues: previousCues, fetchedAt: Date.now(), failed: false, pending: null, trackKey: sourceKey, sourceKey, url };
+        // Keep the previous fetchedAt for live merges: refreshing it on every segment
+        // would defeat the 30min TTL forever; only real new cues refresh it (below).
+        const entry = {
+            cues: previousCues,
+            fetchedAt: previousCues.length ? current?.fetchedAt || Date.now() : Date.now(),
+            failed: false,
+            pending: null,
+            trackKey: sourceKey,
+            sourceKey,
+            url
+        };
         remember(cache, videoId, entry);
         entry.pending = loadCues(track, url, loadController?.signal).then(
             ({ cues, trackKey }) => {
@@ -482,7 +497,14 @@
                 // và không trả cues của track cũ cho caller — trả cues hiện tại (hoặc rỗng).
                 if (cache.get(videoId) === entry) {
                     const merged = previousCues.length ? mergeCues(previousCues, cues) : cues;
-                    Object.assign(entry, { cues: merged, trackKey, fetchedAt: Date.now(), pending: null });
+                    const previousStarts = new Set(previousCues.map((cue) => cue.startTime));
+                    const hasNewCues = merged.some((cue) => !previousStarts.has(cue.startTime));
+                    Object.assign(entry, {
+                        cues: merged,
+                        trackKey,
+                        fetchedAt: hasNewCues ? Date.now() : entry.fetchedAt,
+                        pending: null
+                    });
                     return merged;
                 }
                 return getCachedCues(videoId);

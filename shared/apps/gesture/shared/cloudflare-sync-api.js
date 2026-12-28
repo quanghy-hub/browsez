@@ -50,15 +50,20 @@
     // do máy khác/worker bị chiếm quyền đặt vào không bao giờ được tin.
     const stripProviderSecrets = (config) => {
         const clean = normalizeConfig(config);
-        for (const service of ['translate', 'ocr']) {
-            const providers = clean.apiServices?.[service]?.providers;
-            if (!isPlainObject(providers)) continue;
+        const blankProviders = (providers) => {
+            if (!isPlainObject(providers)) return;
             for (const provider of Object.values(providers)) {
                 if (isPlainObject(provider)) {
                     provider.apiKey = '';
                     provider.endpoint = '';
                 }
             }
+        };
+        for (const service of ['translate', 'ocr']) {
+            blankProviders(clean.apiServices?.[service]?.providers);
+            // Legacy top-level shape lọt qua normalize (mergeObjects giữ key lạ):
+            // không strip thì apiKey cũ bị đẩy plaintext lên cloud.
+            blankProviders(clean[service]?.providers);
         }
         return clean;
     };
@@ -83,12 +88,38 @@
         return merged;
     };
 
+    // Phân biệt "chưa có config" (đọc thành công, trả null/default) với "đọc lỗi":
+    // lỗi phải abort pull/bootstrap (xem resolveLocalConfigForApply), nếu không
+    // preserveLocalApiKeys sẽ gắn secret rỗng và ghi đè mất apiKey/endpoint local.
     const loadLocalConfigSafe = async () => {
         try {
-            return (await ext.shared.storage?.getConfig?.()) || null;
+            return { config: (await ext.shared.storage?.getConfig?.()) || null, failed: false };
         } catch {
-            return null;
+            return { config: null, failed: true };
         }
+    };
+
+    const resolveLocalConfigForApply = async (settings) => {
+        let local = await loadLocalConfigSafe();
+        if (local.failed) local = await loadLocalConfigSafe(); // thử lại đúng một lần
+        if (local.failed) {
+            throw new Error('Could not read local config; pull aborted so local API keys/endpoints are not overwritten. Please retry.');
+        }
+        if (!local.config) {
+            // getConfig bản prod normalize(undefined) thành default nên null chỉ xuất
+            // hiện ở mock/bản khác; nếu đã có revision/base (từng có config) thì coi
+            // null là đọc lỗi trá hình và abort thay vì ghi secret rỗng.
+            let hasBase = false;
+            try {
+                hasBase = !!(await stateManager.loadBaseConfig?.(settings.profile));
+            } catch {
+                // Không đọc được base: giữ false, chỉ dựa vào revision ở dưới.
+            }
+            if (settings.revision != null || hasBase) {
+                throw new Error('Could not read local config; pull aborted so local API keys/endpoints are not overwritten. Please retry.');
+            }
+        }
+        return local.config;
     };
 
     const isAlternateWorker = (storedSettings, effectiveSettings) => {
@@ -127,19 +158,36 @@
     };
 
     // Cả hai phía đều sửa mảng so với base (vd excludedHosts, enabledProviderIds):
-    // hợp nhất bằng phép union theo thứ tự base → local → remote, khử trùng lặp,
-    // thay vì giữ nguyên bản local và làm mất phần tử máy kia vừa thêm.
+    // 3-way set merge khi có base: phần tử còn ở cả hai phía được giữ, phần tử xoá
+    // ở một phía (vắng so với base, phía kia không thêm lại) giữ nguyên trạng thái
+    // đã xoá thay vì bị union hồi sinh; phần tử thêm ở một phía đều sống sót.
+    // Không có base (undefined/không phải mảng): fallback union như cũ vì không
+    // phân biệt được xoá với chưa từng có.
     const mergeArrayValues = (base, local, remote) => {
         if (sameValue(local, base)) return remote;
         if (sameValue(remote, base)) return local;
+        const keyOf = (item) => JSON.stringify(canonicalize(item));
         const seen = new Set();
         const merged = [];
-        for (const item of [...(Array.isArray(base) ? base : []), ...local, ...remote]) {
-            const key = JSON.stringify(canonicalize(item));
-            if (seen.has(key)) continue;
+        const pushUnique = (item) => {
+            const key = keyOf(item);
+            if (seen.has(key)) return;
             seen.add(key);
             merged.push(item);
+        };
+        if (!Array.isArray(base)) {
+            for (const item of [...local, ...remote]) pushUnique(item);
+            return merged;
         }
+        const baseKeys = new Set(base.map(keyOf));
+        const localKeys = new Set(local.map(keyOf));
+        const remoteKeys = new Set(remote.map(keyOf));
+        for (const item of base) {
+            const key = keyOf(item);
+            if (localKeys.has(key) && remoteKeys.has(key)) pushUnique(item);
+        }
+        for (const item of local) if (!baseKeys.has(keyOf(item))) pushUnique(item);
+        for (const item of remote) if (!baseKeys.has(keyOf(item))) pushUnique(item);
         return merged;
     };
 
@@ -233,7 +281,7 @@
         };
         const alternateWorker = isAlternateWorker(storedSettings, settings);
         const state = await requestState('GET', null, settings);
-        const localConfig = await loadLocalConfigSafe();
+        const localConfig = await resolveLocalConfigForApply(settings);
         const config = preserveLocalApiKeys(extractConfig(state, settings.profile), localConfig);
         await (stateManager.markSkipNextConfigChange
             ? stateManager.markSkipNextConfigChange(config)
@@ -256,7 +304,7 @@
         const state = await requestState('GET', null, settings);
 
         if (hasProfileConfig(state, settings.profile)) {
-            const localConfig = await loadLocalConfigSafe();
+            const localConfig = await resolveLocalConfigForApply(settings);
             const config = preserveLocalApiKeys(extractConfig(state, settings.profile), localConfig);
             await (stateManager.markSkipNextConfigChange
                 ? stateManager.markSkipNextConfigChange(config)
@@ -307,10 +355,12 @@
                     // Không có gốc chung để merge thì không đẩy tiếp: PUT lại với
                     // revision mới nhất sẽ ghi đè thay đổi của máy kia. Dừng và
                     // báo xung đột để người dùng pull trước khi đẩy.
-                    const err = /** @type {Error & { status?: number }} */ (
+                    const err = /** @type {Error & { status?: number; code?: string }} */ (
                         new Error('Revision conflict without a merge base; pull from cloud before pushing')
                     );
                     err.status = 409;
+                    // Shape riêng để auto-sync latch lỗi terminal này thay vì retry mãi.
+                    err.code = 'MERGE_BASE_MISSING';
                     throw err;
                 }
                 putConfig = pushed;

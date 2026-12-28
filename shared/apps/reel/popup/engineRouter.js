@@ -116,9 +116,12 @@ function parseWebUrl(value) {
   try {
     const parsed = new URL(raw);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
-    // Accept single-label hosts (localhost / LAN names like "nas")
-    // where the URL is otherwise valid; only an empty host is invalid.
-    if (!parsed.hostname) return null;
+    // Align with the native host (url_tools): reject single-label hosts
+    // so LAN names like "nas" fail early here instead of at the host.
+    // "localhost" is the one exception kept for local dev URLs.
+    const host = normalizeHostname(parsed.hostname);
+    if (!host) return null;
+    if (host.split(".").filter(Boolean).length < 2 && host !== "localhost") return null;
     return parsed;
   } catch {
     return null;
