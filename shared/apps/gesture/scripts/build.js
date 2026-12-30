@@ -160,6 +160,16 @@ const ISOLATED_FILES = [
     'content/video-floating/ui-controls.js',
     'content/video-floating/core/controller.js',
     'content/video-floating/index.js',
+    'shared/lang-detect.js',
+    'content/bootstrap.js'
+];
+
+// Phụ đề YouTube là tính năng chỉ chạy trên youtube.com nên tách thành bundle riêng, khai báo
+// trong manifest trước content-bundle.js (cùng isolated world, dùng chung GestureExtension;
+// bootstrap ở cuối content-bundle.js quét ext.features khi chạy). Các file shared/* mà nhóm này
+// dùng phải truy cập lazy lúc gọi, vì bundle này nạp trước.
+// LƯU Ý: dom-positioning/dom-controls/dom/dom-drag là fragment của MỘT IIFE nối tiếp — giữ nguyên thứ tự.
+const SUBS_FILES = [
     'content/youtube-subtitles/constants.js',
     'content/youtube-subtitles/dom-positioning.js',
     'content/youtube-subtitles/dom-controls.js',
@@ -167,7 +177,6 @@ const ISOLATED_FILES = [
     'content/youtube-subtitles/dom-drag.js',
     'content/youtube-subtitles/caption-source.js',
     'content/youtube-subtitles/timedtext-source.js',
-    'shared/lang-detect.js',
     'content/youtube-subtitles/translator.js',
     'content/youtube-subtitles/prefetch.js',
     'content/youtube-subtitles/tts-speaker.js',
@@ -176,8 +185,7 @@ const ISOLATED_FILES = [
     'content/youtube-subtitles/video-sync.js',
     'content/youtube-subtitles/page-events.js',
     'content/youtube-subtitles/controller.js',
-    'content/youtube-subtitles/index.js',
-    'content/bootstrap.js'
+    'content/youtube-subtitles/index.js'
 ];
 
 const MAIN_FILES = [
@@ -370,6 +378,7 @@ async function build() {
         const swImportCount = validateSwImports();
         console.log(`\x1b[36m✔ Service worker imports validated (${swImportCount} files).\x1b[0m`);
         await buildBundle(ISOLATED_FILES, 'content-bundle.js');
+        await buildBundle(SUBS_FILES, 'youtube-subtitles-bundle.js');
         await buildBundle(MAIN_FILES, 'page-api-bundle.js');
         buildCssBundle(CSS_FILES, 'content-bundle.css');
         console.log('\x1b[32m✔ All bundles built successfully.\x1b[0m');

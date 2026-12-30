@@ -1,22 +1,49 @@
 (() => {
     const ext = globalThis.GestureExtension;
     const youtubeSubtitles = (ext.youtubeSubtitles = ext.youtubeSubtitles || {});
-    const floating = ext.shared.floatingCore;
+    // Bundle phụ đề nạp trước bundle chính trong manifest nên shared/* chưa sẵn sàng lúc load:
+    // mọi truy cập floatingCore phải trì hoãn tới lúc dùng thật.
+    const floating = {
+        get icons() {
+            return ext.shared.floatingCore.icons;
+        },
+        createPositionStorage: (...args) => ext.shared.floatingCore.createPositionStorage(...args),
+        createActionButton: (...args) => ext.shared.floatingCore.createActionButton(...args),
+        clampFixedPosition: (...args) => ext.shared.floatingCore.clampFixedPosition(...args),
+        bindDragBehavior: (...args) => ext.shared.floatingCore.bindDragBehavior(...args),
+        stopFloatingEvent: (...args) => ext.shared.floatingCore.stopFloatingEvent(...args),
+        ensureSharedActionButtonStyles: (...args) => ext.shared.floatingCore.ensureSharedActionButtonStyles(...args)
+    };
     const { SELECTORS } = youtubeSubtitles;
-    const ICONS = floating.icons;
+    const ICONS = {
+        get translate() {
+            return floating.icons.translate;
+        },
+        get translateActive() {
+            return floating.icons.translateActive;
+        }
+    };
 
     const getToggleButton = () => document.querySelector(SELECTORS.translateButton);
     const getDefaultTogglePosition = () => ({
         left: Math.max(12, window.innerWidth - 66),
         top: Math.max(12, window.innerHeight - 158)
     });
-    const togglePosStorage = floating.createPositionStorage('gesture_youtube_subtitles_toggle_pos_v1', getDefaultTogglePosition());
+    const createLazyPositionStorage = (storageKey, getDefaultPosition) => {
+        let realStorage = null;
+        const ensureStorage = () => (realStorage ??= floating.createPositionStorage(storageKey, getDefaultPosition()));
+        return {
+            load: () => ensureStorage().load(),
+            save: (left, top) => ensureStorage().save(left, top)
+        };
+    };
+    const togglePosStorage = createLazyPositionStorage('gesture_youtube_subtitles_toggle_pos_v1', getDefaultTogglePosition);
     // Nút đọc phụ đề nổi riêng (đọc được bật/tắt độc lập với hiện chữ dịch): mặc định nằm ngay trên nút dịch.
     const getDefaultTtsTogglePosition = () => ({
         left: Math.max(12, window.innerWidth - 66),
         top: Math.max(12, window.innerHeight - 214)
     });
-    const ttsPosStorage = floating.createPositionStorage('gesture_youtube_subtitles_tts_pos_v1', getDefaultTtsTogglePosition());
+    const ttsPosStorage = createLazyPositionStorage('gesture_youtube_subtitles_tts_pos_v1', getDefaultTtsTogglePosition);
     const getFloatingTtsButton = () => document.querySelector(SELECTORS.ttsButton);
 
     // Khi xem fullscreen, chỉ cây con của phần tử fullscreen được vẽ: khung phụ đề phải nằm trong đó,

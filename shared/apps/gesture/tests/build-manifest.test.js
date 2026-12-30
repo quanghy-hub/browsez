@@ -20,6 +20,20 @@ module.exports = async ({ runTest, assert }) => {
         assert.ok(stat.size > 300000, `Bundle size ${stat.size} bytes is too small`);
     });
 
+    runTest('buildBundle: file dist/youtube-subtitles-bundle.js phải tồn tại và > 20KB, manifest nạp nó trước content-bundle', () => {
+        const bundlePath = path.resolve(__dirname, '..', 'dist/youtube-subtitles-bundle.js');
+        assert.equal(fs.existsSync(bundlePath), true, 'dist/youtube-subtitles-bundle.js does not exist');
+        const stat = fs.statSync(bundlePath);
+        assert.ok(stat.size > 20000, `Subs bundle size ${stat.size} bytes is too small`);
+        const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'manifest.json'), 'utf8'));
+        const jsEntries = (manifest.content_scripts || []).flatMap((entry) => entry.js || []);
+        const subsIndex = jsEntries.indexOf('dist/youtube-subtitles-bundle.js');
+        const mainIndex = jsEntries.indexOf('dist/content-bundle.js');
+        assert.ok(subsIndex !== -1 && mainIndex !== -1 && subsIndex < mainIndex, 'youtube-subtitles-bundle.js must load before content-bundle.js (bootstrap scans features)');
+        const subsEntry = manifest.content_scripts[subsIndex === 0 ? 0 : manifest.content_scripts.findIndex((e) => (e.js || []).includes('dist/youtube-subtitles-bundle.js'))];
+        assert.deepEqual(subsEntry.matches, ['*://*.youtube.com/*']);
+    });
+
     runTest('buildBundle: file dist/page-api-bundle.js phải tồn tại và > 5KB', () => {
         const bundlePath = path.resolve(__dirname, '..', 'dist/page-api-bundle.js');
         assert.equal(fs.existsSync(bundlePath), true, 'dist/page-api-bundle.js does not exist');

@@ -1,7 +1,8 @@
 (() => {
     const ext = globalThis.GestureExtension;
     const youtubeSubtitles = (ext.youtubeSubtitles = ext.youtubeSubtitles || {});
-    const { queryAllDeep } = ext.shared.domUtils;
+    // Trì hoãn truy cập shared/* tới lúc dùng: bundle phụ đề nạp trước bundle chính.
+    const queryAllDeep = (selector) => ext.shared.domUtils.queryAllDeep(selector);
     const { EARLY_VISIBLE_CAPTION_WORDS, MIN_VISIBLE_CAPTION_WORDS, MAX_VISIBLE_CAPTION_WORDS } = youtubeSubtitles;
     const CAPTION_SELECTOR = '.caption-window, .ytp-caption-window-container, .captions-text';
     // Truy vấn sâu (đi qua shadow root) tốn vài ms trên DOM YouTube; phụ đề nằm trong light DOM nên

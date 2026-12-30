@@ -38,6 +38,17 @@
   "content_scripts": [
     {
       "matches": [
+        "*://*.youtube.com/*"
+      ],
+      "all_frames": true,
+      "match_about_blank": true,
+      "js": [
+        "dist/youtube-subtitles-bundle.js"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
         "<all_urls>"
       ],
       "all_frames": true,

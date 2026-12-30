@@ -1,15 +1,18 @@
 (() => {
     const ext = globalThis.GestureExtension;
     const youtubeSubtitles = (ext.youtubeSubtitles = ext.youtubeSubtitles || {});
-    const { createMemoryCache, translateDetailed } = ext.shared.translateCore;
-    const { isMostlyVietnamese } = ext.shared.langDetect;
+    // Trì hoãn truy cập shared/* tới lúc dùng: bundle phụ đề nạp trước bundle chính.
+    const createMemoryCache = (...args) => ext.shared.translateCore.createMemoryCache(...args);
+    const translateDetailed = (...args) => ext.shared.translateCore.translateDetailed(...args);
+    const isMostlyVietnamese = (text) => ext.shared.langDetect.isMostlyVietnamese(text);
 
     // Cache lớn để chứa bản dịch prefetch của cả đoạn phía trước (phụ đề thủ
     // công của video dài có thể tới hàng trăm cue trong cửa sổ lookahead).
     // Cache + pending gắn với MỘT ngôn ngữ đích: đổi ngôn ngữ thì tạo mới cả
     // hai (request đang bay của ngôn ngữ cũ ghi vào cache cũ, không lẫn sang).
     const createCache = () => createMemoryCache({ maxSize: 5000 });
-    let cache = createCache();
+    let cache = null;
+    const ensureCache = () => (cache ??= createCache());
     // Gom request trùng đang bay: prefetch và render live có thể yêu cầu cùng
     // một chuỗi trong cùng nhịp — chỉ gửi MỘT request lên provider.
     let pending = new Map();
@@ -91,12 +94,12 @@
         },
         hasCached(text) {
             const { cacheKey } = keyFor(text);
-            return !!cacheKey && !!cache.get(cacheKey)?.result;
+            return !!cacheKey && !!ensureCache().get(cacheKey)?.result;
         },
         // Bản dịch đã có (thường do prefetch) để hiện ngay cùng câu gốc, không chờ request.
         getCached(text) {
             const { cacheKey } = keyFor(text);
-            return (cacheKey && cache.get(cacheKey)?.result) || '';
+            return (cacheKey && ensureCache().get(cacheKey)?.result) || '';
         },
         translateCaption(text, settings, options) {
             const rawKey = String(text || '').trim();
@@ -107,20 +110,20 @@
             if (settings?.targetLang != null) setTargetLanguage(settings.targetLang);
             const targetLanguage = settings?.targetLang;
             const { key, sourceLanguage, cacheKey } = keyFor(rawKey, targetLanguage);
-            const cached = cache.get(cacheKey);
+            const cached = ensureCache().get(cacheKey);
             if (cached?.result) {
                 return Promise.resolve({ text: cached.result, error: '' });
             }
             // Phụ đề đã bằng ngôn ngữ đích (video lồng tiếng Việt, đích tiếng Việt): không dịch, nhớ là "giống gốc"
             // để khung phụ đề chỉ hiện một dòng và prefetch không xếp lại câu này.
             if (sourceLanguage && sourceLanguage === baseLang(targetLanguage)) {
-                cache.set(cacheKey, { result: key });
+                ensureCache().set(cacheKey, { result: key });
                 return Promise.resolve({ text: key, error: '' });
             }
             const signal = options?.signal || settings?.signal;
             let promise = pending.get(cacheKey);
             if (!promise) {
-                const requestCache = cache;
+                const requestCache = ensureCache();
                 const requestPending = pending;
                 const requestGeneration = generation;
                 const requestTargetLang = targetLanguage;
