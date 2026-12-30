@@ -170,6 +170,9 @@ const ISOLATED_FILES = [
 // dùng phải truy cập lazy lúc gọi, vì bundle này nạp trước.
 // LƯU Ý: dom-positioning/dom-controls/dom/dom-drag là fragment của MỘT IIFE nối tiếp — giữ nguyên thứ tự.
 const SUBS_FILES = [
+    // Bundle này chạy TRƯỚC content-bundle.js nên phải tự tạo GestureExtension
+    // (namespace.js idempotent bằng các phép ||{} nên chạy lại ở bundle chính vô hại).
+    'shared/namespace.js',
     'content/youtube-subtitles/constants.js',
     'content/youtube-subtitles/dom-positioning.js',
     'content/youtube-subtitles/dom-controls.js',
