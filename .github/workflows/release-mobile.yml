@@ -128,6 +128,19 @@ jobs:
             dist-mobile/release.json
           retention-days: 90
 
+      # Tạo lại release mobile-latest mỗi lần chạy: GitHub xếp nhãn Latest và thứ tự danh
+      # sách theo ngày tạo release, nên chỉ cập nhật asset tại chỗ khiến bản rolling cũ
+      # (từ 09/2026) mãi đứng dưới các bản versioned dù asset đã mới.
+      - name: Recreate rolling release
+        if: steps.release_info.outputs.tag == 'mobile-latest'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release_info.outputs.tag }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
+          fi
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:
@@ -146,3 +159,20 @@ jobs:
             dist-mobile/SHA256SUMS.txt
             dist-mobile/release.json
           body_path: dist-mobile/RELEASE_NOTES.md
+
+      # Chốt nhãn Latest của GitHub: bản rolling mobile-latest luôn là Latest ở đầu trang
+      # Releases; bản gắn tag versioned không tranh Latest (bỏ qua khi chạy prerelease).
+      - name: Set Latest flag on GitHub release
+        if: github.event.inputs.prerelease != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release_info.outputs.tag }}
+        run: |
+          if [ "$TAG" = "mobile-latest" ]; then
+            LATEST=true
+          else
+            LATEST=false
+          fi
+          RELEASE_ID=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.id')
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" -f make_latest="$LATEST" >/dev/null
+          echo "$TAG make_latest=$LATEST"
