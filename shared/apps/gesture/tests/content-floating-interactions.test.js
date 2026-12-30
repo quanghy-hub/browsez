@@ -119,10 +119,19 @@ module.exports = async ({ runTest, assert }) => {
         verticalSwipe(floated.sandbox);
         assert.deepEqual(floated.switched, [1], 'floated iframe keeps vertical switching (primitive detail)');
 
-        // touchstart never cancels, so it can be passive; move/end must stay blocking for seek/switch.
+        // touchstart never cancels, so it can be passive; move/end attach lazily (non-passive) only during an active swipe.
         assert.equal(embedded.sandbox.document.listeners.touchstart[0].passive, true);
+        assert.equal((embedded.sandbox.document.listeners.touchmove || []).length, 0, 'touchmove must detach after touchend');
+        embedded.sandbox.document.emit('touchstart', {
+            touches: [{ clientX: 200, clientY: 600 }],
+            cancelable: true,
+            preventDefault() {},
+            stopPropagation() {}
+        });
         assert.equal(embedded.sandbox.document.listeners.touchmove[0].passive, false);
         assert.equal(embedded.sandbox.document.listeners.touchend[0].passive, false);
+        embedded.sandbox.document.emit('touchend', { touches: [], cancelable: true, preventDefault() {}, stopPropagation() {} });
+        assert.equal((embedded.sandbox.document.listeners.touchmove || []).length, 0, 'touchmove must detach again after touchend');
     });
 
     await runTest('videoFloating touch seek: audio đang tạm dừng không chiếm vuốt ngang, audio đang phát thì vẫn tua', () => {

@@ -50,6 +50,7 @@
             point.clientY <= rect.bottom;
 
         const resetSwipe = () => {
+            detachMoveEnd();
             swipe.active = false;
             swipe.cancelled = false;
             swipe.video = null;
@@ -60,6 +61,26 @@
             swipe.allowVerticalSwitch = false;
             swipe.pendingSwitchDir = 0;
             swipe.horizontalSeek = false;
+        };
+
+        const START_OPTIONS = { capture: true, passive: true };
+        const MOVE_END_OPTIONS = { capture: true, passive: false };
+        let moveEndAttached = false;
+
+        // touchmove/touchend must be non-passive to cancel scrolling during a seek, so they attach
+        // lazily only while a swipe is active instead of sitting on every page permanently.
+        const attachMoveEnd = () => {
+            if (moveEndAttached) return;
+            moveEndAttached = true;
+            document.addEventListener('touchmove', onTouchMove, MOVE_END_OPTIONS);
+            document.addEventListener('touchend', onTouchEnd, MOVE_END_OPTIONS);
+        };
+
+        const detachMoveEnd = () => {
+            if (!moveEndAttached) return;
+            moveEndAttached = false;
+            document.removeEventListener('touchmove', onTouchMove, MOVE_END_OPTIONS);
+            document.removeEventListener('touchend', onTouchEnd, MOVE_END_OPTIONS);
         };
 
         const onTouchStart = (event) => {
@@ -129,6 +150,7 @@
                             lastUpdate: performance.now(),
                             allowVerticalSwitch: canSwitchVertically(startedInsideFloatingBox)
                         });
+                        attachMoveEnd();
                         return;
                     }
                 }
@@ -160,6 +182,7 @@
                     lastUpdate: performance.now(),
                     allowVerticalSwitch: canSwitchVertically(startedInsideFloatingBox)
                 });
+                attachMoveEnd();
             } catch {
                 resetSwipe();
             }
@@ -278,20 +301,13 @@
             resetSwipe();
         };
 
-        const START_OPTIONS = { capture: true, passive: true };
-        const MOVE_END_OPTIONS = { capture: true, passive: false };
-
         const install = () => {
             document.addEventListener('touchstart', onTouchStart, START_OPTIONS);
-            document.addEventListener('touchmove', onTouchMove, MOVE_END_OPTIONS);
-            document.addEventListener('touchend', onTouchEnd, MOVE_END_OPTIONS);
             document.addEventListener('touchcancel', onTouchCancel, START_OPTIONS);
 
             return () => {
                 resetSwipe();
                 document.removeEventListener('touchstart', onTouchStart, START_OPTIONS);
-                document.removeEventListener('touchmove', onTouchMove, MOVE_END_OPTIONS);
-                document.removeEventListener('touchend', onTouchEnd, MOVE_END_OPTIONS);
                 document.removeEventListener('touchcancel', onTouchCancel, START_OPTIONS);
             };
         };
