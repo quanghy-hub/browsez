@@ -27,6 +27,7 @@
                 lastTime: 0,
                 velocity: 0,
                 velocityTime: 0,
+                velocityDelta: 0,
                 targetScrollTop: 0,
                 renderRAF: null,
                 renderTime: 0
@@ -113,14 +114,21 @@
             return false;
         };
 
-        const { stopMomentum, stopEdgeRender, requestEdgeRender, startMomentum, destroy: destroyScrollManager } =
-            scroll.createScrollManager(state);
+        const {
+            stopMomentum,
+            stopEdgeRender,
+            requestEdgeRender,
+            startMomentum,
+            clampTargetScrollTop,
+            destroy: destroyScrollManager
+        } = scroll.createScrollManager(state);
         const { clearTapStart } = stateManagers.createTapManager(state);
         const { cancelLongPress } = stateManagers.createLongPressManager(state);
         const resetEdgeGesture = () => {
             state.edge.active = false;
             state.edge.velocity = 0;
             state.edge.velocityTime = 0;
+            state.edge.velocityDelta = 0;
             state.edge.lock = null;
             stopEdgeRender();
             stopMomentum();
@@ -186,13 +194,16 @@
                     state.edge.active = true;
                     state.edge.element = edgeElement;
                     state.edge.identifier = touchPoint.identifier;
-                    state.edge.strength = edgeStrength;
+                    // Sàn độ mạnh 0.35: chạm ở rìa ngoài vùng edge vẫn cuộn ở tốc độ tối thiểu
+                    // thay vì gần như đứng yên vì độ mạnh tuyến tính về 0 ở biên vùng.
+                    state.edge.strength = Math.max(edgeStrength, 0.35);
                     state.edge.start = { x: touchPoint.clientX, y: touchPoint.clientY };
                     state.edge.lock = null;
                     state.edge.lastY = touchPoint.clientY;
                     state.edge.lastTime = Date.now();
                     state.edge.velocity = 0;
                     state.edge.velocityTime = 0;
+                    state.edge.velocityDelta = 0;
                     state.edge.targetScrollTop = edgeElement.scrollTop;
                 }
 
@@ -295,11 +306,13 @@
 
             const touchPoint = edgeTouch;
             // Khóa hướng khi đã đi đủ 8px: vuốt ngang thì nhả cho OS (back gesture), vuốt dọc thì giữ đến hết cử chỉ.
+            let justLockedY = false;
             if (!edge.lock) {
                 const moveX = Math.abs(touchPoint.clientX - edge.start.x);
                 const moveY = Math.abs(touchPoint.clientY - edge.start.y);
                 if (moveX + moveY >= 8) {
                     edge.lock = moveX > moveY * 1.4 ? 'x' : 'y';
+                    justLockedY = edge.lock === 'y';
                 }
             }
             if (edge.lock === 'x') {
@@ -315,21 +328,37 @@
                 return;
             }
 
+            if (justLockedY && edge.element) {
+                // Trước khi khóa hướng, trình duyệt đã tự cuộn native vài px đầu; neo lại đích
+                // theo scrollTop hiện tại, nếu không bước đầu lại giật ngược về mốc touchstart.
+                edge.targetScrollTop = edge.element.scrollTop;
+            }
             const deltaY = edge.lastY - touchPoint.clientY;
             const now = Date.now();
-            const deltaTime = Math.max(1, now - edge.lastTime);
 
             const speedMultiplier = (configSnapshot || refreshConfigSnapshot()).speedMultiplier;
             // Độ mạnh lấy lúc touchstart: ngón tay trôi khỏi mép giữa chừng vẫn cuộn tiếp.
             const scrollDelta = deltaY * edge.strength * speedMultiplier;
+            // Kẹp theo max đã cache của scroll-manager (chỉ đọc lại khi vượt đáy đã cache);
+            // clampScrollTop cũ đọc scrollHeight/clientHeight ở mọi touchmove, gây layout thrash.
             edge.targetScrollTop =
-                typeof scroll.clampScrollTop === 'function' && edge.element
-                    ? scroll.clampScrollTop(edge.targetScrollTop + scrollDelta, edge.element)
+                typeof clampTargetScrollTop === 'function' && edge.element
+                    ? clampTargetScrollTop(edge.targetScrollTop + scrollDelta, edge.element)
                     : edge.targetScrollTop + scrollDelta;
             requestEdgeRender();
 
-            edge.velocity = (scrollDelta * 1000) / deltaTime;
-            edge.velocityTime = now;
+            // Vận tốc momentum đo trên cửa sổ ≥8ms rồi làm mượt EWMA: mẫu tức thời theo từng
+            // event dùng khoảng cách thời gian 1ms của Date.now(), cho spike giả hàng nghìn px/s.
+            edge.velocityDelta = (edge.velocityDelta || 0) + scrollDelta;
+            if (!edge.velocityTime) {
+                edge.velocityTime = now;
+                edge.velocityDelta = 0;
+            } else if (now - edge.velocityTime >= 8) {
+                const instantVelocity = (edge.velocityDelta * 1000) / (now - edge.velocityTime);
+                edge.velocity = edge.velocity ? edge.velocity * 0.65 + instantVelocity * 0.35 : instantVelocity;
+                edge.velocityTime = now;
+                edge.velocityDelta = 0;
+            }
             edge.lastY = touchPoint.clientY;
             edge.lastTime = now;
 
@@ -384,6 +413,7 @@
                 }
                 state.edge.velocity = 0;
                 state.edge.velocityTime = 0;
+                state.edge.velocityDelta = 0;
             }
 
             const start = state.tap.start;

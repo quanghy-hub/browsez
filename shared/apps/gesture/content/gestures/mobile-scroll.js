@@ -67,6 +67,12 @@
         };
         const getMaxScrollTop = (element) => (element === cachedMaxElement ? cachedMaxScrollTop : refreshMaxScrollTop(element));
         const clampCachedScrollTop = (value, element) => Math.max(0, Math.min(value, getMaxScrollTop(element)));
+        // Kẹp đích cuộn bằng max đã cache cho đường nóng touchmove: chỉ đọc lại
+        // scrollHeight/clientHeight khi đích vượt đáy đã cache (trang vô hạn dài thêm).
+        const clampTargetScrollTop = (value, element) => {
+            if (value > getMaxScrollTop(element)) refreshMaxScrollTop(element);
+            return clampCachedScrollTop(value, element);
+        };
         const invalidateMaxScrollTop = () => {
             cachedMaxElement = null;
             cachedMaxScrollTop = 0;
@@ -78,7 +84,8 @@
         const requestEdgeRender = () => {
             if (state.edge.renderRAF) return;
             const reducedMotion = isReducedMotion();
-            refreshMaxScrollTop(getEdgeElement());
+            // Không refresh max ở đầu chuỗi render: getMaxScrollTop đã cache theo phần tử
+            // và chỉ đọc lại khi đích vượt max (xử lý trong step/clampTargetScrollTop).
 
             const step = (time) => {
                 const element = getEdgeElement();
@@ -104,12 +111,13 @@
                     return;
                 }
 
-                const deltaTime = state.edge.renderTime ? Math.min(Math.max(time - state.edge.renderTime, 8), 32) : 16;
+                const deltaTime = state.edge.renderTime ? Math.min(Math.max(time - state.edge.renderTime, 1), 50) : 16;
                 state.edge.renderTime = time;
-                const follow = state.edge.active ? 0.95 : 0.35;
-                const maxStep = Math.max(12, deltaTime * 2.8);
-                const next =
-                    current + Math.sign(delta) * Math.min(Math.abs(delta) * follow, Math.abs(delta), maxStep + Math.abs(delta) * 0.25);
+                // Lerp độc lập tốc độ khung hình: mỗi cửa sổ 16ms giữ lại 5% quãng còn thiếu
+                // khi ngón đang chạm (60% sau khi nhấc tay). Không cap bước: cap cũ theo
+                // deltaTime khiến vuốt nhanh bị tụt lại phía sau ngón rồi đuổi dài sau khi nhấc.
+                const retention = Math.pow(state.edge.active ? 0.05 : 0.6, deltaTime / 16);
+                const next = current + delta * (1 - retention);
                 element.scrollTop = next;
                 state.edge.renderRAF = requestAnimationFrame(step);
             };
@@ -141,6 +149,9 @@
             }
             stopEdgeRender();
             refreshMaxScrollTop(element);
+            // Momentum đi từ vị trí hiện tại: chạm đích render còn dang dở trước để quãng
+            // target-current không bị mất và điểm dừng không lệch khỏi chỗ ngón đã vuốt tới.
+            element.scrollTop = clampCachedScrollTop(state.edge.targetScrollTop, element);
             const decayPerFrame = 0.94;
             const minVelocity = 8;
 
@@ -183,6 +194,7 @@
             stopEdgeRender,
             startMomentum,
             stopMomentum,
+            clampTargetScrollTop,
             destroy
         };
     };
