@@ -85,7 +85,7 @@ export function getFaviconUrl(url, source = getDefaultFaviconSource()) {
   if (!supportsChromeFavicon()) return getSiteFaviconUrl(url);
   try {
     const parsed = new URL(url);
-    return `chrome-extension://${chrome.runtime.id}/_favicon/?pageUrl=${encodeURIComponent(parsed.href)}&size=1024`;
+    return `chrome-extension://${chrome.runtime.id}/_favicon/?pageUrl=${encodeURIComponent(parsed.href)}&size=192`;
   } catch {
     return '';
   }

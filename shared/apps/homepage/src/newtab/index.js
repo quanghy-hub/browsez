@@ -119,12 +119,18 @@ import { createUndoBar } from './undo-bar.js';
   }
 
   // A quarter screen of scroll room at the end, so the last row can rise a
-  // quarter of the screen. Measured without the class first: only a page that
-  // really overflows gets the extra padding, a short page never gets a bar.
+  // quarter of the screen. Measured without toggling the class off and on
+  // (that remove/read/add cycle forced a reflow on every toolbar show/hide):
+  // the class adds exactly 25vh of trailing padding, so subtract it from the
+  // measured height when present and only flip the class on a real change.
   function syncScrollEndSpace() {
-    document.body.classList.remove('has-scroll-overflow');
-    const overflows = document.documentElement.scrollHeight > window.innerHeight + 1;
-    document.body.classList.toggle('has-scroll-overflow', overflows);
+    const hasOverflowClass = document.body.classList.contains('has-scroll-overflow');
+    const trailingPadding = hasOverflowClass ? window.innerHeight * 0.25 : 0;
+    const contentHeight = document.documentElement.scrollHeight - trailingPadding;
+    const overflows = contentHeight > window.innerHeight + 1;
+    if (overflows !== hasOverflowClass) {
+      document.body.classList.toggle('has-scroll-overflow', overflows);
+    }
   }
 
   let scrollSyncRafId = 0;
@@ -549,47 +555,49 @@ import { createUndoBar } from './undo-bar.js';
   });
   setEditMode(false);
   const dataPromise = store.loadData();
-  Promise.allSettled([
-    dataPromise,
-    // Favicon entries are looked up per link, so links load first.
-    dataPromise.then(() => store.loadFaviconCache()),
+  // First paint waits only for the links themselves: the favicon cache and the
+  // saved sync settings load in parallel and must not hold back render() or
+  // the app-loading removal behind seven storage reads. A data failure still
+  // blocks the first render via showStartupError.
+  const syncLoadsPromise = Promise.allSettled([
     syncController.loadSavedRevision(),
     syncController.loadSavedReady(),
     syncController.loadSavedPending(),
     syncController.loadSavedCredentials(),
     syncController.loadSavedStatuses()
-  ])
-    .then(
-      ([dataResult, faviconResult, savedRevisionResult, ...syncResults]) => {
-        // Only a data failure blocks the first render; a favicon cache or
-        // sync-settings failure must not blank out links that did load.
-        if (dataResult.status === 'rejected') {
-          showStartupError(dataResult.reason);
-          return;
-        }
-        [faviconResult, savedRevisionResult, ...syncResults]
-          .filter((result) => result.status === 'rejected')
-          .forEach((result) => console.error('Homepage startup step failed', result.reason));
-        if (savedRevisionResult.status === 'fulfilled') {
-          store.syncRevision = savedRevisionResult.value;
-        }
-        render();
-        syncController.bootstrapCloud({ force: true, startup: true }).catch((err) => {
-          console.error('Homepage sync bootstrap failed', err);
-          if (dom.syncStatus) {
-            dom.syncStatus.textContent =
-              'Sync unavailable. Your links are saved on this device.';
-            dom.syncStatus.className = 'sync-status err';
-          }
-        });
-        syncController.startAutoRestore();
-        queueIdleTask(() => store.collectFaviconGarbage(), 5000);
-      }
-    )
+  ]);
+  dataPromise
+    .then(() => {
+      render();
+    })
     .catch(showStartupError)
     .finally(() => {
       requestAnimationFrame(() => {
         document.body.classList.remove('app-loading');
       });
     });
+  // Favicon entries are looked up per link, so links load first.
+  dataPromise
+    .then(() => store.loadFaviconCache())
+    .catch((err) => console.error('Homepage favicon cache load failed', err));
+  syncLoadsPromise
+    .then(([savedRevisionResult, ...syncResults]) => {
+      syncResults
+        .filter((result) => result.status === 'rejected')
+        .forEach((result) => console.error('Homepage startup step failed', result.reason));
+      if (savedRevisionResult.status === 'fulfilled') {
+        store.syncRevision = savedRevisionResult.value;
+      }
+      syncController.bootstrapCloud({ force: true, startup: true }).catch((err) => {
+        console.error('Homepage sync bootstrap failed', err);
+        if (dom.syncStatus) {
+          dom.syncStatus.textContent =
+            'Sync unavailable. Your links are saved on this device.';
+          dom.syncStatus.className = 'sync-status err';
+        }
+      });
+      syncController.startAutoRestore();
+      queueIdleTask(() => store.collectFaviconGarbage(), 5000);
+    })
+    .catch((err) => console.error('Homepage sync startup failed', err));
 })();

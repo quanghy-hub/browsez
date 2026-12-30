@@ -179,7 +179,7 @@ test('loadFaviconPreview resolves Chrome source directly without messaging', asy
 
   assert.equal(
     result,
-    'chrome-extension://extension-id/_favicon/?pageUrl=https%3A%2F%2Fexample.com%2F&size=1024'
+    'chrome-extension://extension-id/_favicon/?pageUrl=https%3A%2F%2Fexample.com%2F&size=192'
   );
 });
 

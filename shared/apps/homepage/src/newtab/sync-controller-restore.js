@@ -110,7 +110,7 @@ export function createRestoreOps(ctx) {
         setSyncStatus('✗ Restore cancelled: sync settings/profile changed.', 'err');
         return;
       }
-      if (saveData({ skipAutoSync: true }) === false) {
+      if (isStorageReadFailed()) {
         setSyncStatus(
           '✗ Restore blocked: local storage read failed — reload the tab before restoring.',
           'err'

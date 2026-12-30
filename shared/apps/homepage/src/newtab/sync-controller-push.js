@@ -162,9 +162,9 @@ export function createPushOps(ctx) {
       return null;
     }
     if (dropStalePending()) return null;
-    // Probe via saveData: the store returns false when its initial read
-    // failed, even where getState() does not surface that flag.
-    if (saveData({ skipAutoSync: true }) === false) {
+    // storageReadFailed is surfaced via getState(); check the flag directly
+    // instead of probing with a saveData write.
+    if (isStorageReadFailed()) {
       if (showStatus) {
         setSyncStatus(
           '✗ Push blocked: local storage read failed — reload the tab before syncing.',
@@ -318,11 +318,9 @@ export function createPushOps(ctx) {
   // Loops (bounded) so edits made during an in-flight push are flushed too.
   async function flushPendingPush() {
     if (state.isBackupRestoring) return false;
-    // Consult the live probe (getState now surfaces storageReadFailed, and
-    // saveData is the synchronous false-when-blocked check) so a blocked
-    // flush reports didPush=false instead of counting a null push.
+    // getState surfaces storageReadFailed, so a blocked flush reports
+    // didPush=false instead of counting a null push.
     if (isStorageReadFailed()) return false;
-    if (saveData({ skipAutoSync: true }) === false) return false;
     let didPush = false;
     for (let pass = 0; pass < MAX_FLUSH_PASSES; pass++) {
       if (state.activePushPromise) {

@@ -32,6 +32,7 @@ export function bindDragDrop({
   }
 
   function teardown() {
+    detachTouchMoveEnd();
     for (const { target, type, handler, options } of registrations.splice(0)) {
       try {
         target.removeEventListener(type, handler, options);
@@ -243,6 +244,36 @@ export function bindDragDrop({
     return true;
   }
 
+  // touchmove/touchend with passive:false block the compositor's scroll
+  // handling, so attach them only while an edit-mode touch drag is in
+  // flight (after a valid touchstart) and detach on end/cancel/teardown.
+  let touchMoveEndAttached = false;
+  let touchMoveEndRegistrations = [];
+
+  function attachTouchMoveEnd() {
+    if (touchMoveEndAttached) return;
+    touchMoveEndAttached = true;
+    const options = { passive: false };
+    touchMoveEndRegistrations = [
+      { type: 'touchmove', handler: onTouchMove },
+      { type: 'touchend', handler: onTouchEnd }
+    ];
+    for (const { type, handler } of touchMoveEndRegistrations) on(document, type, handler, options);
+  }
+
+  function detachTouchMoveEnd() {
+    if (!touchMoveEndAttached) return;
+    touchMoveEndAttached = false;
+    for (const { type, handler } of touchMoveEndRegistrations) {
+      document.removeEventListener(type, handler, { passive: false });
+      const index = registrations.findIndex(
+        (reg) => reg.target === document && reg.type === type && reg.handler === handler
+      );
+      if (index >= 0) registrations.splice(index, 1);
+    }
+    touchMoveEndRegistrations = [];
+  }
+
   function onTouchStart(e) {
     if (!isEditMode() || e.touches.length !== 1) return;
     if (closest(e.target, '.link-edit-badge')) return;
@@ -259,6 +290,7 @@ export function bindDragDrop({
       lastX: touch.clientX,
       lastY: touch.clientY
     };
+    attachTouchMoveEnd();
   }
 
   function onTouchMove(e) {
@@ -267,6 +299,7 @@ export function bindDragDrop({
       touchDrag.el.classList.remove(touchDrag.startClass);
       clearDragOver();
       touchDrag = null;
+      detachTouchMoveEnd();
       return;
     }
 
@@ -288,7 +321,10 @@ export function bindDragDrop({
   }
 
   function onTouchEnd(e) {
-    if (!touchDrag) return;
+    if (!touchDrag) {
+      detachTouchMoveEnd();
+      return;
+    }
 
     const dropTouch = e.changedTouches?.[0] || {
       clientX: touchDrag.lastX,
@@ -305,13 +341,18 @@ export function bindDragDrop({
     touchDrag.el.classList.remove(touchDrag.startClass);
     clearDragOver();
     touchDrag = null;
+    detachTouchMoveEnd();
   }
 
   function onTouchCancel() {
-    if (!touchDrag) return;
+    if (!touchDrag) {
+      detachTouchMoveEnd();
+      return;
+    }
     touchDrag.el.classList.remove(touchDrag.startClass);
     clearDragOver();
     touchDrag = null;
+    detachTouchMoveEnd();
   }
 
   function onDragStart(e) {
@@ -520,8 +561,7 @@ export function bindDragDrop({
   }
 
   on(document, 'touchstart', onTouchStart, { passive: true });
-  on(document, 'touchmove', onTouchMove, { passive: false });
-  on(document, 'touchend', onTouchEnd, { passive: false });
+  // touchmove/touchend (passive:false) attach dynamically in onTouchStart.
   on(document, 'touchcancel', onTouchCancel, { passive: true });
   on(document, 'dragstart', onDragStart);
   on(document, 'dragend', onDragEnd);

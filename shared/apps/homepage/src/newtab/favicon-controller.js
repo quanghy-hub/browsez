@@ -32,6 +32,27 @@ export function createFaviconController({
   const pendingByKey = new Map();
   let attachCount = 0;
 
+  // Bound parallel favicon fetches: a fresh tab can attach dozens of tiles at
+  // once, and unbounded per-tile fetches saturated the network/CPU on mobile.
+  const MAX_CONCURRENT_FAVICON_FETCHES = 4;
+  let activeFaviconFetches = 0;
+  const faviconFetchWaiters = [];
+  function acquireFaviconFetchSlot() {
+    if (activeFaviconFetches < MAX_CONCURRENT_FAVICON_FETCHES) {
+      activeFaviconFetches += 1;
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => faviconFetchWaiters.push(resolve));
+  }
+  function releaseFaviconFetchSlot() {
+    const next = faviconFetchWaiters.shift();
+    if (next) {
+      next();
+    } else if (activeFaviconFetches > 0) {
+      activeFaviconFetches -= 1;
+    }
+  }
+
   function getCacheEntry(url) {
     const key = getFaviconCacheKey(url);
     return key ? getFaviconCache()[key] : null;
@@ -347,11 +368,14 @@ export function createFaviconController({
     // its (stale) result over the fresher forced refresh when it lands.
     const isCurrent = () => pendingByKey.get(pendingKey) === pendingRecord;
 
-    const pending = (
+    const runFetch = () =>
       faviconSource === FAVICON_SOURCES.google
         ? resolveWithFallback(linkSnapshot.url, urls, { force })
-        : fetchFaviconDataUrl(urls, { force })
-    )
+        : fetchFaviconDataUrl(urls, { force });
+    const fetchPromise = acquireFaviconFetchSlot().then(runFetch);
+    fetchPromise.then(releaseFaviconFetchSlot, releaseFaviconFetchSlot);
+
+    const pending = fetchPromise
       .then(({ dataUrl, sourceUrl, edgeVersion }) => {
         if (!isCurrent()) return;
         const nextVersion = Number.isFinite(edgeVersion) && edgeVersion > 0 ? edgeVersion : 0;
@@ -469,9 +493,16 @@ export function createFaviconController({
     if (img.dataset && key) img.dataset.faviconKey = key;
 
     if (faviconSource === FAVICON_SOURCES.chrome && supportsChromeFavicon()) {
-      img.src = getFaviconUrl(linkSnapshot.url, FAVICON_SOURCES.chrome);
-      // Keep direct Chrome source render immediate without touching cache on
-      // attach, but upgrade visibly blurry (< 48px) non-curated legacy icons once loaded.
+      // Reuse a previously upgraded (persisted) icon instead of re-fetching
+      // the blurry `_favicon/` image and re-upgrading on every new tab.
+      const cached = key ? getCacheEntry(linkSnapshot.url) : null;
+      const cachedUpgraded =
+        cached?.dataUrl?.startsWith?.('data:') && !isChromeFaviconUrl(cached.sourceUrl)
+          ? cached.dataUrl
+          : '';
+      img.src = cachedUpgraded || getFaviconUrl(linkSnapshot.url, FAVICON_SOURCES.chrome);
+      // Keep direct Chrome source render immediate, but upgrade visibly
+      // blurry (< 48px) non-curated legacy icons once loaded.
       img.onload = () => {
         if (img.dataset?.chromeUpgradeTried) return;
         if (!img.naturalWidth || !img.naturalHeight) return;
@@ -483,7 +514,7 @@ export function createFaviconController({
           linkSnapshot,
           key,
           minSize,
-          { persist: false }
+          { persist: true }
         );
       };
       iconWrap.appendChild(img);

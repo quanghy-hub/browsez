@@ -267,7 +267,6 @@ export async function loadSavedSyncCredentials(dom) {
       }
     });
   };
-  const localDefaultWorkerUrl = await loadLocalDefaultWorkerUrl();
   const result = await readStorage([
     STORAGE_KEYS.syncWorkerUrl,
     STORAGE_KEYS.syncApiCode,
@@ -280,6 +279,10 @@ export async function loadSavedSyncCredentials(dom) {
   // only a missing key may fall back to the local default (never resurrect it).
   const hasSavedUrl = Object.prototype.hasOwnProperty.call(result, STORAGE_KEYS.syncWorkerUrl);
   const savedUrl = result[STORAGE_KEYS.syncWorkerUrl];
+  // Only probe the optional local config when no URL was ever saved: release
+  // builds ship no worker-config.local.js, so probing unconditionally failed
+  // (and logged) on every new tab.
+  const localDefaultWorkerUrl = hasSavedUrl ? '' : await loadLocalDefaultWorkerUrl();
   const effectiveUrl = hasSavedUrl ? savedUrl || '' : localDefaultWorkerUrl;
   const appliedWorkerUrl = untouched(dom.syncWorkerUrlInput, initialWorkerUrl);
   if (dom.syncWorkerUrlInput && appliedWorkerUrl) {

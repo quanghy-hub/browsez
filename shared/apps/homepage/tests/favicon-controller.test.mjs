@@ -238,16 +238,16 @@ test('does not refetch a small icon on every render', async (t) => {
   assert.equal(fetchCount, 1);
 });
 
-test('handles Chrome source directly without fetching or caching', (t) => {
+test('handles Chrome source directly without fetching when no upgraded icon is cached', (t) => {
   restoreGlobalsAfter(t, ['chrome']);
   globalThis.chrome = { runtime: { id: 'extension-id' } };
   let idleTaskScheduled = false;
   const controller = createFaviconController({
-    getFaviconCache: () => {
-      throw new Error('Chrome source must not check cache');
-    },
+    // Cache may be consulted for a previously upgraded icon, but attach must
+    // not write to it (persisting happens only after a blurry-icon upgrade).
+    getFaviconCache: () => ({}),
     persistFaviconCache: () => {
-      throw new Error('Chrome source must not persist cache');
+      throw new Error('Chrome source attach must not persist cache');
     },
     queueIdleTask: () => {
       idleTaskScheduled = true;
@@ -274,7 +274,7 @@ test('handles Chrome source directly without fetching or caching', (t) => {
 
   assert.equal(
     img.src,
-    'chrome-extension://extension-id/_favicon/?pageUrl=https%3A%2F%2Fexample.com%2F&size=1024'
+    'chrome-extension://extension-id/_favicon/?pageUrl=https%3A%2F%2Fexample.com%2F&size=192'
   );
   assert.equal(appendedImg, img);
   assert.equal(idleTaskScheduled, false);
@@ -314,7 +314,7 @@ test('falls back to Chromium _favicon when Google S2 responds without an icon', 
 
   assert.equal(
     img.src,
-    'chrome-extension://extension-id/_favicon/?pageUrl=https%3A%2F%2Fexample.com%2F&size=1024'
+    'chrome-extension://extension-id/_favicon/?pageUrl=https%3A%2F%2Fexample.com%2F&size=192'
   );
   assert.equal(img.dataset.chromeFallbackTried, '1');
   assert.equal(cache['https://example.com'].chromeFallback, true);
@@ -334,7 +334,7 @@ test('falls back to Chromium _favicon when Google S2 responds without an icon', 
   });
   assert.equal(
     img2.src,
-    'chrome-extension://extension-id/_favicon/?pageUrl=https%3A%2F%2Fexample.com%2F&size=1024'
+    'chrome-extension://extension-id/_favicon/?pageUrl=https%3A%2F%2Fexample.com%2F&size=192'
   );
   // A low-resolution local `_favicon/` icon must not loop back into Google S2.
   img2.naturalWidth = 16;
@@ -371,7 +371,7 @@ test('falls back to Chromium _favicon once when direct Google S2 image fails to 
   img.onerror();
   assert.equal(
     img.src,
-    'chrome-extension://extension-id/_favicon/?pageUrl=https%3A%2F%2Fexample.com%2F&size=1024'
+    'chrome-extension://extension-id/_favicon/?pageUrl=https%3A%2F%2Fexample.com%2F&size=192'
   );
   assert.equal(cache['https://example.com'], undefined);
 
@@ -419,7 +419,7 @@ test('falls back to Chromium _favicon temporarily on a 16x16 Google S2 placehold
   assert.deepEqual(fetched, ['https://icon.horse/icon/example.com?fallback=404']);
   assert.equal(
     img.src,
-    'chrome-extension://extension-id/_favicon/?pageUrl=https%3A%2F%2Fexample.com%2F&size=1024'
+    'chrome-extension://extension-id/_favicon/?pageUrl=https%3A%2F%2Fexample.com%2F&size=192'
   );
   assert.equal(cache['https://example.com'].chromeFallback, true);
   assert.equal(cache['https://example.com'].ttl, FAVICON_RETRY_TTL);

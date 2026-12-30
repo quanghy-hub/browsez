@@ -124,10 +124,10 @@ export function createPullOps(ctx) {
         return false;
       }
 
-      // Probe before the destructive apply: saveData returns false when
-      // the initial storage read failed, so a blocked save must not apply
-      // remote state in memory nor claim syncReady/pull-time success.
-      if (saveData({ skipAutoSync: true }) === false) return false;
+      // Guard before the destructive apply: when the initial storage read
+      // failed, remote state must not apply in memory nor claim
+      // syncReady/pull-time success. Checked via the flag, not a probe save.
+      if (isStorageReadFailed()) return false;
 
       applyRemoteState(remote);
 
@@ -175,10 +175,9 @@ export function createPullOps(ctx) {
       if (state.activeBootstrapPromise) return joinBootstrap();
     }
 
-    // Probe via saveData: false means the initial storage read failed, so
-    // neither the pre-pull flush nor applying remote state may proceed
-    // with placeholder state.
-    if (saveData({ skipAutoSync: true }) === false) return false;
+    // When the initial storage read failed, neither the pre-pull flush nor
+    // applying remote state may proceed with placeholder state.
+    if (isStorageReadFailed()) return false;
     const startCap = captureEpoch();
     state.activeBootstrapEpoch = startCap;
     let run;
@@ -208,7 +207,7 @@ export function createPullOps(ctx) {
 
         let saveBlocked = false;
         if (remoteRevision > 0 && remoteRevision > localRevision) {
-          if (saveData({ skipAutoSync: true }) === false) return false;
+          if (isStorageReadFailed()) return false;
           applyRemoteState(remote);
           saveBlocked = saveData({ skipAutoSync: true }) === false;
           if (saveBlocked) {
@@ -222,8 +221,8 @@ export function createPullOps(ctx) {
             `✓ B restored · ${revisionText(remoteRevision)} · ${formatSyncStamp()}`,
             'ok'
           );
-        } else if (saveData({ skipAutoSync: true }) === false) {
-          // Even with nothing to apply, do not claim syncReady on a blocked save.
+        } else if (isStorageReadFailed()) {
+          // Even with nothing to apply, do not claim syncReady when storage is blocked.
           return false;
         }
         // When the cloud is at or behind the local revision, keep the local one:
