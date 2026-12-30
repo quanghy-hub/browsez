@@ -1,6 +1,6 @@
 {
   "name": "reel-extension",
-  "version": "1.3.4",
+  "version": "1.3.5",
   "description": "Download any video from YouTube, TikTok, Facebook directly via yt-dlp on macOS.",
   "private": true,
   "type": "module",

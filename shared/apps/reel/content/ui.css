@@ -10,8 +10,6 @@
 .tenzaa-action-btn {
   align-items: center;
   appearance: none;
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
   border: none;
   border-radius: 50%;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.34);
