@@ -62,9 +62,15 @@ async function getAudioVolumeState() {
   if (!normalized) {
     return unsupportedAudioState();
   }
-  await ensureAudioContentScript(tab.id);
-
   const state = await readAudioVolumeState(tab.id, normalized.host);
+  if (state.effectiveVolume === AUDIO_DEFAULT_VOLUME && !state.hasTabOverride) {
+    // Normal volume needs no audio content script (and its permanent
+    // MutationObserver) just to open the popup — only a leftover boosted
+    // capture in this tab has to be released. Mirrors syncTabAudioState.
+    await applyAudioCapture(state).catch(() => {});
+    return { ...state, supported: true, captureActive: false, error: "" };
+  }
+  await ensureAudioContentScript(tab.id);
   return activateAudioVolumeState(state);
 }
 

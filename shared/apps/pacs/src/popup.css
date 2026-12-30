@@ -79,8 +79,6 @@ h2 {
   border-radius: var(--radius-md);
   margin-bottom: var(--space-4);
   padding: var(--space-5);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
 }
 
 #settingsView {
