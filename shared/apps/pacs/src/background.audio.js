@@ -1,3 +1,34 @@
+// chrome.storage.session is absent on some Android forks; fall back to an
+// in-memory store so get/set/remove keep working for this realm's lifetime
+// instead of throwing.
+function browsezSessionArea() {
+  try {
+    return globalThis.chrome?.storage?.session || null;
+  } catch {
+    return null;
+  }
+}
+function browsezSessionFallbackStore() {
+  return (globalThis.__browsezSessionFallback ??= {});
+}
+async function browsezSessionGet(key) {
+  const area = browsezSessionArea();
+  if (area) return area.get(key);
+  const store = browsezSessionFallbackStore();
+  return Object.prototype.hasOwnProperty.call(store, key) ? { [key]: store[key] } : {};
+}
+async function browsezSessionSet(items) {
+  const area = browsezSessionArea();
+  if (area) return area.set(items);
+  Object.assign(browsezSessionFallbackStore(), items);
+}
+async function browsezSessionRemove(keys) {
+  const area = browsezSessionArea();
+  if (area) return area.remove(keys);
+  const store = browsezSessionFallbackStore();
+  (Array.isArray(keys) ? keys : [keys]).forEach((key) => delete store[key]);
+}
+
 const AUDIO_OFFSCREEN_PATH = "src/shared/pacs-core/audio.offscreen.html";
 const AUDIO_CONTENT_SCRIPT_PATH = "src/shared/pacs-core/content.audio.js";
 
@@ -75,7 +106,7 @@ async function setTabVolume(volume) {
   } else {
     overrides[tab.id] = normalizedVolume;
   }
-  await chrome.storage.session.set({ [AUDIO_TAB_OVERRIDES_KEY]: overrides });
+  await browsezSessionSet({ [AUDIO_TAB_OVERRIDES_KEY]: overrides });
   const state = await readAudioVolumeState(tab.id, host);
   return activateAudioVolumeState(state);
 }
@@ -238,7 +269,7 @@ async function removeAudioTab(tabId) {
   const overrides = await getTabVolumeOverrides();
   if (Object.prototype.hasOwnProperty.call(overrides, tabId)) {
     delete overrides[tabId];
-    await chrome.storage.session.set({ [AUDIO_TAB_OVERRIDES_KEY]: overrides });
+    await browsezSessionSet({ [AUDIO_TAB_OVERRIDES_KEY]: overrides });
   }
   if (await hasAudioOffscreenDocument()) {
     await sendAudioOffscreen("audio.stop", { tabId });
