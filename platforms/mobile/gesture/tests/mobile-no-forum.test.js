@@ -48,4 +48,23 @@ module.exports = async ({ runTest, assert }) => {
       );
     },
   );
+
+  await runTest(
+    "mobile build: không có module chỉ-desktop trong bundle content",
+    () => {
+      const bundle = read("dist/content-bundle.js");
+      for (const rel of [
+        "content/gestures/desktop.js",
+        "content/gestures/desktop-pager.js",
+        "content/video-screenshot/screen-recorder.js",
+        "content/video-floating/interactions/wheel-keyboard-seek.js",
+      ]) {
+        assert.ok(!bundle.includes(rel), `${rel} không được vào bundle mobile`);
+        assert.ok(
+          fs.existsSync(path.join(ROOT, rel)),
+          `source ${rel} vẫn còn để test dùng chung nạp được`,
+        );
+      }
+    },
+  );
 };

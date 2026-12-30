@@ -1,3 +1,9 @@
 {
-  "excludePrefixes": ["content/forum/"]
+  "excludePrefixes": [
+    "content/forum/",
+    "content/gestures/desktop.js",
+    "content/gestures/desktop-pager.js",
+    "content/video-screenshot/screen-recorder.js",
+    "content/video-floating/interactions/wheel-keyboard-seek.js"
+  ]
 }

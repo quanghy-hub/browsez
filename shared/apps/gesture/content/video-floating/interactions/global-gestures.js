@@ -12,8 +12,7 @@
     videoFloating.interactions.removeSeekNoticeUI = videoFloating.interactions.destroySeekNoticeUI;
 
     videoFloating.interactions.installTouchSwipeSeek = videoFloating.interactions.createTouchSwipeSeek(targetFinder, noticeUI).install;
-    videoFloating.interactions.installWheelKeyboardSeek = videoFloating.interactions.createWheelKeyboardSeek(
-        targetFinder,
-        noticeUI
-    ).install;
+    // Build mobile loại wheel-keyboard-seek.js khỏi bundle: vắng factory thì installer no-op.
+    videoFloating.interactions.installWheelKeyboardSeek =
+        videoFloating.interactions.createWheelKeyboardSeek?.(targetFinder, noticeUI).install ?? (() => () => {});
 })();

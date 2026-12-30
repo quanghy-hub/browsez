@@ -34,7 +34,14 @@
 
         const captureVideo = videoScreenshot.createCaptureVideo(ctx);
         const captureRegion = videoScreenshot.createCaptureRegion(ctx);
-        const screenRecorder = videoScreenshot.createScreenRecorder(ctx, captureRegion);
+        // Build mobile loại screen-recorder.js khỏi bundle: vắng factory thì stub no-op.
+        const screenRecorder = videoScreenshot.createScreenRecorder?.(ctx, captureRegion) ?? {
+            isRecording: () => false,
+            canUseScreenRecorder: () => false,
+            toggleScreenRecording() {},
+            stopScreenRecording() {},
+            forceStopScreenRecording() {}
+        };
         const trigger = videoScreenshot.createTrigger(ctx, captureVideo);
         const interactions = videoScreenshot.createInteractions(ctx, captureVideo, captureRegion, screenRecorder);
 

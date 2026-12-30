@@ -8,7 +8,8 @@
         },
 
         init(context) {
-            return ext.gestures.createDesktopController(context);
+            // Build mobile loại desktop.js khỏi bundle: factory vắng thì trả controller rỗng.
+            return ext.gestures.createDesktopController?.(context) ?? { destroy() {} };
         }
     };
 
