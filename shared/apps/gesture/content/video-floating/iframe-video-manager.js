@@ -26,11 +26,9 @@
         const onTrackedStateChange = () => onStateChange();
 
         const unbindActiveIframeState = () => {
-            if (trackedStateVideo) {
-                IFRAME_STATE_EVENTS.forEach((eventName) => trackedStateVideo.removeEventListener(eventName, onTrackedStateChange));
-                trackedStateVideo = null;
-            }
-            activeIframeVideo = null;
+            if (!trackedStateVideo) return;
+            IFRAME_STATE_EVENTS.forEach((eventName) => trackedStateVideo.removeEventListener(eventName, onTrackedStateChange));
+            trackedStateVideo = null;
         };
 
         const bindActiveIframeState = (video) => {

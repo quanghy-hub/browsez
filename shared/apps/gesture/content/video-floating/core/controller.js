@@ -74,8 +74,11 @@
 
         const seekController = videoFloating.createSeekController(ctx, {
             $: videoFloating.core.utils.$,
+            getCoord: videoFloating.core.utils.getCoord,
+            getRect: videoFloating.core.utils.getRect,
             clamp: videoFloating.core.utils.clamp,
             formatTime: videoFloating.core.utils.formatTime,
+            touch: ext?.shared?.touchCore,
             postToFloatedIframe
         });
 
@@ -87,8 +90,7 @@
             postToFloatedIframe,
             renderSeekPreview: (ratio) => seekController.renderSeekPreview(ratio),
             restore: () => floatingSession.restore(),
-            applyTransform: () => floatingSession.applyTransform(),
-            applyBoxLayout: layoutManager.applyBoxLayout
+            applyTransform: () => floatingSession.applyTransform()
         });
 
         const gesturesHandler = videoFloating.interactions.createGesturesHandler(
@@ -103,12 +105,8 @@
         const iconHandler = videoFloating.interactions.createIconHandler(ctx, menu, shell);
 
         ctx.cleanup.push(
-            videoFloating.core.config.bindStorageListener(({ layoutOnly } = {}) => {
-                if (!videoFloating.core.config.isFeatureEnabled()) {
-                    floatingSession.restore();
-                    return;
-                }
-                if (layoutOnly) return;
+            videoFloating.core.config.bindStorageListener(() => {
+                if (!videoFloating.core.config.isFeatureEnabled()) floatingSession.restore();
                 floatingSession.updateVideoDetectionUI();
             })
         );
@@ -120,29 +118,26 @@
         // Routing-key pinning: the first valid key accepted from a given source Window is pinned
         // for that Window (WeakMap keyed by the source window). A later differing key from the
         // same Window (e.g. page JS inside the iframe forging `fvp-iframe-videos`) is ignored
-        // silently — key and count — so it cannot hijack routing or spam the extension error log.
-        // Because iframe.contentWindow is a WindowProxy whose identity persists across reloads,
-        // the pin is cleared on the frame's `load` event (see onFrameLoad) and the fresh agent is
-        // asked to re-announce its key.
+        // entirely — key and count — so it cannot hijack routing. A legitimate re-key after an
+        // iframe reload presents a new Window object and is therefore accepted.
         const frameKeysBySource = new WeakMap();
         const isWeakMapKey = (value) => !!value && (typeof value === 'object' || typeof value === 'function');
-        const isIframeElement = (node) =>
-            !!node &&
-            (typeof HTMLIFrameElement === 'function'
-                ? node instanceof HTMLIFrameElement
-                : String(node.tagName || '').toUpperCase() === 'IFRAME');
         const onWindowMessage = (event) => {
             if (event.data?.type !== 'fvp-iframe-videos' || event.source === window) return;
             const matched = videoFloating.core.utils.findFrameElement(event.source);
             if (!matched) return;
-            const expectedOrigin = videoFloating.core.utils.getOriginOf(matched.src || matched.getAttribute?.('src'));
-            if (expectedOrigin && event.origin && event.origin !== expectedOrigin) return;
             const { key } = event.data;
-            if (key === channel.key) return;
-            if (isWeakMapKey(event.source)) {
+            if (videoFloating.isFrameKey(key) && isWeakMapKey(event.source)) {
                 const pinnedKey = frameKeysBySource.get(event.source);
-                if (pinnedKey && key !== pinnedKey) return;
-                if (!pinnedKey && videoFloating.isFrameKey(key)) frameKeysBySource.set(event.source, key);
+                if (pinnedKey && pinnedKey !== key) {
+                    try {
+                        console?.warn?.('[browsez] ignoring fvp-iframe-videos with a differing key from an already-keyed frame window');
+                    } catch {
+                        // Warning is best-effort.
+                    }
+                    return;
+                }
+                if (!pinnedKey) frameKeysBySource.set(event.source, key);
             }
             if (videoFloating.isFrameKey(key)) {
                 ctx.iframeFrameKeys.set(matched, key);
@@ -157,22 +152,6 @@
         };
         window.addEventListener('message', onWindowMessage);
         ctx.cleanup.push(() => window.removeEventListener('message', onWindowMessage));
-
-        const onFrameLoad = (event) => {
-            if (event?.isTrusted === false) return;
-            const target = event?.target;
-            if (!target || target === window || !isIframeElement(target) || !target.contentWindow) return;
-            const frame = videoFloating.core.utils.findFrameElement(target.contentWindow);
-            if (!frame || frame !== target) return;
-            frameKeysBySource.delete(target.contentWindow);
-            ctx.iframeFrameKeys.delete(frame);
-            ctx.iframeVideoMap.delete(frame);
-            floatingSession.onFloatedFrameReloaded?.(frame);
-            detection.schedule();
-            floatingSession.requestFrameKey?.(frame);
-        };
-        window.addEventListener('load', onFrameLoad, true);
-        ctx.cleanup.push(() => window.removeEventListener('load', onFrameLoad, true));
 
         // State and quality levels from the floated player's agent (or the nested frame playing for it).
         ctx.cleanup.push(
@@ -206,14 +185,8 @@
         // The floating UI (#fvp-container, icon, menu) is only created once the page actually has media,
         // so ordinary pages carry no extension DOM (the manifest still injects the stylesheet everywhere).
         let domReady = false;
-        let destroyed = false;
         function initDom() {
-            if (destroyed || !document.body) return;
-            if (domReady) {
-                // Already bound; only re-attach shell nodes the host page removed (see shell.js).
-                shell.ensureInitialized(menu.menuVideoIcon);
-                return;
-            }
+            if (domReady || !document.body) return;
             domReady = true;
             shell.ensureInitialized(menu.menuVideoIcon);
             gesturesHandler.setupWrapperGestures();
@@ -222,7 +195,6 @@
             uiControls.bindButtons();
             ctx.cleanup.push(uiControls.bindKeyboardAndResize());
             ctx.cleanup.push(seekController.bind());
-            ctx.cleanup.push(() => dragResizeHandler.destroy?.());
 
             // Wire up resize/drag handles in DOM
             const dragHandle = videoFloating.core.utils.$('fvp-left-drag');
@@ -242,36 +214,19 @@
             }
         }
 
-        const startLoad = videoFloating.core.config.loadCfgAsync();
-        Promise.resolve(startLoad)
-            .catch(() => {})
-            .then(() => {
-                if (destroyed) return;
-                if (videoFloating.core.config.isFeatureEnabled()) floatingSession.updateVideoDetectionUI();
-            });
+        videoFloating.core.config.loadCfgAsync();
+        floatingSession.updateVideoDetectionUI();
 
         ctx.cleanup.push(() => detection.destroy());
 
         return {
-            onConfigChange(nextConfig) {
-                if (destroyed) return;
-                if (nextConfig) videoFloating.core.config.applyConfig?.(nextConfig);
-                if (!videoFloating.core.config.isFeatureEnabled()) {
-                    floatingSession.restore();
-                    return;
-                }
+            onConfigChange() {
+                if (!videoFloating.core.config.isFeatureEnabled()) floatingSession.restore();
                 floatingSession.updateVideoDetectionUI();
             },
             destroy() {
-                if (destroyed) return;
-                destroyed = true;
-                try {
-                    floatingSession.restore();
-                } catch {
-                    // Best-effort restore so teardown always completes.
-                }
+                floatingSession.restore();
                 clearTimeout(ctx.state.idleTimer);
-                ctx.state.idleTimer = null;
                 ctx.cleanup.splice(0).forEach((fn) => {
                     try {
                         fn();
@@ -279,17 +234,9 @@
                         /* ignore */
                     }
                 });
-                ctx.iframeVideoMap.clear();
                 ctx.iconRef?.destroy();
                 ctx.menuRef?.destroy();
                 ctx.box?.remove();
-                ctx.iconRef = null;
-                ctx.menuRef = null;
-                ctx.box = null;
-                ctx.origPar = null;
-                ctx.ph = null;
-                ctx.iframeOrigPar = null;
-                ctx.iframePh = null;
             }
         };
     };

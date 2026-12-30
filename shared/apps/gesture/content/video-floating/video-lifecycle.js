@@ -48,52 +48,25 @@
             video.classList?.toggle('fvp-rotated-side', sideways);
         };
 
-        let lastProgressText = '';
-        let lastBufferWidth = '';
-
         const renderProgress = () => {
             const video = ctx.curVid;
-            if (!video || !Number.isFinite(video.duration) || video.duration <= 0) {
-                const seek = $('fvp-seek');
-                if (seek && !ctx.state.isSeeking) seek.value = 0;
-                const buffer = $('fvp-buffer');
-                if (buffer && lastBufferWidth !== '0%') {
-                    lastBufferWidth = '0%';
-                    buffer.style.width = '0%';
-                }
-                return;
-            }
+            if (!video?.duration) return;
             if (!ctx.state.isSeeking) {
                 const seek = $('fvp-seek');
-                const nextSeek = Math.max(0, Math.min(10000, (video.currentTime / video.duration) * 10000));
-                if (seek) seek.value = nextSeek;
+                if (seek) seek.value = (video.currentTime / video.duration) * 10000;
                 const td = $('fvp-time-display');
-                const nextText = `${formatTime(video.currentTime)}/${formatTime(video.duration)}`;
-                if (td && nextText !== lastProgressText) {
-                    lastProgressText = nextText;
-                    td.textContent = nextText;
-                }
+                if (td) td.textContent = `${formatTime(video.currentTime)}/${formatTime(video.duration)}`;
             }
             if (video.buffered?.length) {
                 const buffer = $('fvp-buffer');
-                const pct = Math.max(0, Math.min(100, (video.buffered.end(video.buffered.length - 1) / video.duration) * 100));
-                const nextWidth = `${pct.toFixed(1)}%`;
-                if (buffer && nextWidth !== lastBufferWidth) {
-                    lastBufferWidth = nextWidth;
-                    buffer.style.width = nextWidth;
-                }
+                if (buffer) buffer.style.width = `${(video.buffered.end(video.buffered.length - 1) / video.duration) * 100}%`;
             }
         };
 
-        let progressWatchdog = 0;
         const stopProgressLoop = () => {
             if (ctx.state.rafId) {
                 cancelAnimationFrame(ctx.state.rafId);
                 ctx.state.rafId = null;
-            }
-            if (progressWatchdog) {
-                clearTimeout(progressWatchdog);
-                progressWatchdog = 0;
             }
         };
 
@@ -112,9 +85,6 @@
                 }
                 renderProgress();
                 if (!ctx.curVid.paused) ctx.state.rafId = requestAnimationFrame(tick);
-                // Paused media draws nothing per frame, but the page can still detach it: keep a
-                // slow watchdog alive so the !isConnected check above reruns and the zombie box goes.
-                else progressWatchdog = setTimeout(tick, 1000);
             };
             ctx.state.rafId = requestAnimationFrame(tick);
         };
@@ -166,22 +136,12 @@
             };
         };
 
-        const syncTransformButtons = () => {
-            const fit = $('fvp-fit');
-            if (fit) fit.textContent = videoFloating.FIT_ICONS?.[ctx.fitIdx] || '⤢';
-            const zoom = $('fvp-zoom');
-            if (zoom) zoom.textContent = videoFloating.ZOOM_ICONS?.[ctx.zoomIdx] || '+';
-            const rotate = $('fvp-rotate');
-            if (rotate) rotate.style.transform = `rotate(${ctx.rotationAngle || 0}deg)`;
-        };
-
         const activateCurrentVideo = (video, onEnded) => {
             if (!video) return;
             ctx.curVid = video;
             ctx.zoomIdx = 0;
             ctx.rotationAngle = 0;
             applyTransform();
-            syncTransformButtons();
             updateVolUI();
             updateSpeedUI?.();
             videoCollection.updateVideoOrderUI(video);
@@ -245,17 +205,12 @@
                 restoreVideoPresentation(ctx.curVid);
                 ctx.curVid = null;
             }
-            ctx.origPar = null;
-            ctx.ph = null;
-            lastProgressText = '';
-            lastBufferWidth = '';
 
             clearWrapper($('fvp-wrapper'));
             if (ctx.box) ctx.box.style.display = 'none';
             ctx.videoSequence = [];
             ctx.zoomIdx = 0;
             ctx.rotationAngle = 0;
-            syncTransformButtons();
             updateLeftPanelLayout?.();
             videoCollection.updateVideoOrderUI(null);
             updatePlaybackOverlayUI?.();
@@ -271,7 +226,7 @@
             if (ctx.curVid && ctx.curVid !== video) {
                 restoreFunc?.();
             }
-            if (ctx.curVid === video || !video?.isConnected || !video.parentNode) return;
+            if (ctx.curVid === video || !video?.isConnected) return;
 
             deps.ensureInitialized();
             const wrapper = $('fvp-wrapper');

@@ -590,101 +590,59 @@
 
     // Floating video: relay a message between the content scripts of one tab's frames (see
     // content/video-floating/frame-channel.js). Frames are addressed by random routing keys; the
-    // frame each key belongs to is learned from its own sends; an unknown key is dropped (no
-    // tab-wide broadcast, which would leak the payload to unrelated third-party frames).
+    // frame each key belongs to is learned from its own sends, and an unknown key is broadcast to the
+    // tab (every frame drops what is not addressed to it), so a restarted worker keeps working.
     const FVP_FRAME_KEY_PATTERN = /^[0-9a-f]{32}$/;
-    const FVP_MAX_KEYS_PER_TAB = 64;
+    const FVP_MAX_ENTRIES = 500;
     const FVP_MAX_KEYS_PER_FRAME = 16;
-    const FVP_MAX_TABS = 200;
-    const FVP_MAX_PAYLOAD_BYTES = 16 * 1024;
-    // tabId -> Map<key, frameId> so one tab cannot evict another tab's ownership entries.
-    const fvpFrameIdsByTab = new Map();
+    const fvpFrameIds = new Map();
 
-    if (globalThis.chrome?.tabs?.onRemoved?.addListener) {
-        globalThis.chrome.tabs.onRemoved.addListener((tabId) => {
-            fvpFrameIdsByTab.delete(tabId);
-        });
-    }
-
-    const evictOldestForFrame = (tabMap, frameId) => {
+    const evictOldestForFrame = (tabPrefix, frameId) => {
         let count = 0;
         let oldestKey = '';
-        for (const [key, ownerFrameId] of tabMap) {
-            if (ownerFrameId === frameId) {
+        for (const [key, ownerFrameId] of fvpFrameIds) {
+            if (ownerFrameId === frameId && key.startsWith(tabPrefix)) {
                 if (!oldestKey) oldestKey = key;
                 count += 1;
             }
         }
         if (count >= FVP_MAX_KEYS_PER_FRAME && oldestKey) {
-            tabMap.delete(oldestKey);
+            fvpFrameIds.delete(oldestKey);
             return true;
         }
         return false;
     };
 
-    const isPlainObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
-
     const handleFvpRelay = (payload, sender) => {
         const tabId = sender.tab?.id;
-        if (!isPlainObject(payload)) {
-            return { ok: false, error: 'Invalid relay message' };
-        }
-        const { to, from, data } = payload;
+        const { to, from, data } = payload || {};
         if (
             typeof tabId !== 'number' ||
-            typeof to !== 'string' ||
-            typeof from !== 'string' ||
             !FVP_FRAME_KEY_PATTERN.test(to) ||
             !FVP_FRAME_KEY_PATTERN.test(from) ||
-            !isPlainObject(data)
+            !data ||
+            typeof data !== 'object'
         ) {
             return { ok: false, error: 'Invalid relay message' };
         }
-        let encodedSize;
-        try {
-            encodedSize = JSON.stringify(data).length;
-        } catch {
-            return { ok: false, error: 'Invalid relay message' };
-        }
-        if (encodedSize > FVP_MAX_PAYLOAD_BYTES) {
-            return { ok: false, error: 'Relay payload too large' };
-        }
-        let tabMap = fvpFrameIdsByTab.get(tabId);
-        if (!tabMap) {
-            if (fvpFrameIdsByTab.size >= FVP_MAX_TABS) {
-                fvpFrameIdsByTab.delete(fvpFrameIdsByTab.keys().next().value);
-            }
-            tabMap = new Map();
-            fvpFrameIdsByTab.set(tabId, tabMap);
-        }
         if (typeof sender.frameId === 'number') {
-            const existingFrameId = tabMap.get(from);
+            const tabPrefix = `${tabId}:`;
+            const fromKey = `${tabPrefix}${from}`;
+            const existingFrameId = fvpFrameIds.get(fromKey);
             if (existingFrameId !== undefined && existingFrameId !== sender.frameId) {
                 return { ok: false, error: 'Frame key already owned by another frame' };
             }
-            // Eviction is scoped to this frame's own keys within this tab's map only:
-            // never evict another frame's entry to make room. If the tab map is full
-            // and this frame has nothing of its own to evict (per-frame cap not hit),
-            // the new key simply stays unregistered this round (first-come claim kept)
-            // instead of evicting a victim such as the floated player's entry.
-            let shouldRegister = true;
             if (existingFrameId !== undefined) {
-                tabMap.delete(from);
-            } else if (!evictOldestForFrame(tabMap, sender.frameId) && tabMap.size >= FVP_MAX_KEYS_PER_TAB) {
-                shouldRegister = false;
+                fvpFrameIds.delete(fromKey);
+            } else if (!evictOldestForFrame(tabPrefix, sender.frameId) && fvpFrameIds.size >= FVP_MAX_ENTRIES) {
+                fvpFrameIds.delete(fvpFrameIds.keys().next().value);
             }
-            if (shouldRegister) tabMap.set(from, sender.frameId);
+            fvpFrameIds.set(fromKey, sender.frameId);
         }
-        const frameId = tabMap.get(to);
-        if (typeof frameId !== 'number') {
-            // Unknown routing key: drop instead of tab-wide broadcast, which would leak the
-            // payload to every frame in the tab (incl. third-party iframes). The message was
-            // validated and the sender's own key registered above, so this is handled-but-
-            // undeliverable: report ok (callers are fire-and-forget) without sending anything.
-            return { ok: true };
-        }
+        const frameId = fvpFrameIds.get(`${tabId}:${to}`);
         const message = { type: 'gesture-ext/fvp-relay-deliver', to, from, data };
-        const delivery = chrome.tabs.sendMessage(tabId, message, { frameId });
+        const delivery =
+            typeof frameId === 'number' ? chrome.tabs.sendMessage(tabId, message, { frameId }) : chrome.tabs.sendMessage(tabId, message);
         Promise.resolve(delivery).catch(() => {
             // The frame is gone or never had our content script.
         });

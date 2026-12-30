@@ -59,12 +59,6 @@
             postToFloatedIframe({ command: 'get-state' });
         };
 
-        const onFloatedFrameReloaded = (iframe) => {
-            if (ctx.floatedIframe !== iframe) return;
-            floatedFrameReloaded = true;
-            ctx.floatedIframeKey = '';
-        };
-
         const restoreFloatedIframe = ({ clearRefs = false } = {}) => {
             const iframe = ctx.floatedIframe;
             if (!iframe) return;
@@ -75,21 +69,14 @@
             iframe.classList?.remove('fvp-rotated-side');
             if (ctx.iframeOrigStyle === null) iframe.removeAttribute('style');
             else iframe.setAttribute('style', ctx.iframeOrigStyle);
-            // An iframe the page itself removed (detached, no parent) must not be resurrected into
-            // the page on the new route; drop it and its placeholder instead. One still parented to
-            // the wrapper (only the shell was detached) restores normally.
-            if (!iframe.isConnected && !iframe.parentNode) {
-                iframe.remove();
-                ctx.iframePh?.remove?.();
-                ctx.iframeFrameKeys.delete(iframe);
-            } else if (!restoreNode(iframe, ctx.iframeOrigPar, ctx.iframePh)) ctx.iframeFrameKeys.delete(iframe);
+            // Without moveBefore the frame reloads on the way back, so its agent (and key) is replaced.
+            if (!restoreNode(iframe, ctx.iframeOrigPar, ctx.iframePh)) ctx.iframeFrameKeys.delete(iframe);
             setPageGuardMode(false);
             ctx.floatedIframeKey = '';
             if (!clearRefs) return;
             ctx.floatedIframe = null;
             ctx.iframeOrigPar = null;
             ctx.iframePh = null;
-            ctx.iframeOrigStyle = null;
             resetIframePlaybackState();
         };
 
@@ -97,7 +84,7 @@
             if (!isFeatureEnabled() || !iframe?.parentNode) return;
             const shouldApplyLayout = !videoLifecycle.isFloatingShellOpen();
             if (ctx.floatedIframe) {
-                restoreFloatedIframe({ clearRefs: true });
+                restoreFloatedIframe();
             }
             if (ctx.curVid) {
                 restoreFunc?.(false, true); // Partial restore to clear curVid
@@ -121,11 +108,10 @@
             const kept = moveNode(wrapper, iframe);
             floatedFrameReloaded = !kept;
             if (!kept) ctx.iframeFrameKeys.delete(iframe);
-            const onLoad = (event) => {
-                if (event && event.isTrusted === false) return;
+            const onLoad = () => {
                 if (ctx.floatedIframe !== iframe) return;
                 // Any load after the float is a fresh document (reload, or the player navigated).
-                onFloatedFrameReloaded(iframe);
+                floatedFrameReloaded = true;
                 requestFrameKey(iframe);
             };
             iframe.addEventListener('load', onLoad);
@@ -133,9 +119,9 @@
                 iframe.removeEventListener('load', onLoad);
                 detachLoadListener = () => {};
             };
-            const knownKey = kept ? ctx.iframeFrameKeys.get(iframe) : '';
+            const knownKey = ctx.iframeFrameKeys.get(iframe);
             if (knownKey) adoptFrameKey(iframe, knownKey);
-            if (kept) requestFrameKey(iframe);
+            requestFrameKey(iframe);
             setPageGuardMode(true);
 
             videoLifecycle.showFloatingShell({
@@ -147,13 +133,10 @@
             updatePlaybackOverlayUI?.();
             ctx.iframeStatePollTimer = setInterval(() => {
                 if (!iframe.isConnected) {
-                    // Frame was removed from the document: stop polling and fully clear the shell.
-                    if (ctx.floatedIframe === iframe) {
-                        restoreFloatedIframe({ clearRefs: true });
-                        if (ctx.box) ctx.box.style.display = 'none';
-                        videoCollection.updateVideoOrderUI(null);
-                        updatePlaybackOverlayUI?.();
-                    } else clearInterval(ctx.iframeStatePollTimer);
+                    // Frame was removed from the document: stop polling a dead iframe and run the
+                    // existing restore cleanup (which clears this interval).
+                    if (ctx.floatedIframe === iframe) restoreFloatedIframe();
+                    else clearInterval(ctx.iframeStatePollTimer);
                     return;
                 }
                 if (!document.hidden) postToFloatedIframe({ command: 'get-state' });
@@ -164,9 +147,7 @@
             resetIframePlaybackState,
             restoreFloatedIframe,
             floatIframe,
-            adoptFrameKey,
-            requestFrameKey,
-            onFloatedFrameReloaded
+            adoptFrameKey
         };
     };
 })();

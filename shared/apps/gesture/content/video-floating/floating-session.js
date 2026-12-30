@@ -25,8 +25,6 @@
             updateVideoDetectionUI: videoCollection.updateVideoDetectionUI,
             applyTransform: videoLifecycle.applyTransform,
             adoptFrameKey: iframeLifecycle.adoptFrameKey,
-            requestFrameKey: iframeLifecycle.requestFrameKey,
-            onFloatedFrameReloaded: iframeLifecycle.onFloatedFrameReloaded,
             restore,
             switchVid,
             floatIframe,
