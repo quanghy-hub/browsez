@@ -68,6 +68,7 @@
     const keepGuardsOff = () => {
         if (guardKeepAliveTimer) return;
         guardKeepAliveTimer = setInterval(() => {
+            if (document.hidden) return;
             guardKeepAliveRuns += 1;
             const art = window.artInstance;
             if (!art) return;

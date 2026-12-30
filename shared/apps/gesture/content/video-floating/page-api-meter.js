@@ -94,6 +94,7 @@
 
     // Look, do not hook: the meter's own progress key is the whole signal.
     const noteMeter = () => {
+        if (meterStopped) return;
         if (resetMeterState() || meteredTab()) {
             markMeterStopped();
             suspendPlaybackGuards();
