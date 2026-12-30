@@ -1,12 +1,13 @@
 /**
  * Dịch offline bằng Bergamot WASM.
  *
- * - Engine WASM + models KHÔNG nằm trong repo: tải về lần đầu khi người dùng
- *   bật tính năng, lưu IndexedDB (permission unlimitedStorage).
+ * - Glue JS đóng gói sẵn trong extension (offscreen/bergamot-translator-worker.js);
+ *   WASM engine + models tải về lần đầu khi người dùng bật tính năng, lưu
+ *   IndexedDB (permission unlimitedStorage).
  * - Nguồn model chính thức của Firefox Translations (GCS công khai), engine từ
  *   release browsermt/bergamot-translator v0.4.5.
  * - Hỗ trợ cặp: en→vi (ưu tiên). Vi→en và cặp khác rơi về online.
- * - Mọi file tải về đều pin sha256. Engine (code thực thi) được kiểm hash mỗi
+ * - Mọi file tải về đều pin sha256. Engine WASM được kiểm hash mỗi
  *   lần SW khởi động trong isReady(); model/lex/vocab chỉ kiểm tồn tại ở đó và
  *   được kiểm sha256 một lần mỗi cặp mỗi vòng đời SW trong ensureModelLoaded()
  *   (verifyInstalledPins) trước khi nạp; sai thì xoá file của cặp đó để tải lại.
@@ -21,15 +22,9 @@
     const ENGINE_BASE = 'https://github.com/browsermt/bergamot-translator/releases/download/v0.4.5';
     const MODEL_BASE = 'https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data';
 
+    // Glue JS không tải nữa: bản đóng gói trong offscreen/ đã gồm header riêng
+    // nhưng thực thi tương đương bản release v0.4.5 (đã đối chiếu sha256 hai chiều).
     const TRANSLATE_ENGINE_FILES = [
-        {
-            key: 'engine.glue',
-            url: `${ENGINE_BASE}/bergamot-translator-worker.js`,
-            label: 'Glue JS',
-            gz: false,
-            isText: true,
-            sha256: 'c119d3af0995aae1747c904f8db8e49447144330e4c7bf0ace410a6a0e22edf0'
-        },
         {
             key: 'engine.wasm',
             url: `${ENGINE_BASE}/bergamot-translator-worker.wasm`,
@@ -39,8 +34,9 @@
         }
     ];
 
-    // File của engine TTS offline cũ (ORT ~9MB) — không còn dùng, dọn khỏi IndexedDB.
-    const LEGACY_KEYS = ['tts:ortwasm'];
+    // File không còn dùng — dọn khỏi IndexedDB: engine TTS offline cũ (ORT ~9MB)
+    // và glue JS từng tải về (nay đóng gói sẵn trong extension).
+    const LEGACY_KEYS = ['tts:ortwasm', 'engine.glue'];
 
     const PAIRS = {
         'en-vi': {
@@ -302,34 +298,31 @@
             return swRuntimePromise;
         }
         swRuntimePromise = (async () => {
-            if (typeof globalThis.WorkerGlobalScope !== 'function' || typeof importScripts !== 'function') {
-                throw new Error('Môi trường hiện tại không hỗ trợ chạy WASM trực tiếp (thiếu WorkerGlobalScope)');
+            if (typeof importScripts !== 'function') {
+                throw new Error('Môi trường hiện tại không hỗ trợ importScripts để nạp engine WASM');
             }
-            const [glueBuf, wasmBytes] = await Promise.all([idbGet('engine.glue'), idbGet('engine.wasm')]);
-            if (!glueBuf || !wasmBytes) {
-                throw new Error('Thiếu engine offline trong IndexedDB');
+            const wasmBytes = await idbGet('engine.wasm');
+            if (!wasmBytes) {
+                throw new Error('Thiếu engine WASM offline trong IndexedDB');
             }
-            const glueText = typeof glueBuf === 'string' ? glueBuf : new TextDecoder().decode(glueBuf);
-            const glueUrl = URL.createObjectURL(new Blob([glueText], { type: 'text/javascript' }));
-            try {
-                self.Module = { wasmBinary: wasmBytes, print() {}, printErr() {} };
-                await new Promise((resolve, reject) => {
-                    const timeout = setTimeout(() => reject(new Error('SW WASM init timeout')), 30000);
-                    self.Module.onRuntimeInitialized = () => {
-                        clearTimeout(timeout);
-                        resolve();
-                    };
-                    try {
-                        importScripts(glueUrl);
-                    } catch (error) {
-                        clearTimeout(timeout);
-                        reject(error);
-                    }
-                });
-                swService = new self.Module.BlockingService({ cacheSize: 64 });
-            } finally {
-                URL.revokeObjectURL(glueUrl);
-            }
+            // Glue đóng gói sẵn: importScripts thẳng từ extension URL thay vì
+            // blob: URL — nhiều fork Android chặn blob/mediastream trong SW.
+            const glueUrl = chrome.runtime.getURL('offscreen/bergamot-translator-worker.js');
+            self.Module = { wasmBinary: wasmBytes, print() {}, printErr() {} };
+            await new Promise((resolve, reject) => {
+                const timeout = setTimeout(() => reject(new Error('SW WASM init timeout')), 30000);
+                self.Module.onRuntimeInitialized = () => {
+                    clearTimeout(timeout);
+                    resolve();
+                };
+                try {
+                    importScripts(glueUrl);
+                } catch (error) {
+                    clearTimeout(timeout);
+                    reject(error);
+                }
+            });
+            swService = new self.Module.BlockingService({ cacheSize: 64 });
         })().catch((error) => {
             swRuntimePromise = null;
             throw error;

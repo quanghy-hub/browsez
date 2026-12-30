@@ -66,10 +66,11 @@ module.exports = async ({ runTest, assert }) => {
         assert.equal(sent[0].type, 'gesture-ext/offscreen-idle');
     });
 
-    runTest('offline translation: engine.wasm và glue được pin sha256; removeModel dọn khoá ORT cũ và đóng offscreen; vendor đã bỏ', () => {
+    runTest('offline translation: engine.wasm được pin sha256; glue nạp từ file đóng gói trong offscreen/; removeModel dọn khoá ORT cũ và đóng offscreen; vendor đã bỏ', () => {
         const source = fs.readFileSync(path.resolve(__dirname, '..', 'background/offline-translation.js'), 'utf8');
         assert.match(source, /key: 'engine\.wasm'[\s\S]*?sha256: '492c78592c29362ba27c22e5bf1a6a1e70af46341af4089dcffdf99cee1527dc'/);
-        assert.match(source, /key: 'engine\.glue'[\s\S]*?sha256: 'c119d3af0995aae1747c904f8db8e49447144330e4c7bf0ace410a6a0e22edf0'/);
+        assert.match(source, /getURL\('offscreen\/bergamot-translator-worker\.js'\)/, 'glue phải nạp từ file đóng gói, không tải về');
+        assert.match(source, /LEGACY_KEYS = \[[^\]]*'engine\.glue'/, 'bản cũ đã tải glue phải được dọn ở khoá legacy');
         assert.doesNotMatch(source, /ort-wasm\.wasm/);
         const removeBody = source.slice(source.indexOf('async function removeModel'), source.indexOf('async function tryTranslate'));
         assert.match(removeBody, /LEGACY_KEYS/);

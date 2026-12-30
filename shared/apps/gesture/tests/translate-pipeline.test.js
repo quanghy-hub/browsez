@@ -72,7 +72,7 @@ const loadOfflineTranslation = ({ store = {}, offscreen = null, shared = {} } = 
         globals: {
             chrome: {
                 storage: { local: { get: async () => ({}), set: async () => {} } },
-                runtime: { sendMessage: () => Promise.resolve() },
+                runtime: { sendMessage: () => Promise.resolve(), getURL: (p) => `chrome-extension://test/${p}` },
                 offscreen
             }
         }

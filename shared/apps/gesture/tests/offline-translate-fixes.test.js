@@ -393,6 +393,7 @@ module.exports = async ({ runTest, assert }) => {
         });
         let createObjectUrlCalls = 0;
         let importScriptsCalls = 0;
+        const importedUrls = [];
         const { Module } = createFakeModuleTracker();
 
         const { ext, sandbox } = loadScripts(['background/offline-translation.js'], {
@@ -402,10 +403,10 @@ module.exports = async ({ runTest, assert }) => {
                     idbGet: async (key) => {
                         // Call 1 = isReady() check for first tryTranslate; call 2 = first ensureSwRuntime (pause it);
                         // subsequent calls (startDownload pin check + second ensureSwRuntime) resolve immediately.
-                        if (key === 'engine.glue') {
+                        if (key === 'engine.wasm') {
                             glueCallCount += 1;
                             if (glueCallCount === 2) return glueGate;
-                            return 'glue';
+                            return new Uint8Array([7]);
                         }
                         return readyIdbGet(key);
                     },
@@ -430,14 +431,18 @@ module.exports = async ({ runTest, assert }) => {
                     },
                     revokeObjectURL: () => {}
                 }),
-                importScripts: () => {
+                importScripts: (url) => {
                     importScriptsCalls += 1;
+                    importedUrls.push(url);
                     Object.assign(sandbox.self.Module, Module);
                     queueMicrotask(() => sandbox.self.Module.onRuntimeInitialized?.());
                 },
                 chrome: {
                     storage: { local: { get: async () => ({}), set: async () => {} } },
-                    runtime: { sendMessage: () => Promise.resolve() }
+                    runtime: {
+                        sendMessage: () => Promise.resolve(),
+                        getURL: (p) => `chrome-extension://test/${p}`
+                    }
                 }
             }
         });
@@ -449,18 +454,18 @@ module.exports = async ({ runTest, assert }) => {
         await api.startDownload();
         const second = api.tryTranslate({ text: 'World', sourceLanguage: 'en', targetLanguage: 'vi' });
         await flushMicrotasks();
-        releaseGlue('glue');
+        releaseGlue(new Uint8Array([7]));
 
         const [r1, r2] = await withDeadline(Promise.all([first, second]), 500, 'concurrent sw runtime');
         assert.equal(r1, 'Xin chào');
         assert.equal(r2, 'Xin chào');
-        assert.equal(createObjectUrlCalls, 1, 'concurrent ensureSwRuntime calls must create only one blob URL');
+        assert.equal(createObjectUrlCalls, 0, 'packaged glue must load via extension URL, never a blob URL');
         assert.equal(importScriptsCalls, 1, 'concurrent ensureSwRuntime calls must invoke importScripts only once');
+        assert.deepEqual(importedUrls, ['chrome-extension://test/offscreen/bergamot-translator-worker.js']);
     });
 
-    await runTest('offlineTranslation: SW fallback refuses blob URL + importScripts when WorkerGlobalScope is absent', async () => {
+    await runTest('offlineTranslation: SW fallback fails cleanly when importScripts is unavailable', async () => {
         let createObjectUrlCalls = 0;
-        let importScriptsCalls = 0;
         const { ext } = loadScripts(['background/offline-translation.js'], {
             shared: {
                 offlineStore: {
@@ -486,13 +491,12 @@ module.exports = async ({ runTest, assert }) => {
                     },
                     revokeObjectURL: () => {}
                 }),
-                importScripts: () => {
-                    importScriptsCalls += 1;
-                    throw new ReferenceError('importScripts is not defined in event page');
-                },
                 chrome: {
                     storage: { local: { get: async () => ({}), set: async () => {} } },
-                    runtime: { sendMessage: () => Promise.resolve() }
+                    runtime: {
+                        sendMessage: () => Promise.resolve(),
+                        getURL: (p) => `chrome-extension://test/${p}`
+                    }
                 }
             }
         });
@@ -504,8 +508,8 @@ module.exports = async ({ runTest, assert }) => {
         });
         const failure = ext.background.offlineTranslation.getLastFailure('en-vi');
         assert.equal(result, null);
-        assert.equal(createObjectUrlCalls, 0, 'must not call URL.createObjectURL without WorkerGlobalScope');
-        assert.equal(importScriptsCalls, 0, 'must not call importScripts without WorkerGlobalScope');
+        assert.equal(createObjectUrlCalls, 0, 'must not call URL.createObjectURL when importScripts is unavailable');
+        assert.match(String(failure?.message || ''), /importScripts/);
         assert.doesNotMatch(String(failure?.message || ''), /ReferenceError/i);
     });
 
@@ -542,7 +546,7 @@ module.exports = async ({ runTest, assert }) => {
                             set: async () => {}
                         }
                     },
-                    runtime: { sendMessage: () => Promise.resolve() }
+                    runtime: { sendMessage: () => Promise.resolve(), getURL: (p) => `chrome-extension://test/${p}` }
                 }
             }
         });
@@ -592,7 +596,7 @@ module.exports = async ({ runTest, assert }) => {
                 },
                 chrome: {
                     storage: { local: { get: async () => ({}), set: async () => {} } },
-                    runtime: { sendMessage: () => Promise.resolve() }
+                    runtime: { sendMessage: () => Promise.resolve(), getURL: (p) => `chrome-extension://test/${p}` }
                 }
             }
         });
