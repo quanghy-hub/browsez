@@ -32,7 +32,7 @@ Monorepo extension cho Helium (Chromium), Firefox và app Android. Mỗi app có
 
 ## Phát hành mobile
 
-- Push lên `main` (chạm `shared/**` hoặc `platforms/mobile/**`) cập nhật release `mobile-latest`. Tag `mobile-vX.Y.Z` hoặc `vX.Y.Z` tạo release có version.
+- Push lên `main` (chạm `shared/**` hoặc `platforms/mobile/**`) cập nhật release `mobile-latest`. Tag `mobile-vX.Y.Z` hoặc `vX.Y.Z` tạo release có version. Workflow xoá và tạo lại `mobile-latest` mỗi lần chạy rồi đặt `make_latest=true` (bản gắn tag đặt `false`): GitHub xếp Latest và thứ tự danh sách theo ngày tạo release, nên chỉ cập nhật asset tại chỗ sẽ khiến bản rolling cũ mãi đứng dưới các bản versioned. Nhờ vậy `mobile-latest` luôn là bản Latest ở đầu trang Releases mà không cần gắn tag mới.
 - Điện thoại cài đè `.crx` mới từ trang release (repo private nên cần đăng nhập GitHub). Cài đè chỉ được khi ID không đổi và `version` trong manifest của app cao hơn bản đang cài, nên nhớ tăng version của app trước khi phát hành.
 - `platforms/mobile/versions.json` ghi version đã phát hành gần nhất của từng extension mobile (`{"gesture":"1.6.1",...}`). `build:mobile` đọc manifest trong `dist/mobile/<app>` và **thất bại** nếu version `<=` số đã ghi, kèm câu lệnh một dòng nhắc tăng cả hai chỗ: `version` trong `shared/apps/<app>/manifest.json` **và** entry tương ứng trong `platforms/mobile/versions.json`. Chỉ build smoke `BROWSEZ_CRX_EPHEMERAL=1` (không bao giờ phát hành) mới bỏ qua bước này; release thật thì luôn bắt buộc, vì Android từ chối cài đè cùng version.
 - Không tạo lại khoá ký và không đổi `crx-ids.json` trừ khi chủ repo đồng ý. Sao lưu `~/.config/browsez/*.pem`, mất khoá là đổi ID.
