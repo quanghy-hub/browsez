@@ -110,14 +110,13 @@
         };
 
         ensureStyles();
-        if (isFeatureEnabled()) {
-            trigger.ensureTrigger();
-        }
+        // Không tạo DOM nút chụp sẵn: syncTrigger tự ensureTrigger khi trang có video,
+        // nên trang không video không tốn DOM/listener thừa.
         trigger.syncTrigger();
 
         removeShortcutListener = interactions.bindKeyboardShortcut();
-        window.addEventListener('resize', queueSyncTrigger);
-        window.addEventListener('scroll', queueSyncTrigger, true);
+        window.addEventListener('resize', queueSyncTrigger, { passive: true });
+        window.addEventListener('scroll', queueSyncTrigger, { capture: true, passive: true });
         // Video có kích thước/khung hình muộn (lazy, autoplay) không tạo mutation: đồng bộ khi nó có metadata, dữ liệu frame hoặc phát.
         document.addEventListener('loadedmetadata', queueSyncTrigger, true);
         document.addEventListener('loadeddata', queueSyncTrigger, true);

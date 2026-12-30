@@ -286,6 +286,12 @@
                 #yt-bilingual-subtitles:hover {
                     background: rgba(15, 15, 15, 0.9) !important;
                 }
+                @media (pointer: coarse) {
+                    #yt-bilingual-subtitles {
+                        backdrop-filter: none !important;
+                        -webkit-backdrop-filter: none !important;
+                    }
+                }
                 #yt-bilingual-subtitles.yt-sub-dragging {
                     opacity: 0.8 !important;
                     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4) !important;

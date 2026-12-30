@@ -27,8 +27,9 @@
 
     // Offscreen giữ WASM Bergamot trong bộ nhớ suốt phiên. Rảnh
     // IDLE_CLOSE_MS thì báo service worker đóng document (SW có thể đã ngủ nên
-    // bộ đếm nằm ở đây; message sẽ đánh thức SW).
-    const IDLE_CLOSE_MS = 5 * 60 * 1000;
+    // bộ đếm nằm ở đây; message sẽ đánh thức SW). Trên Android rút xuống
+    // 90 giây để giải phóng heap WASM sớm, đỡ tốn RAM nền.
+    const IDLE_CLOSE_MS = (typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent || '')) ? 90 * 1000 : 5 * 60 * 1000;
     let activeTasks = 0;
     let idleTimer = null;
     const scheduleIdleClose = (delay = IDLE_CLOSE_MS) => {

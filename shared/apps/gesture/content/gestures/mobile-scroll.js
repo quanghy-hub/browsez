@@ -179,7 +179,7 @@
                 }
                 const previous = element.scrollTop;
                 const nextTop = previous + (velocity * deltaTime) / 1000;
-                if (nextTop > getMaxScrollTop(element)) refreshMaxScrollTop(element);
+                maybeRefreshMaxScrollTop(nextTop, element);
                 element.scrollTop = clampCachedScrollTop(nextTop, element);
                 if (element.scrollTop === previous) {
                     state.momentumRAF = null;

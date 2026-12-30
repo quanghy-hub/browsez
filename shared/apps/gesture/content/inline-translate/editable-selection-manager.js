@@ -215,6 +215,7 @@
             syncEditableSelectionPanel,
             evaluateEditableSelection,
             scheduleEditableSelectionEvaluation,
+            hasEditableSelectionSnapshot: () => Boolean(getEditableSelectionState().snapshot),
             destroy
         };
     };

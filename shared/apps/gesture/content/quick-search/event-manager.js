@@ -58,8 +58,8 @@
             document.addEventListener('focusin', onFocusIn, true);
         }
         window.addEventListener('pageshow', onPageShow, true);
-        window.addEventListener('scroll', handleScrollOrResize, true);
-        window.addEventListener('resize', handleScrollOrResize, true);
+        window.addEventListener('scroll', handleScrollOrResize, { capture: true, passive: true });
+        window.addEventListener('resize', handleScrollOrResize, { capture: true, passive: true });
 
         return {
             destroy() {
@@ -80,8 +80,8 @@
                     document.removeEventListener('focusin', onFocusIn, true);
                 }
                 window.removeEventListener('pageshow', onPageShow, true);
-                window.removeEventListener('scroll', handleScrollOrResize, true);
-                window.removeEventListener('resize', handleScrollOrResize, true);
+                window.removeEventListener('scroll', handleScrollOrResize, { capture: true, passive: true });
+                window.removeEventListener('resize', handleScrollOrResize, { capture: true, passive: true });
             }
         };
     };

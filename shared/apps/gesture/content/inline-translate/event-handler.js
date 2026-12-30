@@ -120,8 +120,11 @@
         };
 
         // Scroll fires many times per frame; follow the selection once per frame.
+        // Chỉ hẹn rAF khi đang có panel selection mở: trang không có selection
+        // thì mỗi scroll frame vẫn tốn một rAF vô ích.
         const onScrollOrResize = () => {
             if (getSettings().enabled === false) return;
+            if (editableSelectionManager.hasEditableSelectionSnapshot?.() === false) return;
             if (syncFrame) return;
             syncFrame = window.requestAnimationFrame(() => {
                 syncFrame = 0;
@@ -182,6 +185,19 @@
             return dom.isInVideoZone(x, y);
         };
 
+        // Chỉ đánh giá lại selection editable khi chạm kết thúc trong ô editable
+        // hoặc đang có selection — hẹn timer sau mọi touchend là lãng phí trên trang thường.
+        const shouldEvaluateEditableSelection = () => {
+            try {
+                const selection = window.getSelection?.();
+                if (selection && !selection.isCollapsed && selection.toString().trim()) return true;
+            } catch {
+                // Selection API không khả dụng: rơi xuống kiểm tra activeElement.
+            }
+            const active = document.activeElement;
+            return Boolean(active && (active.isContentEditable || active.tagName === 'INPUT' || active.tagName === 'TEXTAREA'));
+        };
+
         const onTouchEnd = (event) => {
             clearThreeTouchTimer();
             const settings = getSettings();
@@ -192,7 +208,7 @@
             const elapsed = Date.now() - startTime;
             if (!settings.swipeEnabled || typeof startX !== 'number' || typeof startY !== 'number' || elapsed > settings.swipeMaxDurationMs) {
                 resetSwipeState();
-                editableSelectionManager.scheduleEditableSelectionEvaluation(80);
+                if (shouldEvaluateEditableSelection()) editableSelectionManager.scheduleEditableSelectionEvaluation(80);
                 return;
             }
 
@@ -225,7 +241,7 @@
                 }
             }
 
-            editableSelectionManager.scheduleEditableSelectionEvaluation(80);
+            if (shouldEvaluateEditableSelection()) editableSelectionManager.scheduleEditableSelectionEvaluation(80);
         };
 
         const onTouchCancel = () => {
@@ -246,8 +262,8 @@
             document.addEventListener('touchmove', onTouchMove, { passive: true });
             document.addEventListener('touchend', onTouchEnd, { passive: true });
             document.addEventListener('touchcancel', onTouchCancel, { passive: true });
-            window.addEventListener('scroll', onScrollOrResize, true);
-            window.addEventListener('resize', onScrollOrResize, true);
+            window.addEventListener('scroll', onScrollOrResize, { capture: true, passive: true });
+            window.addEventListener('resize', onScrollOrResize, { capture: true, passive: true });
 
             return () => {
                 clearThreeTouchTimer();
@@ -264,8 +280,8 @@
                 document.removeEventListener('touchmove', onTouchMove, { passive: true });
                 document.removeEventListener('touchend', onTouchEnd, { passive: true });
                 document.removeEventListener('touchcancel', onTouchCancel, { passive: true });
-                window.removeEventListener('scroll', onScrollOrResize, true);
-                window.removeEventListener('resize', onScrollOrResize, true);
+                window.removeEventListener('scroll', onScrollOrResize, { capture: true, passive: true });
+                window.removeEventListener('resize', onScrollOrResize, { capture: true, passive: true });
             };
         };
 

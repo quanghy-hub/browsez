@@ -786,3 +786,15 @@
         transition: none !important;
     }
 }
+
+/* backdrop-filter forces expensive GPU compositing on touch devices; the
+   overlays already sit on near-opaque scrims, so drop the blur there. */
+@media (pointer: coarse) {
+    #fvp-menu,
+    #fvp-speed-popup,
+    #fvp-res-popup,
+    #fvp-seek-notice {
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
+    }
+}

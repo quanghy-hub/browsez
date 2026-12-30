@@ -17,7 +17,11 @@ body {
     height: 100vh;
     height: var(--popup-h, 100dvh);
     min-height: 600px;
+    padding-top: max(var(--space-5), env(safe-area-inset-top, 0px));
+    padding-right: max(var(--space-5), env(safe-area-inset-right, 0px));
     padding-bottom: max(12px, env(safe-area-inset-bottom, 12px));
+    padding-left: max(var(--space-5), env(safe-area-inset-left, 0px));
+    overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;
 }
 
@@ -36,7 +40,10 @@ input[type='text'],
 input[type='url'],
 input[type='password'],
 input[type='color'] {
-    height: 30px;
+    /* 16px stops mobile browsers from auto-zooming on focus; 32px height
+       matches the min-height floor instead of fighting it. */
+    font-size: 16px;
+    height: 32px;
     padding: 6px 10px;
     touch-action: manipulation;
 }
@@ -71,7 +78,8 @@ button.inline-button {
     min-height: 44px;
 }
 
-/* Inside cards the 32px row controls win over the 44px tap floor. */
+/* Inside cards the 32px row controls win over the 44px tap floor (pinned by
+   pacs-gesture-a11y.test.js so rows stay compact). */
 .card [data-tap] {
     min-width: 32px;
     min-height: 32px;
@@ -126,9 +134,9 @@ button[data-tap]:not(.drag-handle) {
 }
 
 .card-title-actions {
-    width: 72px;
+    width: 76px;
     height: 32px;
-    flex: 0 0 72px;
+    flex: 0 0 76px;
 }
 
 .drag-handle {
@@ -164,4 +172,30 @@ button[data-tap]:not(.drag-handle) {
 .table-api-services {
     grid-template-columns: 88px 68px minmax(0, 1.7fr) minmax(0, 0.3fr) 32px;
     column-gap: 6px;
+}
+
+/* Narrow phones (320-360px): shrink the fixed tracks so the flexible value
+   columns keep usable width, and wrap the provider tiles 3-per-row. */
+@media (max-width: 360px) {
+    .table {
+        grid-template-columns: 72px 56px minmax(0, 1fr) minmax(0, 1fr) 32px;
+        column-gap: 4px;
+    }
+
+    .table-api-services {
+        grid-template-columns: 72px 56px minmax(0, 1.7fr) minmax(0, 0.3fr) 32px;
+        column-gap: 4px;
+    }
+
+    .provider-picker {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+
+/* Landscape phones are far shorter than 600px: the portrait floor would
+   overflow, and --popup-h already follows visualViewport height there. */
+@media (orientation: landscape) {
+    .popup {
+        min-height: 0;
+    }
 }

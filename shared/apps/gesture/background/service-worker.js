@@ -37,8 +37,14 @@ const isOffscreenEngineSender = (sender) => {
 // Nạp sẵn engine + model dịch offline khi SW thức dậy (nếu đã bật + có
 // model): lượt dịch đầu tiên của người dùng khi đó đã ấm, không phải trả
 // chi phí nạp lạnh. Best-effort — lỗi được ghi vào lastFailure của module.
+// Trên Android bỏ prewarm: mỗi lần SW thức dậy phải đọc ~40 MB model từ
+// IndexedDB + băm SHA-256 chỉ để giữ ấm WASM; thay vào đó nạp lười ở lượt
+// dịch đầu tiên. Fork thiếu chrome.offscreen cũng bỏ qua để khỏi tải model
+// vô ích rồi mới phát hiện không chạy được.
 const prewarmOffline = GestureExtension.background.offlineTranslation?.prewarm;
-if (typeof prewarmOffline === 'function') {
+const offscreenAvailable = typeof chrome.offscreen?.createDocument === 'function';
+const isAndroidUserAgent = typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent || '');
+if (typeof prewarmOffline === 'function' && offscreenAvailable && !isAndroidUserAgent) {
     prewarmOffline().catch(() => {});
 }
 
