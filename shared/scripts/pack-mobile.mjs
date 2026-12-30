@@ -24,7 +24,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { collectIncludes, compareBytes, resolveBuildDate, writeZip } from './pack-zip.mjs';
+import { collectIncludes, compareBytes, RELEASE_EXCLUDES, resolveBuildDate, writeZip } from './pack-zip.mjs';
 import { assertPinnedId, loadPinnedIds, loadSigningKey, packCrx } from './pack-crx.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -250,9 +250,13 @@ const MOBILE_EXTENSIONS = [
     zipFileName: 'mobile-gesture.zip',
     dir: path.join(ROOT_DIR, 'dist', 'mobile', 'gesture'),
     prebuild: 'node shared/scripts/build-platform.mjs --platform=mobile --app=gesture',
-    includes: ['manifest.json', 'background', 'content', 'dist', 'icons', 'shared', 'ui', 'offscreen', 'types'],
+    // Mobile loads only dist/content-bundle.js + dist/page-api-bundle.js, so the
+    // content/ sources and types/*.d.ts would just be dead weight in the zip.
+    includes: ['manifest.json', 'background', 'dist', 'icons', 'shared', 'ui', 'offscreen'],
     // The mobile build leaves the forum layout out of the bundle, so its sources must not ship either.
-    excludes: new Set(['.DS_Store', 'Thumbs.db', 'node_modules', 'forum']),
+    // RELEASE_EXCLUDES keeps git-ignored local files (e.g. worker-config.local.js) out of the zip.
+    // popup-shell.html is the build template for popup.html; only tests read it.
+    excludes: new Set([...RELEASE_EXCLUDES, 'forum', 'popup-shell.html']),
   },
   {
     id: 'homepage',
@@ -261,7 +265,9 @@ const MOBILE_EXTENSIONS = [
     dir: path.join(ROOT_DIR, 'dist', 'mobile', 'homepage'),
     prebuild: 'node shared/scripts/build-platform.mjs --platform=mobile --app=homepage',
     includes: ['manifest.json', 'src', 'assets'],
-    excludes: new Set(['.DS_Store', 'Thumbs.db', 'node_modules']),
+    // Homepage is ESM-only (newtab + popup entries); the classic *.global.js
+    // twins under src/shared ship with session/pacs instead.
+    excludes: new Set([...RELEASE_EXCLUDES, 'index.global.js', 'client.global.js', 'crypto.global.js', 'crypto-adopt.global.js', 'crypto-envelope.global.js', 'crypto-keys.global.js', 'orchestration-apply.global.js', 'orchestration-bootstrap.global.js', 'sync-orchestration.global.js']),
   },
   {
     id: 'session',
@@ -270,7 +276,8 @@ const MOBILE_EXTENSIONS = [
     dir: path.join(ROOT_DIR, 'dist', 'mobile', 'session'),
     prebuild: 'node shared/scripts/build-platform.mjs --platform=mobile --app=session',
     includes: ['manifest.json', 'src', 'assets'],
-    excludes: new Set(['.DS_Store', 'Thumbs.db', 'node_modules']),
+    // sync-popup.html is an unreferenced template copy (popup.html is the entry).
+    excludes: new Set([...RELEASE_EXCLUDES, 'sync-popup.html']),
   },
 ];
 
