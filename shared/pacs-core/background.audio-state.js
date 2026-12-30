@@ -83,8 +83,38 @@ async function getDomainVolumes() {
   return normalizeDomainVolumeMap(stored[AUDIO_DOMAIN_VOLUMES_KEY]);
 }
 
+// chrome.storage.session is absent on some Android forks; fall back to an
+// in-memory store (identical helpers in the app background files).
+function browsezSessionArea() {
+  try {
+    return globalThis.chrome?.storage?.session || null;
+  } catch {
+    return null;
+  }
+}
+function browsezSessionFallbackStore() {
+  return (globalThis.__browsezSessionFallback ??= {});
+}
+async function browsezSessionGet(key) {
+  const area = browsezSessionArea();
+  if (area) return area.get(key);
+  const store = browsezSessionFallbackStore();
+  return Object.prototype.hasOwnProperty.call(store, key) ? { [key]: store[key] } : {};
+}
+async function browsezSessionSet(items) {
+  const area = browsezSessionArea();
+  if (area) return area.set(items);
+  Object.assign(browsezSessionFallbackStore(), items);
+}
+async function browsezSessionRemove(keys) {
+  const area = browsezSessionArea();
+  if (area) return area.remove(keys);
+  const store = browsezSessionFallbackStore();
+  (Array.isArray(keys) ? keys : [keys]).forEach((key) => delete store[key]);
+}
+
 async function getTabVolumeOverrides() {
-  const stored = await chrome.storage.session.get(AUDIO_TAB_OVERRIDES_KEY);
+  const stored = await browsezSessionGet(AUDIO_TAB_OVERRIDES_KEY);
   return normalizeTabVolumeOverrideMap(stored[AUDIO_TAB_OVERRIDES_KEY]);
 }
 

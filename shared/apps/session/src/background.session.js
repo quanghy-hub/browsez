@@ -3,6 +3,37 @@
 // cookies and is gone when the browser restarts.
 const SWITCH_BACKUPS_KEY = "sessionSwitchBackups";
 
+// chrome.storage.session is absent on some Android forks; fall back to an
+// in-memory store so backups keep working for this SW's lifetime instead of
+// throwing (identical helpers live in the sibling background files).
+function browsezSessionArea() {
+  try {
+    return globalThis.chrome?.storage?.session || null;
+  } catch {
+    return null;
+  }
+}
+function browsezSessionFallbackStore() {
+  return (globalThis.__browsezSessionFallback ??= {});
+}
+async function browsezSessionGet(key) {
+  const area = browsezSessionArea();
+  if (area) return area.get(key);
+  const store = browsezSessionFallbackStore();
+  return Object.prototype.hasOwnProperty.call(store, key) ? { [key]: store[key] } : {};
+}
+async function browsezSessionSet(items) {
+  const area = browsezSessionArea();
+  if (area) return area.set(items);
+  Object.assign(browsezSessionFallbackStore(), items);
+}
+async function browsezSessionRemove(keys) {
+  const area = browsezSessionArea();
+  if (area) return area.remove(keys);
+  const store = browsezSessionFallbackStore();
+  (Array.isArray(keys) ? keys : [keys]).forEach((key) => delete store[key]);
+}
+
 async function getActiveTabInfo() {
   const tab = await getActiveTab();
   const urlInfo = normalizeSiteInput(tab?.url);
@@ -18,7 +49,7 @@ async function getActiveTabInfo() {
 }
 
 async function getSwitchBackups() {
-  const stored = await chrome.storage.session.get(SWITCH_BACKUPS_KEY);
+  const stored = await browsezSessionGet(SWITCH_BACKUPS_KEY);
   const value = stored?.[SWITCH_BACKUPS_KEY];
   return value && typeof value === "object" && !Array.isArray(value)
     ? value
@@ -48,7 +79,7 @@ async function rememberSwitchBackup(siteId, cookies, webStorage, activeSlot) {
   }
   const backups = await getSwitchBackups();
   backups[siteId] = { ...backup, activeSlot };
-  await chrome.storage.session.set({ [SWITCH_BACKUPS_KEY]: backups });
+  await browsezSessionSet({ [SWITCH_BACKUPS_KEY]: backups });
 }
 
 async function addSite(input) {
@@ -91,7 +122,7 @@ async function removeSite(siteId) {
   const backups = await getSwitchBackups();
   if (Object.prototype.hasOwnProperty.call(backups, siteId)) {
     delete backups[siteId];
-    await chrome.storage.session.set({ [SWITCH_BACKUPS_KEY]: backups });
+    await browsezSessionSet({ [SWITCH_BACKUPS_KEY]: backups });
   }
   return nextState;
 }

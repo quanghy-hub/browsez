@@ -14,6 +14,37 @@ html.is-android .audio-volume-control input[type="range"]::-moz-range-thumb {
   width: 20px;
 }
 
+/* The kit lays label/slider/output/Reset/Mute out in 26px tracks, but the
+   Android 44px tap floor below widens Reset/Mute past their tracks so they
+   overlapped. On Android, stack the slider on its own row and give the two
+   buttons real 44px tracks on the second row. */
+html.is-android .audio-volume-control {
+  grid-template-columns: 82px minmax(0, 1fr) 44px 44px;
+  grid-template-areas:
+    "slider slider slider slider"
+    "label output reset mute";
+}
+
+html.is-android .audio-volume-control > label {
+  grid-area: label;
+}
+
+html.is-android .audio-volume-control input[type="range"] {
+  grid-area: slider;
+}
+
+html.is-android .audio-volume-control output {
+  grid-area: output;
+}
+
+html.is-android .audio-volume-control .audio-icon-button:not(.audio-mute-button) {
+  grid-area: reset;
+}
+
+html.is-android .audio-volume-control .audio-mute-button {
+  grid-area: mute;
+}
+
 html.is-android .audio-icon-button {
   cursor: pointer;
   min-height: 44px;

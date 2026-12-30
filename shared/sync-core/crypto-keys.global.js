@@ -127,8 +127,39 @@ async function hasSyncPassphrase() {
   return (await getPassphraseRecord()) !== null;
 }
 
+// chrome.storage.session is absent on some Android forks; fall back to an
+// in-memory store so the pending/cached passphrase survives for this SW's
+// lifetime instead of throwing.
+function browsezSessionArea() {
+  try {
+    return globalThis.chrome?.storage?.session || null;
+  } catch {
+    return null;
+  }
+}
+function browsezSessionFallbackStore() {
+  return (globalThis.__browsezSessionFallback ??= {});
+}
+async function browsezSessionGet(key) {
+  const area = browsezSessionArea();
+  if (area) return area.get(key);
+  const store = browsezSessionFallbackStore();
+  return Object.prototype.hasOwnProperty.call(store, key) ? { [key]: store[key] } : {};
+}
+async function browsezSessionSet(items) {
+  const area = browsezSessionArea();
+  if (area) return area.set(items);
+  Object.assign(browsezSessionFallbackStore(), items);
+}
+async function browsezSessionRemove(keys) {
+  const area = browsezSessionArea();
+  if (area) return area.remove(keys);
+  const store = browsezSessionFallbackStore();
+  (Array.isArray(keys) ? keys : [keys]).forEach((key) => delete store[key]);
+}
+
 async function getSessionString(key) {
-  const stored = await chrome.storage.session.get(key);
+  const stored = await browsezSessionGet(key);
   const value = stored ? stored[key] : "";
   return typeof value === "string" && value ? value : "";
 }
@@ -143,8 +174,8 @@ async function getCachedPassphrase() {
 
 // Marks `passphrase` as verified for this browser session.
 async function promotePassphrase(passphrase) {
-  await chrome.storage.session.remove(SYNC_PENDING_PASSPHRASE_KEY);
-  await chrome.storage.session.set({ [SYNC_PASSPHRASE_CACHE_KEY]: passphrase });
+  await browsezSessionRemove(SYNC_PENDING_PASSPHRASE_KEY);
+  await browsezSessionSet({ [SYNC_PASSPHRASE_CACHE_KEY]: passphrase });
 }
 
 /**
@@ -189,7 +220,7 @@ async function setSyncPassphrase(passphrase, mode = "use") {
     return { passphraseActive: true };
   }
 
-  await chrome.storage.session.set({ [SYNC_PENDING_PASSPHRASE_KEY]: normalized });
+  await browsezSessionSet({ [SYNC_PENDING_PASSPHRASE_KEY]: normalized });
   return {
     passphraseActive: false,
     pending: true,
@@ -205,7 +236,7 @@ async function setSyncPassphrase(passphrase, mode = "use") {
 // deleting it would make every cloud profile it encrypted unreadable forever.
 async function clearSyncPassphrase() {
   await chrome.storage.local.remove(SYNC_PASSPHRASE_KEY);
-  await chrome.storage.session.remove([
+  await browsezSessionRemove([
     SYNC_PENDING_PASSPHRASE_KEY,
     SYNC_PASSPHRASE_CACHE_KEY,
   ]);

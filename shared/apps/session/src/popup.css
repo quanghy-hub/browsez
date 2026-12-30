@@ -42,7 +42,19 @@ html.is-android .popup {
   width: 100%;
   max-width: 100vw;
   padding-bottom: max(var(--space-6), env(safe-area-inset-bottom, var(--space-6)));
+  padding-top: max(var(--space-5), env(safe-area-inset-top, var(--space-5)));
+  padding-left: max(var(--space-5), env(safe-area-inset-left, var(--space-5)));
+  padding-right: max(var(--space-5), env(safe-area-inset-right, var(--space-5)));
+  overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
+}
+
+/* The 600px min-height floor above overflows landscape phones; let the
+   visual viewport drive height there instead. */
+@media (orientation: landscape) {
+  html.is-android .popup {
+    min-height: 0;
+  }
 }
 
 /* Disable expanding/sliding animations on mobile popup & settings view. */
@@ -100,8 +112,6 @@ h2 {
   border-radius: var(--radius-md);
   margin-bottom: var(--space-4);
   padding: var(--space-5);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
 }
 
 #settingsView {

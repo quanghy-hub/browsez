@@ -1,3 +1,34 @@
+// chrome.storage.session may be absent on some Android forks; fall back to
+// an in-memory store (identical helpers also live in popup.js for the popup
+// bundle — duplicate function declarations are harmless here).
+function browsezSessionArea() {
+  try {
+    return globalThis.chrome?.storage?.session || null;
+  } catch {
+    return null;
+  }
+}
+function browsezSessionFallbackStore() {
+  return (globalThis.__browsezSessionFallback ??= {});
+}
+async function browsezSessionGet(key) {
+  const area = browsezSessionArea();
+  if (area) return area.get(key);
+  const store = browsezSessionFallbackStore();
+  return Object.prototype.hasOwnProperty.call(store, key) ? { [key]: store[key] } : {};
+}
+async function browsezSessionSet(items) {
+  const area = browsezSessionArea();
+  if (area) return area.set(items);
+  Object.assign(browsezSessionFallbackStore(), items);
+}
+async function browsezSessionRemove(keys) {
+  const area = browsezSessionArea();
+  if (area) return area.remove(keys);
+  const store = browsezSessionFallbackStore();
+  (Array.isArray(keys) ? keys : [keys]).forEach((key) => delete store[key]);
+}
+
 async function executeAction(actionFn, successMessageFactory) {
   try {
     setBusy(true);
@@ -486,9 +517,11 @@ async function refreshCryptoStatus() {
   }
 }
 
+// chrome.storage.session may be absent on some Android forks (see popup.js
+// for the shared fallback helpers).
 function saveSyncConfigDraft() {
   const apiCodeValue = syncApiCode.value.trim();
-  chrome.storage.session.remove(SYNC_KEYS.apiCode);
+  browsezSessionRemove(SYNC_KEYS.apiCode);
   chrome.storage.local.set({
     [SYNC_KEYS.apiCode]: apiCodeValue,
     [SYNC_KEYS.workerUrl]: syncWorkerUrl.value.trim(),

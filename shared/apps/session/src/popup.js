@@ -1,5 +1,36 @@
 document.addEventListener("DOMContentLoaded", init);
 
+// chrome.storage.session is absent on some Android forks; fall back to an
+// in-memory store so get/set/remove keep working for this page's lifetime
+// instead of throwing.
+function browsezSessionArea() {
+  try {
+    return globalThis.chrome?.storage?.session || null;
+  } catch {
+    return null;
+  }
+}
+function browsezSessionFallbackStore() {
+  return (globalThis.__browsezSessionFallback ??= {});
+}
+async function browsezSessionGet(key) {
+  const area = browsezSessionArea();
+  if (area) return area.get(key);
+  const store = browsezSessionFallbackStore();
+  return Object.prototype.hasOwnProperty.call(store, key) ? { [key]: store[key] } : {};
+}
+async function browsezSessionSet(items) {
+  const area = browsezSessionArea();
+  if (area) return area.set(items);
+  Object.assign(browsezSessionFallbackStore(), items);
+}
+async function browsezSessionRemove(keys) {
+  const area = browsezSessionArea();
+  if (area) return area.remove(keys);
+  const store = browsezSessionFallbackStore();
+  (Array.isArray(keys) ? keys : [keys]).forEach((key) => delete store[key]);
+}
+
 async function init() {
   setStatus("Loading…");
   bindPopupEvents();
@@ -17,7 +48,7 @@ async function init() {
         SYNC_KEYS.verifyStatus,
         SYNC_KEYS.verifyStatusType,
       ]),
-      chrome.storage.session.get(SYNC_KEYS.apiCode),
+      browsezSessionGet(SYNC_KEYS.apiCode),
       refreshData(),
       refreshAudioVolume(),
       refreshCryptoStatus(),
@@ -29,7 +60,7 @@ async function init() {
     if (!apiCode && savedSession[SYNC_KEYS.apiCode]) {
       apiCode = savedSession[SYNC_KEYS.apiCode];
       await chrome.storage.local.set({ [SYNC_KEYS.apiCode]: apiCode });
-      await chrome.storage.session.remove(SYNC_KEYS.apiCode);
+      await browsezSessionRemove(SYNC_KEYS.apiCode);
     }
 
     const savedSpeed = Number(savedSync[PACS_TOUCH_SCROLL_SPEED_KEY]);

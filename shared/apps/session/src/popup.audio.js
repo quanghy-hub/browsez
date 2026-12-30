@@ -20,6 +20,7 @@ function createAudioControl(scope, label) {
     resetButton: document.getElementById(`reset${capitalize(scope)}Volume`),
     muteButton: document.getElementById(`mute${capitalize(scope)}Volume`),
     previousVolume: 100,
+    debounceTimer: null,
   };
 }
 
@@ -28,9 +29,20 @@ function bindAudioVolumeEvents() {
     control.slider.addEventListener("input", () => {
       updateAudioControlDisplay(control);
       rememberAudibleVolume(control);
-      queueAudioVolumeUpdate(control.scope, control.slider.value);
+      // Debounce drags: display updates instantly, but a storage write +
+      // message round-trip per input event flooded the background. The
+      // trailing edge (or `change`, below) sends the settled value.
+      if (control.debounceTimer) clearTimeout(control.debounceTimer);
+      control.debounceTimer = setTimeout(() => {
+        control.debounceTimer = null;
+        queueAudioVolumeUpdate(control.scope, control.slider.value);
+      }, 120);
     });
     control.slider.addEventListener("change", () => {
+      if (control.debounceTimer) {
+        clearTimeout(control.debounceTimer);
+        control.debounceTimer = null;
+      }
       queueAudioVolumeUpdate(control.scope, control.slider.value);
     });
     control.resetButton.addEventListener("click", () =>

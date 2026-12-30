@@ -73,14 +73,44 @@ function runSerializedSync(operation) {
     : operation();
 }
 
+// chrome.storage.session is absent on some Android forks; fall back to an
+// in-memory store for the popup-open throttle instead of throwing.
+function browsezSessionArea() {
+  try {
+    return globalThis.chrome?.storage?.session || null;
+  } catch {
+    return null;
+  }
+}
+function browsezSessionFallbackStore() {
+  return (globalThis.__browsezSessionFallback ??= {});
+}
+async function browsezSessionGet(key) {
+  const area = browsezSessionArea();
+  if (area) return area.get(key);
+  const store = browsezSessionFallbackStore();
+  return Object.prototype.hasOwnProperty.call(store, key) ? { [key]: store[key] } : {};
+}
+async function browsezSessionSet(items) {
+  const area = browsezSessionArea();
+  if (area) return area.set(items);
+  Object.assign(browsezSessionFallbackStore(), items);
+}
+async function browsezSessionRemove(keys) {
+  const area = browsezSessionArea();
+  if (area) return area.remove(keys);
+  const store = browsezSessionFallbackStore();
+  (Array.isArray(keys) ? keys : [keys]).forEach((key) => delete store[key]);
+}
+
 async function syncOnPopupOpen() {
   return runSerializedSync(async () => {
-    const stored = await chrome.storage.session.get(SYNC_ON_OPEN_KEY);
+    const stored = await browsezSessionGet(SYNC_ON_OPEN_KEY);
     const last = stored?.[SYNC_ON_OPEN_KEY];
     if (Number.isFinite(last) && Date.now() - last < SYNC_ON_OPEN_MIN_MS) {
       return { action: "skipped" };
     }
-    await chrome.storage.session.set({ [SYNC_ON_OPEN_KEY]: Date.now() });
+    await browsezSessionSet({ [SYNC_ON_OPEN_KEY]: Date.now() });
     return (await runAutoSync()) || { action: "none" };
   });
 }

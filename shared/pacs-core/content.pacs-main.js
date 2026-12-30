@@ -1379,6 +1379,9 @@
   function refreshVirtualScrollbars() {
     const doc = getDocument();
     if (!doc || typeof doc.querySelectorAll !== "function") return;
+    // Hidden tab/frame: skip the full-tree scan entirely. The 1s interval
+    // keeps ticking as a cheap no-op and resumes on visibility return.
+    if (doc.hidden) return;
     let els;
     try {
       els = Array.from(doc.querySelectorAll("*")).slice(0, 6000);
@@ -1448,6 +1451,26 @@
     if (entry) updateVirtualThumb(entry);
   }
 
+  let vsbResizeRaf = 0;
+
+  // Resize fires in storms (rotation, URL-bar show/hide); coalesce to one
+  // full-tree refresh per frame instead of scanning per event.
+  function onVirtualResize() {
+    if (vsbResizeRaf) return;
+    const raf =
+      typeof window !== "undefined" && typeof window.requestAnimationFrame === "function"
+        ? window.requestAnimationFrame.bind(window)
+        : null;
+    if (!raf) {
+      refreshVirtualScrollbars();
+      return;
+    }
+    vsbResizeRaf = raf(() => {
+      vsbResizeRaf = 0;
+      refreshVirtualScrollbars();
+    });
+  }
+
   function installVirtualScrollbars() {
     if (vsbInstalled) return;
     if (!isCoarsePointer()) return;
@@ -1463,7 +1486,7 @@
     doc.addEventListener("scroll", onVirtualScroll, { capture: true, passive: true });
     try {
       if (typeof window.addEventListener === "function") {
-        window.addEventListener("resize", refreshVirtualScrollbars);
+        window.addEventListener("resize", onVirtualResize);
       }
     } catch {
       // Ignore listener failures.
@@ -1488,11 +1511,19 @@
       }
       try {
         if (typeof window.removeEventListener === "function") {
-          window.removeEventListener("resize", refreshVirtualScrollbars);
+          window.removeEventListener("resize", onVirtualResize);
         }
       } catch {
         // Ignore listener failures.
       }
+    }
+    if (vsbResizeRaf) {
+      try {
+        window.cancelAnimationFrame?.(vsbResizeRaf);
+      } catch {
+        // Ignore cancel failures.
+      }
+      vsbResizeRaf = 0;
     }
     if (vsbScanTimer) {
       try {
