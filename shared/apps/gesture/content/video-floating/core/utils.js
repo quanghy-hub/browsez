@@ -334,6 +334,45 @@
 
     const getFullscreenEl = () => document.fullscreenElement || document.webkitFullscreenElement || null;
 
+    // Fast checks for touchstart: never trigger a full `*` shadow walk (only inspect roots already
+    // cached by the detection scheduler), and prefer live getElementsByTagName over querySelectorAll.
+    const listMediaInRoot = (root) => {
+        if (!root) return [];
+        if (typeof root.getElementsByTagName === 'function') {
+            return [...root.getElementsByTagName('video'), ...root.getElementsByTagName('audio')];
+        }
+        return typeof root.querySelectorAll === 'function' ? [...root.querySelectorAll('video, audio')] : [];
+    };
+
+    const hasMediaInRoot = (root) => {
+        if (!root) return false;
+        if (typeof root.getElementsByTagName === 'function') {
+            return root.getElementsByTagName('video').length > 0 || root.getElementsByTagName('audio').length > 0;
+        }
+        return typeof root.querySelector === 'function' ? !!root.querySelector('video, audio') : false;
+    };
+
+    const hasDirectMedia = () => {
+        if (typeof document?.getElementsByTagName !== 'function' && typeof document?.querySelector !== 'function') return true;
+        if (hasMediaInRoot(document)) return true;
+        if (shadowRootCache.at > 0) {
+            return shadowRootCache.roots.some((shadowRoot) => shadowRoot.host?.isConnected && hasMediaInRoot(shadowRoot));
+        }
+        return false;
+    };
+
+    const isPlayingMedia = (media) => !!media?.isConnected && !media.paused && media.currentTime > 0;
+
+    const hasPlayingDirectMedia = () => {
+        if (getFullscreenEl()) return true;
+        if (typeof document?.getElementsByTagName !== 'function' && typeof document?.querySelectorAll !== 'function') return true;
+        if (listMediaInRoot(document).some(isPlayingMedia)) return true;
+        if (shadowRootCache.at > 0) {
+            return shadowRootCache.roots.some((shadowRoot) => shadowRoot.host?.isConnected && listMediaInRoot(shadowRoot).some(isPlayingMedia));
+        }
+        return false;
+    };
+
     videoFloating.core.utils = {
         el,
         elHtml,
@@ -353,6 +392,8 @@
         buildMediaTransform,
         isSidewaysAngle,
         queryAllDeep,
+        hasDirectMedia,
+        hasPlayingDirectMedia,
         getViewportIntersection,
         getViewportCenterDistance,
         getTopVideoAtPoint,

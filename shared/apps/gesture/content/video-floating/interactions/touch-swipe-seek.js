@@ -81,6 +81,11 @@
                 if (startedInsideFloatingBox && targetFinder.isFloatingGestureBlockedTarget(event.target)) return;
                 if (!startedInsideFloatingBox && videoFloating.core.config.isBackgroundSeekExcluded()) return;
 
+                const hasDirectMedia = startedInsideFloatingBox
+                    ? true
+                    : (videoFloating.core.utils.hasDirectMedia?.() ?? true);
+                if (!startedInsideFloatingBox && !hasDirectMedia) return;
+
                 const wrapper = startedInsideFloatingBox ? videoFloating.core.utils.$('fvp-wrapper') : null;
                 const wrapperRect = wrapper ? videoFloating.core.utils.getRect(wrapper) : null;
                 let video =
@@ -89,7 +94,8 @@
                         : targetFinder.getVideoAtPoint(point.clientX, point.clientY);
 
                 if (!video && !startedInsideFloatingBox) {
-                    const activeMedia = targetFinder.getVideo();
+                    const hasPlayingMedia = videoFloating.core.utils.hasPlayingDirectMedia?.() ?? true;
+                    const activeMedia = hasPlayingMedia ? targetFinder.getVideo() : null;
                     if (activeMedia) {
                         const isAudio = activeMedia.tagName === 'AUDIO';
                         const isYtMusic = location.hostname.includes('music.youtube.com');

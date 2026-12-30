@@ -700,4 +700,47 @@ module.exports = async ({ runTest, assert }) => {
             '.drag-handle must not be forced to 44px min-height inside a 32px .card-title-actions container'
         );
     });
+
+    await runTest('mobile popup CSS: pins height, removes nested body scroll, and disables blur/transitions', () => {
+        const mobileCss = readMobilePopupCss();
+        if (!mobileCss) return;
+
+        const bodyRule = mobileCss.match(/\bbody\s*\{[^}]*\}/s)?.[0] || '';
+        assert.match(bodyRule, /max-height:\s*none/, 'mobile body must clear desktop 580px max-height');
+        assert.match(bodyRule, /overflow:\s*visible/, 'mobile body must not nest a second scroll box');
+
+        const popupRule = mobileCss.match(/\.popup\s*\{[^}]*\}/s)?.[0] || '';
+        assert.match(popupRule, /height:\s*var\(--popup-h,\s*100dvh\)/, 'mobile .popup must use pinned --popup-h height');
+        assert.match(popupRule, /max-height:\s*var\(--popup-h,\s*100dvh\)/, 'mobile .popup must cap at --popup-h');
+        assert.match(popupRule, /min-height:\s*600px/, 'mobile .popup must floor height at 600px');
+
+        const cardRule = mobileCss.match(/\.card\s*\{[^}]*\}/s)?.[0] || '';
+        assert.match(cardRule, /backdrop-filter:\s*none/, 'mobile .card must disable backdrop-filter blur');
+        assert.match(mobileCss, /animation:\s*none\s*!important/, 'mobile popup must disable animations');
+        assert.match(mobileCss, /transition:\s*none\s*!important/, 'mobile popup must disable transitions');
+    });
+
+    await runTest('mobile popup init: sets --popup-h from screen height before first paint', () => {
+        const builtPath = path.join(ROOT, 'ui/popup/popup-mobile-init.js');
+        const sourcePath = path.resolve(__dirname, '../../../../platforms/mobile/gesture/files/ui/popup/popup-mobile-init.js');
+        const initPath = fs.existsSync(builtPath) ? builtPath : fs.existsSync(sourcePath) ? sourcePath : null;
+        if (!initPath) return;
+
+        const code = fs.readFileSync(initPath, 'utf8');
+        const runWithScreen = (screen) => {
+            const vars = {};
+            const sandbox = createSandbox();
+            sandbox.screen = screen;
+            sandbox.document.documentElement.style = {
+                setProperty: (key, value) => {
+                    vars[key] = value;
+                }
+            };
+            require('vm').runInNewContext(code, sandbox, { filename: 'popup-mobile-init.js' });
+            return vars['--popup-h'];
+        };
+        assert.equal(runWithScreen({ height: 915, availHeight: 880 }), '915px');
+        assert.equal(runWithScreen({ height: 0, availHeight: 840 }), '840px');
+        assert.equal(runWithScreen({ height: 0, availHeight: 0 }), undefined);
+    });
 };

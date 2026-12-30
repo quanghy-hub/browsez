@@ -3,6 +3,7 @@
     const inlineTranslate = (ext.inlineTranslate = ext.inlineTranslate || {});
     const touch = ext.shared.touchCore;
     const THREE_TOUCH_TRANSLATE_MS = 550;
+    const VIDEO_ZONE_SELECTOR = 'video, .html5-video-player, .jwplayer, .vjs-tech, .plyr, .flowplayer';
 
     inlineTranslate.createEventHandler = (deps) => {
         const { dom, getSettings, editableSelectionManager, blockTranslationManager } = deps;
@@ -11,7 +12,7 @@
         let startX = null;
         let startY = null;
         let startTime = 0;
-        let startedInVideo = false;
+        let startTarget = null;
         let threeTouchTimer = 0;
         let syncFrame = 0;
 
@@ -19,7 +20,7 @@
             startX = null;
             startY = null;
             startTime = 0;
-            startedInVideo = false;
+            startTarget = null;
         };
 
         const onMouseMove = (event) => {
@@ -173,7 +174,12 @@
             startX = point.x;
             startY = point.y;
             startTime = Date.now();
-            startedInVideo = dom.isInVideoZone(startX, startY);
+            startTarget = event.target || null;
+        };
+
+        const isStartedInVideo = (target, x, y) => {
+            if (target?.closest?.(VIDEO_ZONE_SELECTOR)) return true;
+            return dom.isInVideoZone(x, y);
         };
 
         const onTouchEnd = (event) => {
@@ -198,14 +204,12 @@
             }
             const endX = point.x;
             const endY = point.y;
+            const swipeStartX = startX;
+            const swipeStartY = startY;
+            const swipeStartTarget = startTarget;
 
-            if (startedInVideo || dom.isInVideoZone(endX, endY)) {
-                resetSwipeState();
-                return;
-            }
-
-            const deltaX = endX - startX;
-            const deltaY = endY - startY;
+            const deltaX = endX - swipeStartX;
+            const deltaY = endY - swipeStartY;
             resetSwipeState();
 
             const validDirection =
@@ -213,8 +217,12 @@
                 (settings.swipeDir === 'right' && deltaX > 0) ||
                 (settings.swipeDir === 'left' && deltaX < 0);
 
+            // Kiểm tra vùng video trễ sau khi đã khớp ngưỡng vuốt ngang: chạm/cuộn dọc thường
+            // không phải gọi querySelectorAll/getBoundingClientRect/elementsFromPoint ở touchstart.
             if (Math.abs(deltaX) > settings.swipePx && Math.abs(deltaY) < Math.abs(deltaX) * settings.swipeSlopeMax && validDirection) {
-                blockTranslationManager.toggleTranslationAtPoint(endX - deltaX / 2, endY - deltaY / 2);
+                if (!isStartedInVideo(swipeStartTarget, swipeStartX, swipeStartY) && !dom.isInVideoZone(endX, endY)) {
+                    blockTranslationManager.toggleTranslationAtPoint(endX - deltaX / 2, endY - deltaY / 2);
+                }
             }
 
             editableSelectionManager.scheduleEditableSelectionEvaluation(80);

@@ -424,4 +424,46 @@ module.exports = async ({ runTest, assert }) => {
         assert.equal(box.parentNode, null, 'orphan bị dọn sau frame');
         assert.equal(observer.disconnected, true, 'hết box thì ngắt observer');
     });
+
+    await runTest('inline translate: touchstart và cuộn dọc không gọi isInVideoZone; chỉ vuốt ngang hợp lệ mới kiểm tra', () => {
+        const env = createSandbox();
+        const inlineTranslate = loadInlineTranslate(env);
+        let zoneCalls = 0;
+        let toggleCalls = 0;
+        const handler = inlineTranslate.createEventHandler({
+            dom: {
+                isEventInsideEditableSelectionPanel: () => false,
+                isInVideoZone: () => {
+                    zoneCalls += 1;
+                    return false;
+                }
+            },
+            getSettings: () => SETTINGS,
+            editableSelectionManager: {
+                hideEditableSelectionPanel() {},
+                scheduleEditableSelectionEvaluation() {},
+                syncEditableSelectionPanel() {}
+            },
+            blockTranslationManager: {
+                toggleTranslationAtPoint: () => {
+                    toggleCalls += 1;
+                }
+            }
+        });
+        const uninstall = handler.install();
+        const target = new env.FakeElement('p');
+        // Vertical edge scroll / tap: must never hit-test video zone.
+        env.document.emit('touchstart', { clientX: 5, clientY: 400, touches: [{ clientX: 5, clientY: 400 }], target });
+        env.document.emit('touchend', { changedTouches: [{ clientX: 5, clientY: 220 }] });
+        assert.equal(zoneCalls, 0, 'vertical scroll/tap must not call isInVideoZone');
+        assert.equal(toggleCalls, 0);
+
+        // Valid horizontal swipe: checks video zone lazily on touchend.
+        env.document.emit('touchstart', { clientX: 40, clientY: 300, touches: [{ clientX: 40, clientY: 300 }], target });
+        assert.equal(zoneCalls, 0, 'touchstart itself must not call isInVideoZone');
+        env.document.emit('touchend', { changedTouches: [{ clientX: 160, clientY: 302 }] });
+        assert.ok(zoneCalls > 0, 'valid horizontal swipe checks isInVideoZone on touchend');
+        assert.equal(toggleCalls, 1);
+        uninstall();
+    });
 };

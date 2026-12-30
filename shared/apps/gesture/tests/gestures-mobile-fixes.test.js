@@ -366,6 +366,83 @@ module.exports = async ({ runTest, assert }) => {
         assert.ok(box.scrollTop > 400, `render converged near target, got ${box.scrollTop}`);
         assert.ok(reads <= 3, `scrollHeight read ${reads} times across frames (cached max expected)`);
     });
+
+    await runTest('uiCheck: isExtensionUiTarget is cached across touchmove for the same gesture and reset on touchend', () => {
+        let guardCalls = 0;
+        const env = createEnv();
+        env.sandbox.GestureExtension.shared = {
+            touchCore: {
+                getDistance: (a, b) => Math.hypot(a.x - b.x, a.y - b.y),
+                isExtensionUiTarget: () => {
+                    guardCalls += 1;
+                    return false;
+                }
+            },
+            config: { isGestureHostExcluded: () => false }
+        };
+        for (const file of [
+            'content/gestures/state-managers.js',
+            'content/gestures/mobile-scroll.js',
+            'content/gestures/gesture-utils.js',
+            'content/gestures/mobile.js'
+        ]) {
+            env.load(file);
+        }
+        const controller = env.sandbox.GestureExtension.gestures.createMobileController({
+            getConfig: () => mobileConfig(),
+            tabActions: { openTab: async () => ({ ok: true }), closeCurrentTab: async () => true }
+        });
+        const { box, path } = scrollBox(env);
+        const startEvent = makeEvent({ touches: [{ clientX: 5, clientY: 400 }], target: box, composedPath: () => path });
+        env.emit('touchstart', startEvent);
+        assert.equal(guardCalls, 1);
+        env.emit('touchmove', makeEvent({ touches: [{ clientX: 5, clientY: 380 }], target: box }));
+        env.emit('touchmove', makeEvent({ touches: [{ clientX: 5, clientY: 360 }], target: box }));
+        assert.equal(guardCalls, 1, 'touchmove on the same verified target must reuse touchstart UI check');
+        env.emit('touchend', makeEvent({ touches: [] }));
+        env.emit('touchstart', makeEvent({ touches: [{ clientX: 5, clientY: 400 }], target: box, composedPath: () => path }));
+        assert.equal(guardCalls, 2, 'next gesture re-checks isExtensionUiTarget');
+        controller.destroy();
+    });
+
+    await runTest('cancelable=false: locked vertical touchmove yields to native scroll instead of fighting it', () => {
+        const env = createMobile(mobileConfig());
+        const { box, path } = scrollBox(env);
+        touchStart(env, path, 5, 400);
+        const nonCancelable = makeEvent({ touches: [{ clientX: 5, clientY: 360 }], cancelable: false });
+        env.emit('touchmove', nonCancelable);
+        env.flushFrames();
+        assert.equal(box.scrollTop, 0, 'non-cancelable touchmove must yield to native compositor scroll');
+        env.controller.destroy();
+    });
+
+    await runTest('scrollHeight cooldown: repeated moves past cached bottom do not re-read scrollHeight on every move', () => {
+        const env = createEnv();
+        env.load('content/gestures/mobile-scroll.js');
+        const { createScrollManager } = env.sandbox.GestureExtension.gestures.mobileScroll;
+        const box = new FakeElement('div', { overflowY: 'auto', scrollHeight: 1000, clientHeight: 500 });
+        let reads = 0;
+        let storedHeight = 1000;
+        Object.defineProperty(box, 'scrollHeight', {
+            get() {
+                reads += 1;
+                return storedHeight;
+            },
+            set(value) {
+                storedHeight = value;
+            }
+        });
+        const state = {
+            edge: { element: box, active: true, targetScrollTop: 0, renderRAF: null, renderTime: 0 },
+            momentumRAF: null,
+            momentumTime: 0
+        };
+        const manager = createScrollManager(state);
+        for (let i = 0; i < 6; i += 1) {
+            manager.clampTargetScrollTop(800 + i * 50, box);
+        }
+        assert.equal(reads, 1, `expected 1 scrollHeight read within cooldown, got ${reads}`);
+    });
 };
 
 if (require.main === module) {

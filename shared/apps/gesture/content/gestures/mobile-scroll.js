@@ -57,25 +57,37 @@
         const getEdgeElement = () => state.edge.element || document.scrollingElement || document.documentElement;
 
         // Cache maxScrollTop theo phần tử: chỉ đọc scrollHeight/clientHeight khi phần tử đổi,
-        // khi bắt đầu chuỗi render/momentum mới, hoặc khi viewport resize — không đọc mỗi RAF.
+        // khi bắt đầu momentum mới, hoặc khi viewport resize — không đọc mỗi RAF. Khi trang mới
+        // tải còn đang giãn, giới hạn tần suất đọc lại nếu đích vẫn vượt đáy đã cache.
+        const MAX_REFRESH_COOLDOWN_MS = 120;
         let cachedMaxElement = null;
         let cachedMaxScrollTop = 0;
+        let cachedMaxRefreshedAt = 0;
         const refreshMaxScrollTop = (element) => {
             cachedMaxElement = element;
             cachedMaxScrollTop = Math.max(0, element.scrollHeight - element.clientHeight);
+            cachedMaxRefreshedAt = Date.now();
             return cachedMaxScrollTop;
         };
         const getMaxScrollTop = (element) => (element === cachedMaxElement ? cachedMaxScrollTop : refreshMaxScrollTop(element));
+        const maybeRefreshMaxScrollTop = (value, element) => {
+            const currentMax = getMaxScrollTop(element);
+            if (value > currentMax && Date.now() - cachedMaxRefreshedAt >= MAX_REFRESH_COOLDOWN_MS) {
+                return refreshMaxScrollTop(element);
+            }
+            return currentMax;
+        };
         const clampCachedScrollTop = (value, element) => Math.max(0, Math.min(value, getMaxScrollTop(element)));
         // Kẹp đích cuộn bằng max đã cache cho đường nóng touchmove: chỉ đọc lại
-        // scrollHeight/clientHeight khi đích vượt đáy đã cache (trang vô hạn dài thêm).
+        // scrollHeight/clientHeight khi đích vượt đáy đã cache (có cooldown tránh layout thrash lúc tải trang).
         const clampTargetScrollTop = (value, element) => {
-            if (value > getMaxScrollTop(element)) refreshMaxScrollTop(element);
+            maybeRefreshMaxScrollTop(value, element);
             return clampCachedScrollTop(value, element);
         };
         const invalidateMaxScrollTop = () => {
             cachedMaxElement = null;
             cachedMaxScrollTop = 0;
+            cachedMaxRefreshedAt = 0;
         };
         if (typeof addEventListener === 'function') {
             addEventListener('resize', invalidateMaxScrollTop, { passive: true });
@@ -90,8 +102,8 @@
             const step = (time) => {
                 const element = getEdgeElement();
                 // Trang vô hạn append nội dung giữa cử chỉ: đích vượt max đã cache thì đọc lại
-                // scrollHeight (rẻ, chỉ khi bị clamp) thay vì kẹt ở đáy cũ tới lần nhấc ngón sau.
-                if (state.edge.targetScrollTop > getMaxScrollTop(element)) refreshMaxScrollTop(element);
+                // scrollHeight (có cooldown) thay vì kẹt ở đáy cũ tới lần nhấc ngón sau.
+                maybeRefreshMaxScrollTop(state.edge.targetScrollTop, element);
                 const target = clampCachedScrollTop(state.edge.targetScrollTop, element);
                 if (reducedMotion) {
                     element.scrollTop = target;

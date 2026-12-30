@@ -24,6 +24,8 @@ module.exports = async ({ runTest, assert }) => {
             duration: 100,
             getBoundingClientRect: () => ({ left: 0, top: 500, right: 400, bottom: 725, width: 400, height: 225 })
         };
+        sandbox.document.querySelector = (sel) => (sel === 'video, audio' ? video : null);
+        sandbox.document.querySelectorAll = (sel) => (sel === 'video, audio' ? [video] : []);
         const seek = videoFloating.interactions.createTouchSwipeSeek(
             {
                 isFloatingGestureBlockedTarget: () => false,
@@ -80,6 +82,8 @@ module.exports = async ({ runTest, assert }) => {
                 duration: 100,
                 getBoundingClientRect: () => ({ left: 0, top: 500, right: 400, bottom: 725, width: 400, height: 225 })
             };
+            sandbox.document.querySelector = (sel) => (sel === 'video, audio' ? video : null);
+            sandbox.document.querySelectorAll = (sel) => (sel === 'video, audio' ? [video] : []);
             const seek = videoFloating.interactions.createTouchSwipeSeek(
                 {
                     isFloatingGestureBlockedTarget: () => false,
@@ -142,6 +146,8 @@ module.exports = async ({ runTest, assert }) => {
             duration: 100,
             getBoundingClientRect: () => ({})
         };
+        sandbox.document.querySelector = (sel) => (sel === 'video, audio' ? audio : null);
+        sandbox.document.querySelectorAll = (sel) => (sel === 'video, audio' ? [audio] : []);
         const seek = videoFloating.interactions.createTouchSwipeSeek(
             {
                 isFloatingGestureBlockedTarget: () => false,
@@ -174,6 +180,59 @@ module.exports = async ({ runTest, assert }) => {
         swipe();
         assert.ok(prevented > 0, 'playing audio still takes the swipe');
         assert.notEqual(audio.currentTime, 10);
+    });
+
+    await runTest('videoFloating touch seek: bỏ qua hit-test và getVideo trên trang không có media hoặc media đang tạm dừng', () => {
+        const sandbox = createSandbox();
+        load(sandbox, 'content/video-floating/constants.js');
+        load(sandbox, 'content/video-floating/core/utils.js');
+        const { videoFloating } = sandbox.GestureExtension;
+        videoFloating.core.config = {
+            TOUCH_SWITCH_VIDEO_EVENT: 'fvp-touch-switch-video',
+            isFeatureEnabled: () => true,
+            isBackgroundSeekExcluded: () => false,
+            getFeatureConfig: () => ({ ...videoFloating.DEFAULT_VIDEO_FLOATING_CONFIG, throttle: 0 })
+        };
+        videoFloating.interactions = {};
+        load(sandbox, 'content/video-floating/interactions/touch-swipe-seek.js');
+        let atPointCalls = 0;
+        let getVideoCalls = 0;
+        const pausedVideo = { tagName: 'VIDEO', isConnected: true, paused: true, currentTime: 0, duration: 100 };
+        let media = [];
+        sandbox.document.getElementsByTagName = (tag) => (tag === 'video' ? media : []);
+        const seek = videoFloating.interactions.createTouchSwipeSeek(
+            {
+                isFloatingGestureBlockedTarget: () => false,
+                getVideoAtPoint: () => {
+                    atPointCalls += 1;
+                    return null;
+                },
+                getVideo: () => {
+                    getVideoCalls += 1;
+                    return pausedVideo;
+                },
+                getFloatingActiveVideo: () => null,
+                getFloatedIframeSeekBridge: () => null
+            },
+            { showSeekNotice() {} }
+        );
+        seek.install();
+        const touchStart = () =>
+            sandbox.document.emit('touchstart', {
+                touches: [{ clientX: 5, clientY: 200 }],
+                cancelable: true,
+                preventDefault() {},
+                stopPropagation() {}
+            });
+
+        touchStart();
+        assert.equal(atPointCalls, 0, 'no media: must skip getVideoAtPoint on touchstart');
+        assert.equal(getVideoCalls, 0, 'no media: must skip getVideo on touchstart');
+
+        media = [pausedVideo];
+        touchStart();
+        assert.equal(atPointCalls, 1, 'paused video present: checks pointer target');
+        assert.equal(getVideoCalls, 0, 'only paused video: must skip getVideo priority scoring');
     });
 
     await runTest('videoFloating seek: cuộn ngang/phím mũi tên ngoài khung video không tua video ở chỗ khác trên trang', () => {

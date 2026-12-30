@@ -17,6 +17,7 @@
             lpFiredAt: 0,
             lp: { timer: null, active: false, x: 0, y: 0 },
             tap: { start: null, last: null },
+            uiCheck: { checked: false, target: null },
             edge: {
                 active: false,
                 element: null,
@@ -63,8 +64,6 @@
         const suppress = (ms = 500) => {
             state.suppressUntil = Date.now() + ms;
         };
-        // Shadow-DOM events are retargeted to the host at window; use the real target.
-        const realTargetOf = (event) => event.composedPath?.()[0] || event.target;
         const isMediaTarget = (el) => {
             let node = el;
             if (node?.nodeType === 3) node = node.parentElement;
@@ -124,6 +123,10 @@
         } = scroll.createScrollManager(state);
         const { clearTapStart } = stateManagers.createTapManager(state);
         const { cancelLongPress } = stateManagers.createLongPressManager(state);
+        const clearUiCheck = () => {
+            state.uiCheck.checked = false;
+            state.uiCheck.target = null;
+        };
         const resetEdgeGesture = () => {
             state.edge.active = false;
             state.edge.velocity = 0;
@@ -167,9 +170,14 @@
                 if (touch.isExtensionUiTarget(event)) {
                     cancelLongPress();
                     state.edge.active = false;
+                    clearUiCheck();
                     return;
                 }
-                if (!cfg.enabled || isEditable(realTargetOf(event))) return;
+                const path = event.composedPath?.() || [];
+                const target = path[0] || event.target;
+                state.uiCheck.checked = true;
+                state.uiCheck.target = event.target ?? null;
+                if (!cfg.enabled || isEditable(target)) return;
 
                 if (!event.touches || event.touches.length !== 1) {
                     cancelLongPress();
@@ -183,13 +191,13 @@
                     x: touchPoint.clientX,
                     y: touchPoint.clientY,
                     time: Date.now(),
-                    target: realTargetOf(event),
+                    target,
                     identifier: touchPoint.identifier,
                     cancelled: false
                 };
                 const edgeStrength = cfg.edge.enabled ? scroll.getEdgeStrength(touchPoint.clientX, cfg.edge.width, cfg.edge.side) : 0;
                 // Không tìm được phần tử cuộn thì không bật edge scroll, để cuộn gốc của trình duyệt hoạt động.
-                const edgeElement = edgeStrength > 0 ? scroll.findScrollTarget(event.composedPath?.() || []) : null;
+                const edgeElement = edgeStrength > 0 ? scroll.findScrollTarget(path) : null;
                 if (edgeElement) {
                     state.edge.active = true;
                     state.edge.element = edgeElement;
@@ -244,10 +252,12 @@
             if (!snapshot.enabled || (!state.lp.active && !state.edge.active && !state.tap.start)) {
                 return;
             }
-            if (touch.isExtensionUiTarget(event)) {
+            const needsUiCheck = !state.uiCheck.checked || (event.target && event.target !== state.uiCheck.target);
+            if (needsUiCheck && touch.isExtensionUiTarget(event)) {
                 cancelLongPress();
                 resetEdgeGesture();
                 clearTapStart();
+                clearUiCheck();
                 return;
             }
             const touchList = event.touches;
@@ -327,6 +337,12 @@
                 edge.lastTime = Date.now();
                 return;
             }
+            // Nếu trình duyệt đã bắt đầu cuộn gốc trước khi kịp khóa 8px, touchmove sẽ có
+            // cancelable === false. Nhả lại cho cuộn gốc thay vì để JS scrollTop đánh nhau với compositor.
+            if (event.cancelable === false) {
+                resetEdgeGesture();
+                return;
+            }
 
             if (justLockedY && edge.element) {
                 // Trước khi khóa hướng, trình duyệt đã tự cuộn native vài px đầu; neo lại đích
@@ -401,6 +417,7 @@
                 if (state.tap.start && matchesId(state.tap.start.identifier)) clearTapStart();
                 return;
             }
+            clearUiCheck();
 
             if (state.lp.active && matchesId(state.lp.identifier)) {
                 cancelLongPress();
@@ -506,6 +523,9 @@
                 if (state.tap.start && matchesId(state.tap.start.identifier)) {
                     clearTapStart();
                 }
+                if (!event?.touches || event.touches.length === 0) {
+                    clearUiCheck();
+                }
             },
             { capture: true, passive: true }
         );
@@ -514,6 +534,7 @@
             cancelLongPress();
             resetEdgeGesture();
             clearTapStart();
+            clearUiCheck();
         };
         if (typeof window?.addEventListener === 'function') {
             addListener(window, 'blur', cancelOnInterrupt);
@@ -547,6 +568,7 @@
                 state.edge.velocityTime = 0;
                 state.edge.lock = null;
                 clearTapStart();
+                clearUiCheck();
                 touchMoveListeners.splice(0).forEach((remove) => remove());
                 touchEndListeners.splice(0).forEach((remove) => remove());
                 listeners.splice(0).forEach((remove) => remove());
