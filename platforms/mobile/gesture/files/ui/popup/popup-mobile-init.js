@@ -1,19 +1,31 @@
 (() => {
     // Mobile popup viewports are sized by content, so 100vh/100dvh resolve to the
-    // small initial height and the sheet grows progressively. Pin an explicit pixel
-    // height before first paint (same pattern as session's platform-flags.js), then
-    // keep it in sync with visualViewport/orientation: rotating to landscape must
-    // shrink the sheet instead of overflowing (min-height: 600px is dropped in
-    // landscape in popup-mobile.css).
+    // small initial height. Pin an explicit pixel height before first paint (same
+    // pattern as session's platform-flags.js), then keep it in sync with
+    // visualViewport/orientation/resize. Take the MAXIMUM of every reported
+    // height instead of preferring visualViewport/innerHeight: at first paint
+    // those two can be tiny in a content-sized viewport (and innerWidth >
+    // innerHeight can misread as landscape), which would pin the sheet short
+    // forever because the sheet height itself feeds back into them. Screen
+    // dimensions are physical and constant, so the max is stable and maximal;
+    // in landscape screen.height is the short side, which still covers the
+    // visual viewport, and the keyboard no longer shrinks the sheet (the
+    // popup scrolls internally instead).
     const computePopupHeight = () => {
         const s = window.screen || {};
         const vv = window.visualViewport;
-        const landscape = (typeof s.orientation?.type === 'string' && s.orientation.type.startsWith('landscape'))
-            || window.innerWidth > window.innerHeight;
-        if (landscape && typeof vv?.height === 'number' && vv.height > 0) return vv.height;
-        if (typeof s.height === 'number' && s.height > 0) return s.height;
-        if (typeof s.availHeight === 'number' && s.availHeight > 0) return s.availHeight;
-        return typeof vv?.height === 'number' && vv.height > 0 ? vv.height : 0;
+        const candidates = [
+            s.height,
+            s.availHeight,
+            vv?.height,
+            window.innerHeight,
+            document.documentElement?.clientHeight,
+        ];
+        let max = 0;
+        for (const v of candidates) {
+            if (typeof v === 'number' && Number.isFinite(v) && v > max) max = v;
+        }
+        return max;
     };
     const applyPopupHeight = () => {
         const h = computePopupHeight();
@@ -29,6 +41,7 @@
     try {
         window.visualViewport?.addEventListener('resize', applyPopupHeight);
         window.addEventListener?.('orientationchange', applyPopupHeight);
+        window.addEventListener?.('resize', applyPopupHeight);
     } catch {
         // Static pin from first paint still applies.
     }
