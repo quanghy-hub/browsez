@@ -24,7 +24,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { packZip, resolveBuildDate } from './pack-zip.mjs';
+import { collectIncludes, compareBytes, resolveBuildDate, writeZip } from './pack-zip.mjs';
 import { assertPinnedId, loadPinnedIds, loadSigningKey, packCrx } from './pack-crx.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -33,6 +33,7 @@ const ROOT_DIR = path.resolve(__dirname, '..', '..');
 const DEFAULT_OUT_DIR = path.join(ROOT_DIR, 'dist-mobile');
 const PINNED_IDS_FILE = path.join(ROOT_DIR, 'platforms', 'mobile', 'crx-ids.json');
 const VERSIONS_FILE = path.join(ROOT_DIR, 'platforms', 'mobile', 'versions.json');
+const GENERATED_BANNER_RE = /^( \* Generated: )[0-9T:.-]+Z$/gm;
 
 /**
  * Env handed to the per-app prebuild. An explicit whitelist, not `...process.env`:
@@ -100,15 +101,125 @@ export function assertVersionBumped(name, version, versions, appDir = name) {
   const recorded = versions?.[name];
   if (typeof recorded !== 'string' || !recorded) {
     throw new Error(
-      `Bump version: "${name}" is missing from platforms/mobile/versions.json — add "${version}" there and in shared/apps/${appDir}/manifest.json.`,
+      `Bump version: "${name}" is missing from platforms/mobile/versions.json — record its published version there and keep shared/apps/${appDir}/manifest.json higher.`,
     );
   }
   if (compareVersions(version, recorded) <= 0) {
     throw new Error(
-      `Bump version: ${name} manifest says ${version} but platforms/mobile/versions.json records ${recorded} as published — set both to ${nextPatchVersion(recorded)} or higher (Android refuses to install over an equal version).`,
+      `Bump version: ${name} manifest says ${version} but platforms/mobile/versions.json records ${recorded} as published — bump shared/apps/${appDir}/manifest.json to ${nextPatchVersion(recorded)} or higher (Android refuses to install over an equal version).`,
     );
   }
   return { recorded, version };
+}
+
+/**
+ * Fails only if the manifest version is missing from versions.json or lower than
+ * the recorded baseline. Equal versions are allowed so untouched sibling apps
+ * (or workflow-only commits) do not require fake bumps; content changes at an
+ * equal version are caught by evaluatePublishedRelease() using payloadSha256.
+ *
+ * @param {string} name
+ * @param {string} version
+ * @param {Record<string, string>} versions
+ * @param {string} [appDir]
+ * @returns {{ recorded: string, version: string }}
+ */
+export function assertVersionNotDowngraded(name, version, versions, appDir = name) {
+  const recorded = versions?.[name];
+  if (typeof recorded !== 'string' || !recorded) {
+    throw new Error(
+      `Missing baseline: "${name}" is missing from platforms/mobile/versions.json — record "${version}" there.`,
+    );
+  }
+  if (compareVersions(version, recorded) < 0) {
+    throw new Error(
+      `Version downgrade: ${name} manifest says ${version} but platforms/mobile/versions.json records ${recorded} as published — set shared/apps/${appDir}/manifest.json to ${recorded} or higher (Android forbids downgrades).`,
+    );
+  }
+  return { recorded, version };
+}
+
+/**
+ * Computes a timestamp-independent SHA-256 over the exact files packed into a zip.
+ * Strips the generated banner timestamp on dist/*.{js,css} so an untouched app
+ * keeps the same hash across commits regardless of HEAD commit date.
+ *
+ * @param {Array<{name: string, directory?: boolean, data?: Buffer}>} files
+ * @returns {string}
+ */
+export function computePayloadSha256(files) {
+  const hash = crypto.createHash('sha256');
+  const sorted = files
+    .filter((file) => !file.directory)
+    .map((file) => ({ name: file.name.replace(/\\/g, '/'), data: file.data ?? Buffer.alloc(0) }))
+    .sort((a, b) => compareBytes(a.name, b.name));
+  for (const file of sorted) {
+    let content = file.data;
+    if (/^dist\/.*\.(?:js|css)$/.test(file.name)) {
+      content = Buffer.from(content.toString('utf8').replace(GENERATED_BANNER_RE, '$1<normalized>'), 'utf8');
+    }
+    hash.update(`${file.name}\0${content.byteLength}\0`);
+    hash.update(content);
+    hash.update('\n');
+  }
+  return hash.digest('hex');
+}
+
+/**
+ * Compares the freshly built release.json against the currently published
+ * release.json (if any) and the committed versions.json baseline.
+ *
+ * @param {{ currentRelease: { extensions: Array<any> }, previousRelease?: { extensions?: Array<any> } | null, publishedVersions?: Record<string, string> }} args
+ * @returns {{ errors: string[], changed: string[], unchanged: string[], needsPublish: boolean }}
+ */
+export function evaluatePublishedRelease({ currentRelease, previousRelease = null, publishedVersions = {} }) {
+  const errors = [];
+  const changed = [];
+  const unchanged = [];
+  const prevByName = new Map((previousRelease?.extensions ?? []).map((ext) => [ext.name, ext]));
+
+  for (const ext of currentRelease?.extensions ?? []) {
+    const id = ext.name.replace(/^mobile-/, '');
+    const baseline = publishedVersions?.[id];
+    if (baseline && compareVersions(ext.version, baseline) < 0) {
+      errors.push(
+        `Version downgrade: ${ext.name} manifest says ${ext.version} but platforms/mobile/versions.json records ${baseline} — set shared/apps/${id}/manifest.json to ${baseline} or higher.`,
+      );
+      continue;
+    }
+
+    const prev = prevByName.get(ext.name);
+    if (!prev) {
+      changed.push(`${id} ${ext.version}`);
+      continue;
+    }
+
+    const cmp = compareVersions(ext.version, prev.version);
+    if (cmp < 0) {
+      errors.push(
+        `Version downgrade: ${ext.name} manifest says ${ext.version} but live release has ${prev.version} — Android forbids downgrades.`,
+      );
+      continue;
+    }
+    if (cmp > 0) {
+      changed.push(`${id} ${ext.version}`);
+      continue;
+    }
+    if (prev.payloadSha256 && ext.payloadSha256) {
+      if (prev.payloadSha256 !== ext.payloadSha256) {
+        errors.push(
+          `Bump version: ${ext.name} content changed since published ${prev.version} — bump shared/apps/${id}/manifest.json (and package.json) to ${nextPatchVersion(prev.version)} or higher (Android refuses to install over an equal version).`,
+        );
+      } else {
+        unchanged.push(`${id} ${ext.version}`);
+      }
+      continue;
+    }
+    // Transition run: previous live release predates payloadSha256, so publish once to stamp it.
+    changed.push(`${id} ${ext.version}`);
+  }
+
+  return { errors, changed, unchanged, needsPublish: errors.length === 0 && changed.length > 0 };
 }
 
 /**
@@ -187,7 +298,8 @@ async function buildMobilePackages(outDir = DEFAULT_OUT_DIR) {
   const pins = await loadPinnedIds(PINNED_IDS_FILE);
   const publishedVersions = await loadPublishedVersions();
   const ephemeralBuild = process.env.BROWSEZ_CRX_EPHEMERAL === '1';
-  const buildEnv = prebuildEnv(process.env, Math.floor(resolveBuildDate(ROOT_DIR).getTime() / 1000));
+  const buildDate = resolveBuildDate(ROOT_DIR);
+  const buildEnv = prebuildEnv(process.env, Math.floor(buildDate.getTime() / 1000));
 
   for (const ext of MOBILE_EXTENSIONS) {
     console.log(`▶ Processing [${ext.name}]...`);
@@ -199,7 +311,7 @@ async function buildMobilePackages(outDir = DEFAULT_OUT_DIR) {
 
     const { version } = JSON.parse(await readFile(path.join(ext.dir, 'manifest.json'), 'utf8'));
     try {
-      assertVersionBumped(ext.id, version, publishedVersions, ext.id);
+      assertVersionNotDowngraded(ext.id, version, publishedVersions, ext.id);
     } catch (error) {
       // BROWSEZ_CRX_EPHEMERAL builds are throwaway smoke tests (quality gate) and are never published.
       if (!ephemeralBuild) throw error;
@@ -211,12 +323,9 @@ async function buildMobilePackages(outDir = DEFAULT_OUT_DIR) {
       await rm(zipPath, { force: true });
     }
 
-    const packResult = await packZip({
-      rootDir: ext.dir,
-      zipPath,
-      includes: ext.includes,
-      excludes: ext.excludes,
-    });
+    const entries = await collectIncludes(ext.dir, ext.includes, { excludes: ext.excludes });
+    const payloadSha256 = computePayloadSha256(entries);
+    const packResult = await writeZip(zipPath, entries, { date: buildDate });
 
     // A zip without manifest.json is uninstallable, whatever else it holds.
     if (!packResult.names.includes('manifest.json')) {
@@ -240,6 +349,7 @@ async function buildMobilePackages(outDir = DEFAULT_OUT_DIR) {
       name: ext.name,
       version,
       extensionId: crxResult.extensionId,
+      payloadSha256,
       zip: { file: ext.zipFileName, sha256, bytes: packResult.byteSize },
       crx: { file: crxFileName, sha256: crxSha256, bytes: crxResult.byteSize },
     });

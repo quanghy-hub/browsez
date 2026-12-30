@@ -6,7 +6,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   assertVersionBumped,
+  assertVersionNotDowngraded,
   compareVersions,
+  computePayloadSha256,
+  evaluatePublishedRelease,
   loadPublishedVersions,
   nextPatchVersion,
   prebuildEnv,
@@ -29,7 +32,7 @@ test('nextPatchVersion suggests a version Android will install over', () => {
   assert.equal(nextPatchVersion('0.4.0'), '0.4.1');
 });
 
-test('assertVersionBumped rejects the same or an older version with a bump instruction', () => {
+test('assertVersionBumped rejects the same or an older version with a clear bump instruction', () => {
   const published = { gesture: '1.6.1' };
 
   let message = '';
@@ -42,7 +45,8 @@ test('assertVersionBumped rejects the same or an older version with a bump instr
   );
   assert.match(message, /Bump version: gesture manifest says 1\.6\.1/);
   assert.match(message, /versions\.json records 1\.6\.1/);
-  assert.match(message, /set both to 1\.6\.2 or higher/);
+  assert.match(message, /bump shared\/apps\/gesture\/manifest\.json to 1\.6\.2 or higher/);
+  assert.doesNotMatch(message, /set both/);
   assert.equal(message.split('\n').length, 1, 'the instruction must stay on one line');
 
   assert.throws(() => assertVersionBumped('gesture', '1.6.0', published), /Bump version/);
@@ -50,6 +54,101 @@ test('assertVersionBumped rejects the same or an older version with a bump instr
 
   assert.deepEqual(assertVersionBumped('gesture', '1.6.2', published), { recorded: '1.6.1', version: '1.6.2' });
   assert.deepEqual(assertVersionBumped('gesture', '1.7.0', published), { recorded: '1.6.1', version: '1.7.0' });
+});
+
+test('assertVersionNotDowngraded allows equal versions and rejects downgrades', () => {
+  const published = { gesture: '1.6.19' };
+  assert.deepEqual(assertVersionNotDowngraded('gesture', '1.6.19', published), { recorded: '1.6.19', version: '1.6.19' });
+  assert.deepEqual(assertVersionNotDowngraded('gesture', '1.6.20', published), { recorded: '1.6.19', version: '1.6.20' });
+  assert.throws(() => assertVersionNotDowngraded('gesture', '1.6.18', published), /Version downgrade/);
+  assert.throws(() => assertVersionNotDowngraded('homepage', '1.1.15', published), /Missing baseline/);
+});
+
+test('computePayloadSha256 ignores generated banner timestamps on dist bundles but detects real changes', () => {
+  const baseA = [
+    { name: 'manifest.json', directory: false, data: Buffer.from('{"version":"1.6.19"}') },
+    { name: 'dist/content-bundle.js', directory: false, data: Buffer.from('/**\n * Generated: 2026-12-29T01:00:00.000Z\n */\nconsole.log(1);\n') },
+  ];
+  const baseB = [
+    { name: 'dist/content-bundle.js', directory: false, data: Buffer.from('/**\n * Generated: 2026-12-30T09:59:59.000Z\n */\nconsole.log(1);\n') },
+    { name: 'manifest.json', directory: false, data: Buffer.from('{"version":"1.6.19"}') },
+  ];
+  const changed = [
+    { name: 'manifest.json', directory: false, data: Buffer.from('{"version":"1.6.19"}') },
+    { name: 'dist/content-bundle.js', directory: false, data: Buffer.from('/**\n * Generated: 2026-12-30T09:59:59.000Z\n */\nconsole.log(2);\n') },
+  ];
+
+  assert.equal(computePayloadSha256(baseA), computePayloadSha256(baseB));
+  assert.notEqual(computePayloadSha256(baseA), computePayloadSha256(changed));
+});
+
+test('evaluatePublishedRelease enforces bump on changed payloads without forcing fake bumps on untouched apps', () => {
+  const prev = {
+    extensions: [
+      { name: 'mobile-gesture', version: '1.6.19', payloadSha256: 'hash-g1' },
+      { name: 'mobile-homepage', version: '1.1.15', payloadSha256: 'hash-h1' },
+    ],
+  };
+  const baseline = { gesture: '1.6.19', homepage: '1.1.15' };
+
+  // All unchanged: passes and skips republish.
+  const same = evaluatePublishedRelease({ currentRelease: prev, previousRelease: prev, publishedVersions: baseline });
+  assert.deepEqual(same.errors, []);
+  assert.equal(same.needsPublish, false);
+  assert.deepEqual(same.unchanged, ['gesture 1.6.19', 'homepage 1.1.15']);
+
+  // Only gesture bumped & changed: passes and publishes.
+  const gestureBumped = evaluatePublishedRelease({
+    currentRelease: {
+      extensions: [
+        { name: 'mobile-gesture', version: '1.6.20', payloadSha256: 'hash-g2' },
+        { name: 'mobile-homepage', version: '1.1.15', payloadSha256: 'hash-h1' },
+      ],
+    },
+    previousRelease: prev,
+    publishedVersions: baseline,
+  });
+  assert.deepEqual(gestureBumped.errors, []);
+  assert.equal(gestureBumped.needsPublish, true);
+  assert.deepEqual(gestureBumped.changed, ['gesture 1.6.20']);
+
+  // Homepage content changed without bumping version: fails.
+  const forgotBump = evaluatePublishedRelease({
+    currentRelease: {
+      extensions: [
+        { name: 'mobile-gesture', version: '1.6.19', payloadSha256: 'hash-g1' },
+        { name: 'mobile-homepage', version: '1.1.15', payloadSha256: 'hash-h2' },
+      ],
+    },
+    previousRelease: prev,
+    publishedVersions: baseline,
+  });
+  assert.equal(forgotBump.needsPublish, false);
+  assert.equal(forgotBump.errors.length, 1);
+  assert.match(forgotBump.errors[0], /Bump version: mobile-homepage content changed since published 1\.1\.15/);
+
+  // Downgrade below live release: fails.
+  const downgrade = evaluatePublishedRelease({
+    currentRelease: {
+      extensions: [
+        { name: 'mobile-gesture', version: '1.6.18', payloadSha256: 'hash-g0' },
+        { name: 'mobile-homepage', version: '1.1.15', payloadSha256: 'hash-h1' },
+      ],
+    },
+    previousRelease: prev,
+    publishedVersions: baseline,
+  });
+  assert.equal(downgrade.errors.length, 1);
+  assert.match(downgrade.errors[0], /Version downgrade/);
+
+  // Transition run (legacy release.json without payloadSha256): publishes once to stamp hashes.
+  const legacy = evaluatePublishedRelease({
+    currentRelease: prev,
+    previousRelease: { extensions: [{ name: 'mobile-gesture', version: '1.6.19' }, { name: 'mobile-homepage', version: '1.1.15' }] },
+    publishedVersions: baseline,
+  });
+  assert.deepEqual(legacy.errors, []);
+  assert.equal(legacy.needsPublish, true);
 });
 
 test('the recorded versions file exists, is valid JSON and covers every mobile extension', async () => {

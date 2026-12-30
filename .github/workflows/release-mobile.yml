@@ -12,16 +12,23 @@ on:
     paths:
       - 'platforms/mobile/**'
       - 'shared/**'
-      # reel chỉ có bản Chrome/Firefox (không có trên mobile): sửa reel không cần release mobile
+      # Các phần không đi vào gói mobile extension (gesture, homepage, session)
       - '!shared/apps/reel/**'
       - '!shared/native-host-reel/**'
+      - '!shared/apps/pacs/**'
+      - '!shared/firefox-dev/**'
+      - '!shared/media-detector/**'
+      - '!shared/worker/**'
+      - '!shared/tests/**'
+      - '!shared/apps/*/tests/**'
+      - '!**/*.md'
       - 'package.json'
       - 'package-lock.json'
       - '.github/workflows/release-mobile.yml'
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release tag (ví dụ: v1.0.0 hoặc mobile-latest)'
+        description: 'Release tag (ví dụ: mobile-v1.6.20 hoặc mobile-latest)'
         required: false
         default: 'mobile-latest'
       draft:
@@ -43,7 +50,7 @@ permissions: {}
 
 jobs:
   # Release chỉ chạy khi toàn bộ quality gate (sync, manifest, lint, typecheck,
-  # test, build smoke) pass — tránh phát hành bản chưa kiểm tra.
+  # test, coverage, build smoke, reproducible check) pass.
   quality:
     name: Quality Gate
     uses: ./.github/workflows/quality.yml
@@ -53,8 +60,7 @@ jobs:
   build-and-release:
     name: Build & Publish Mobile Extensions for Android
     needs: quality
-    # Pin Ubuntu 24.04 (LTS) thay vì ubuntu-latest để tránh tự đổi môi trường
-    # khi ubuntu-latest migrate sang Ubuntu 26 (19/10/2026).
+    # Pin Ubuntu 24.04 (LTS) thay vì ubuntu-latest để tránh tự đổi môi trường.
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -74,6 +80,40 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Determine Release Tag
+        id: release_info
+        env:
+          INPUT_TAG: ${{ inputs.tag_name }}
+          INPUT_DRAFT: ${{ inputs.draft }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          DRAFT=false
+          PRERELEASE=false
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TRIMMED="$(printf '%s' "$INPUT_TAG" | xargs)"
+            TAG="${TRIMMED:-mobile-latest}"
+            [ "$INPUT_DRAFT" = "true" ] && DRAFT=true
+            [ "$INPUT_PRERELEASE" = "true" ] && PRERELEASE=true
+          elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          else
+            TAG="mobile-latest"
+          fi
+          if ! git check-ref-format "refs/tags/$TAG"; then
+            echo "::error::Invalid tag name: $TAG"
+            exit 1
+          fi
+          if [ "$TAG" = "mobile-latest" ] && { [ "$DRAFT" = "true" ] || [ "$PRERELEASE" = "true" ]; }; then
+            echo "::error::Cannot publish mobile-latest as draft or prerelease (would affect the live rolling release). Use a dedicated tag name."
+            exit 1
+          fi
+          {
+            echo "tag=$TAG"
+            echo "draft=$DRAFT"
+            echo "prerelease=$PRERELEASE"
+          } >> "$GITHUB_OUTPUT"
+
       # Khoá ký nằm trong secrets để ID extension không đổi giữa các bản; thiếu khoá thì build thất bại.
       # ID phải khớp platforms/mobile/crx-ids.json.
       - name: Build mobile zip + signed CRX packages
@@ -83,35 +123,50 @@ jobs:
           BROWSEZ_CRX_KEY_MOBILE_SESSION: ${{ secrets.BROWSEZ_CRX_KEY_MOBILE_SESSION }}
         run: npm run build:mobile
 
-      - name: Determine Release Tag
-        id: release_info
-        env:
-          # Input của workflow_dispatch đi qua env, không nội suy thẳng vào script.
-          INPUT_TAG: ${{ github.event.inputs.tag_name }}
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            TAG="${INPUT_TAG:-mobile-latest}"
-          elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            TAG="${GITHUB_REF#refs/tags/}"
-          else
-            # Push lên main: rolling release duy nhất, luôn cập nhật asset mới nhất
-            TAG="mobile-latest"
-          fi
-          if ! git check-ref-format "refs/tags/$TAG"; then
-            echo "::error::Invalid tag name: $TAG"
-            exit 1
-          fi
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+      - name: Verify SHA256 checksums
+        run: (cd dist-mobile && sha256sum -c SHA256SUMS.txt)
 
-      - name: Generate release notes
+      # So payload + version với release mobile-latest đang live:
+      # - Chặn hạ version hoặc sửa nội dung app mà quên tăng version.
+      # - App không đổi thì giữ nguyên version, không bắt bump giả.
+      - name: Validate versions against live release
+        id: release_check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release_info.outputs.tag }}
+        run: |
+          ARGS=(--current dist-mobile/release.json --versions platforms/mobile/versions.json --github-output "$GITHUB_OUTPUT")
+          PREV_RELEASE="$RUNNER_TEMP/prev-release.json"
+          if gh release view mobile-latest --repo "$GITHUB_REPOSITORY" --json name -q .name > "$RUNNER_TEMP/prev-title.txt" 2>/dev/null; then
+            echo "prev_title=$(cat "$RUNNER_TEMP/prev-title.txt")" >> "$GITHUB_OUTPUT"
+            if [ "$TAG" = "mobile-latest" ]; then
+              gh release download mobile-latest --repo "$GITHUB_REPOSITORY" --pattern release.json --output "$PREV_RELEASE" --clobber
+              ARGS+=(--previous "$PREV_RELEASE")
+            fi
+          else
+            echo "prev_title=" >> "$GITHUB_OUTPUT"
+          fi
+          node shared/scripts/check-mobile-release.mjs "${ARGS[@]}"
+
+      - name: Generate release notes and title
+        id: release_meta
         env:
           REPO: ${{ github.repository }}
           TAG: ${{ steps.release_info.outputs.tag }}
+          CHANGED: ${{ steps.release_check.outputs.changed }}
         run: |
-          node shared/scripts/release-notes.mjs \
-            --release dist-mobile/release.json --repo "$REPO" --tag "$TAG" \
+          ARGS=(
+            --release dist-mobile/release.json
+            --repo "$REPO"
+            --tag "$TAG"
             --out dist-mobile/RELEASE_NOTES.md
+            --title-out dist-mobile/RELEASE_TITLE.txt
+          )
+          if [ -n "$CHANGED" ]; then
+            ARGS+=(--changed "$CHANGED")
+          fi
+          node shared/scripts/release-notes.mjs "${ARGS[@]}"
+          echo "title=$(cat dist-mobile/RELEASE_TITLE.txt)" >> "$GITHUB_OUTPUT"
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -128,28 +183,17 @@ jobs:
             dist-mobile/release.json
           retention-days: 90
 
-      # Tạo lại release mobile-latest mỗi lần chạy: GitHub xếp nhãn Latest và thứ tự danh
-      # sách theo ngày tạo release, nên chỉ cập nhật asset tại chỗ khiến bản rolling cũ
-      # (từ 09/2026) mãi đứng dưới các bản versioned dù asset đã mới.
-      - name: Recreate rolling release
-        if: steps.release_info.outputs.tag == 'mobile-latest'
+      - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.release_info.outputs.tag }}
+          DRAFT: ${{ steps.release_info.outputs.draft }}
+          PRERELEASE: ${{ steps.release_info.outputs.prerelease }}
+          TITLE: ${{ steps.release_meta.outputs.title }}
+          PREV_TITLE: ${{ steps.release_check.outputs.prev_title }}
+          NEEDS_PUBLISH: ${{ steps.release_check.outputs.needs_publish }}
         run: |
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
-          fi
-
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
-        with:
-          tag_name: ${{ steps.release_info.outputs.tag }}
-          target_commitish: ${{ github.sha }}
-          name: "Browsez Mobile for Android (${{ steps.release_info.outputs.tag }})"
-          draft: ${{ github.event.inputs.draft || false }}
-          prerelease: ${{ github.event.inputs.prerelease || false }}
-          files: |
+          ASSETS=(
             dist-mobile/mobile-gesture.zip
             dist-mobile/mobile-gesture.crx
             dist-mobile/mobile-homepage.zip
@@ -158,21 +202,63 @@ jobs:
             dist-mobile/mobile-session.crx
             dist-mobile/SHA256SUMS.txt
             dist-mobile/release.json
-          body_path: dist-mobile/RELEASE_NOTES.md
+          )
 
-      # Chốt nhãn Latest của GitHub: bản rolling mobile-latest luôn là Latest ở đầu trang
-      # Releases; bản gắn tag versioned không tranh Latest (bỏ qua khi chạy prerelease).
-      - name: Set Latest flag on GitHub release
-        if: github.event.inputs.prerelease != 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.release_info.outputs.tag }}
-        run: |
           if [ "$TAG" = "mobile-latest" ]; then
-            LATEST=true
-          else
-            LATEST=false
+            if [ "$NEEDS_PUBLISH" != "true" ]; then
+              if [ "$PREV_TITLE" != "$TITLE" ]; then
+                gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TITLE" --notes-file dist-mobile/RELEASE_NOTES.md --latest
+                echo "Updated $TAG metadata only (all payloads unchanged)."
+              else
+                echo "No mobile extension changed; skipping $TAG republish."
+              fi
+              exit 0
+            fi
+
+            # Dời git tag trước khi thay release object (không xoá tag trước),
+            # giữ persist-credentials: false bằng cách cập nhật ref qua gh api.
+            if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" >/dev/null 2>&1; then
+              gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG" -f sha="$GITHUB_SHA" -F force=true >/dev/null
+            else
+              gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" >/dev/null
+            fi
+
+            # GitHub xếp nhãn Latest và thứ tự danh sách Releases theo created_at của release object,
+            # nên tạo lại release mobile-latest sau khi toàn bộ build + kiểm tra đã pass.
+            if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes
+            fi
+
+            for attempt in 1 2 3; do
+              if gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+                --verify-tag \
+                --title "$TITLE" \
+                --notes-file dist-mobile/RELEASE_NOTES.md \
+                --latest \
+                "${ASSETS[@]}"; then
+                exit 0
+              fi
+              echo "::warning::gh release create failed (attempt $attempt/3), retrying in 5s..."
+              sleep 5
+            done
+            echo "::error::Failed to recreate $TAG after 3 attempts (artifacts are still saved in this run)."
+            exit 1
           fi
-          RELEASE_ID=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.id')
-          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" -f make_latest="$LATEST" >/dev/null
-          echo "$TAG make_latest=$LATEST"
+
+          # Release có version là bất biến: không ghi đè release đã tồn tại.
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Release $TAG already exists. Tag a new version instead of overwriting."
+            exit 1
+          fi
+
+          CREATE_ARGS=(
+            "$TAG"
+            --repo "$GITHUB_REPOSITORY"
+            --target "$GITHUB_SHA"
+            --title "$TITLE"
+            --notes-file dist-mobile/RELEASE_NOTES.md
+            --latest=false
+          )
+          [ "$DRAFT" = "true" ] && CREATE_ARGS+=(--draft)
+          [ "$PRERELEASE" = "true" ] && CREATE_ARGS+=(--prerelease)
+          gh release create "${CREATE_ARGS[@]}" "${ASSETS[@]}"

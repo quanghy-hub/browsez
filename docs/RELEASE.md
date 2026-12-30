@@ -19,27 +19,18 @@ Lint và typecheck cần dependency của từng app: `npm --prefix shared/apps/
 
 Không tin báo cáo "xong" của agent. Đưa output ra.
 
-## 1. Tăng version (bắt buộc với mobile)
+## 1. Tăng version (bắt buộc khi sửa app mobile)
 
-Android chỉ cài đè khi `version` trong manifest **cao hơn** bản đang cài; bằng nhau cũng bị từ chối. Nên phải sửa **hai** chỗ:
+Android chỉ cài đè khi `version` trong manifest **cao hơn** bản đang cài; bằng nhau cũng bị từ chối.
 
-1. `version` trong `shared/apps/<app>/manifest.json` (app mobile: `gesture`, `homepage`, `session`).
-2. Entry tương ứng trong [platforms/mobile/versions.json](../platforms/mobile/versions.json) — file ghi version đã phát hành gần nhất của từng gói mobile.
+1. Tăng `version` trong `shared/apps/<app>/manifest.json` (và `package.json` / `package-lock.json` tương ứng; với `gesture` kèm `platforms/firefoxz/gesture/files/package*.json`).
+2. [platforms/mobile/versions.json](../platforms/mobile/versions.json) ghi **mốc version đã phát hành trước đó** (không đặt bằng version mới trước khi release).
 
-`build:mobile` đọc manifest trong `dist/mobile/<app>`, so với `versions.json`, và **thất bại** nếu version `<=` số đã ghi. Thông báo lỗi tự nói cần làm gì, ví dụ:
+Khi đóng gói, [pack-mobile.mjs](../shared/scripts/pack-mobile.mjs) chặn hạ version (`<` mốc trong `versions.json`) và ghi `payloadSha256` (hash nội dung file đã pack, chuẩn hoá timestamp banner) vào `dist-mobile/release.json`. Trong CI, [check-mobile-release.mjs](../shared/scripts/check-mobile-release.mjs) so trực tiếp với `release.json` của `mobile-latest` đang live:
 
-```
-Bump version: mobile-gesture manifest says 1.6.2 but platforms/mobile/versions.json
-records 1.6.2 as published — set both to 1.6.3 or higher
-```
-
-Hoặc khi thiếu khoá:
-
-```
-Bump version: "mobile-gesture" is missing from platforms/mobile/versions.json
-```
-
-Cứ làm đúng theo câu lệnh trong thông báo: tên khoá là tên gói mà script tra cứu. Logic ở `assertVersionBumped` trong [pack-mobile.mjs](../shared/scripts/pack-mobile.mjs).
+- **App không đổi** (`version == live` và `payloadSha256 == live`): giữ nguyên version, không bắt bump giả.
+- **App có đổi nội dung nhưng quên tăng version** (`version == live` và `payloadSha256 != live`): **thất bại** kèm lệnh bump patch.
+- **Hạ version** (`version < live` hoặc `< versions.json`): **thất bại**.
 
 Chỉ bump app thật sự đổi. Không bump cả ba cho "đồng bộ" — mỗi lần bump là một lần mọi máy phải tải bản mới.
 
@@ -55,7 +46,7 @@ Script chạy prebuild từng app mobile vào `dist/mobile/<app>`, rồi đóng 
 
 - `mobile-gesture.zip` / `.crx`, `mobile-homepage.zip` / `.crx`, `mobile-session.zip` / `.crx`
 - `SHA256SUMS.txt`
-- `release.json` (commit, thời điểm build, version, extension ID, sha256 của từng file)
+- `release.json` (commit, thời điểm build, version, extension ID, `payloadSha256`, sha256 của từng file)
 
 Khoá ký lấy theo thứ tự: biến `BROWSEZ_CRX_KEY_<TÊN>` (CI secret, nội dung PEM), rồi `<name>.pem` trong `BROWSEZ_CRX_KEY_DIR` (mặc định `~/.config/browsez`). Thiếu khoá là build dừng: script không tự tạo khoá, vì khoá mới sẽ đổi ID extension.
 
@@ -67,26 +58,28 @@ ID sinh ra phải khớp [platforms/mobile/crx-ids.json](../platforms/mobile/crx
 BROWSEZ_CRX_EPHEMERAL=1 npm run build:mobile
 ```
 
-Ký bằng khoá tạm, bỏ qua kiểm tra ghim ID và bỏ qua bước so version. Dùng cho máy không có secret và cho PR từ fork. **Không bao giờ phát hành bản này**: ID khác, và version gate đã bị bỏ qua.
+Ký bằng khoá tạm, bỏ qua kiểm tra ghim ID và bỏ qua kiểm tra version. Dùng cho máy không có secret và cho PR từ fork. **Không bao giờ phát hành bản này**: ID khác, và version gate đã bị bỏ qua.
 
 ### 2.3. Phát hành lên GitHub Release
 
-Push lên `main` chạm `platforms/mobile/**` hoặc `shared/**` (trừ `shared/apps/reel/**` và `shared/native-host-reel/**`) sẽ cập nhật rolling release **`mobile-latest`**.
+Push lên `main` chạm `platforms/mobile/**` hoặc phần `shared/**` dùng cho mobile (trừ `reel`, `native-host-reel`, `pacs`, `firefox-dev`, `media-detector`, `worker`, test và `*.md`) sẽ cập nhật rolling release **`mobile-latest`**. Nếu mọi extension đều không đổi so với `mobile-latest` hiện tại thì workflow bỏ qua việc tạo lại release (hoặc chỉ cập nhật title/notes nếu title cũ khác).
 
-Muốn release có version thì tạo tag:
+Title release tự động ghi version từng app (ví dụ `Browsez Mobile (gesture 1.6.19 · homepage 1.1.15 · session 0.4.16)`) và thân release có mục SHA-256 thu gọn để đối chiếu nhanh.
+
+Muốn release có version (bất biến, không ghi đè tag đã tồn tại) thì tạo tag:
 
 ```bash
-git tag mobile-v1.6.3
-git push origin mobile-v1.6.3
+git tag mobile-v1.6.20
+git push origin mobile-v1.6.20
 ```
 
-Tag `vX.Y.Z` cũng chạy cùng workflow. Tag push không bị lọc theo path.
+Tag `vX.Y.Z` cũng chạy cùng workflow. Tag push không bị lọc theo path và luôn đặt `--latest=false` để `mobile-latest` giữ vị trí `Latest` ở đầu trang Releases.
 
-Có thể chạy tay bằng `workflow_dispatch` với input `tag_name`, `draft`, `prerelease`.
+Có thể chạy tay bằng `workflow_dispatch` với input `tag_name`, `draft`, `prerelease`. Không được đặt `draft: true` hoặc `prerelease: true` cho `mobile-latest` (workflow sẽ chặn sớm để không đụng bản đang live).
 
 Điện thoại mở trang release, tải `.crx` mới, cài đè. Repo private nên phải đăng nhập GitHub trên điện thoại. Cài đè chỉ thành công khi ID không đổi và version cao hơn bản đang cài.
 
-Sau khi phát hành thành công, cập nhật `platforms/mobile/versions.json` bằng version vừa phát hành nếu chưa làm ở bước 1, rồi commit. File này là mốc để lần build sau biết đã đi tới đâu.
+Sau khi phát hành version mới thành công, cập nhật `platforms/mobile/versions.json` theo version đang live trên `mobile-latest` để mốc offline luôn sát thực tế.
 
 ## 3. Firefox
 
