@@ -223,8 +223,9 @@ test('the default favicon uses Google S2 and keeps chrome selectable', (t) => {
     'https://example.com/favicon.ico'
   );
 
-  // ...and the Chromium `_favicon/` endpoint when available.
+  // Even when Chromium exposes `_favicon/`, the unified best-icon pipeline stays default.
   mockGlobal(t, 'chrome', { runtime: { id: 'extension-id' } });
+  assert.equal(getDefaultFaviconSource(), FAVICON_SOURCES.google);
   assert.match(
     getFaviconUrl('https://example.com/path', FAVICON_SOURCES.chrome),
     /^chrome-extension:\/\/extension-id\/_favicon\/\?pageUrl=/
@@ -270,9 +271,9 @@ test('dragging the icon size slider previews live but saves once, on commit', as
   assert.deepEqual(saves, [72], 'one write when the value is committed');
 });
 
-/* ========== (6) FAVICON PREVIEW IS DEBOUNCED ========== */
+/* ========== (6) MODAL NO LONGER PREVIEWS FAVICONS WHILE TYPING ========== */
 
-test('typing a URL with the chrome source picked never sends the hostname to Google/icon.horse', async (t) => {
+test('typing a URL in the link modal never fetches favicon previews', async (t) => {
   mockGlobal(t, 'chrome', { runtime: { id: 'extension-id' } });
   mockGlobal(t, 'document', {
     activeElement: null,
@@ -286,14 +287,7 @@ test('typing a URL with the chrome source picked never sends the hostname to Goo
     return { ok: false, status: 0 };
   });
 
-  let refreshes = 0;
-  const googlePreview = fakeElement();
-  const chromePreview = fakeElement({
-    removeAttribute: () => {
-      refreshes += 1;
-    }
-  });
-  const { dom, inputs } = modalDom({ googlePreview, chromePreview });
+  const { dom } = modalDom();
   const links = [];
   const controller = createModalController({
     dom,
@@ -321,28 +315,14 @@ test('typing a URL with the chrome source picked never sends the hostname to Goo
     url: 'https://example.com/'
   });
   await tick(5);
-  refreshes = 0;
   fetchCalls = 0;
 
   for (const value of ['https://exa', 'https://examp', 'https://example.com/']) {
     dom.inputUrl.value = value;
     await dom.inputUrl.fire('input');
   }
-  await tick(120);
-  assert.equal(refreshes, 0, 'no fetch per keystroke');
-  assert.equal(fetchCalls, 0, 'no preview request before debounce');
-
-  await tick(260);
-  // Audit fix: the preview cycle (which loads BOTH previews) only runs when the user
-  // explicitly picked the Google source. With chrome picked, typing must not send the
-  // hostname to Google/icon.horse at all, and must not flip the picked source.
-  assert.equal(refreshes, 0, 'no preview cycle runs for the chrome source');
-  assert.equal(fetchCalls, 0, 'no Google S2 / icon.horse request after the typing pause');
-  assert.notEqual(
-    googlePreview.src,
-    'https://www.google.com/s2/favicons?domain=example.com&sz=128'
-  );
-  assert.equal(inputs.find((input) => input.checked)?.value, FAVICON_SOURCES.chrome, 'picked source stays chrome');
+  await tick(380);
+  assert.equal(fetchCalls, 0, 'no favicon preview request fires while typing');
 });
 
 /* ========== NEW LINKS DEFAULT TO GOOGLE S2 ========== */
@@ -384,6 +364,13 @@ test('adding a link stores Google S2 as its favicon source', async (t) => {
   assert.equal(added.faviconSource, FAVICON_SOURCES.google);
   assert.equal(added.faviconUrl, 'https://www.google.com/s2/favicons?domain=example.com&sz=128');
   assert.doesNotMatch(added.faviconUrl, /token|secret|page/);
+
+  // Editing a legacy chrome-source link migrates it to the unified pipeline too.
+  added.faviconSource = FAVICON_SOURCES.chrome;
+  controller.openModal('edit-link', added);
+  await dom.modalSave.fire('click');
+  assert.equal(added.faviconSource, FAVICON_SOURCES.google);
+  assert.equal(added.faviconUrl, 'https://www.google.com/s2/favicons?domain=example.com&sz=128');
 });
 
 /* ========== HELPERS ========== */
@@ -415,16 +402,8 @@ function fakeElement(extra = {}) {
   };
 }
 
-function modalDom({ googlePreview, chromePreview } = {}) {
-  const inputs = [
-    fakeElement({ value: FAVICON_SOURCES.google }),
-    fakeElement({ value: FAVICON_SOURCES.chrome })
-  ];
+function modalDom() {
   const dom = {
-    faviconPreviewChrome: chromePreview || fakeElement(),
-    faviconPreviewGoogle: googlePreview || fakeElement(),
-    faviconSourceInputs: inputs,
-    faviconSourceOptions: fakeElement(),
     inputGroup: fakeElement(),
     inputGroupName: fakeElement(),
     inputName: fakeElement(),
@@ -438,5 +417,5 @@ function modalDom({ googlePreview, chromePreview } = {}) {
     modalSave: fakeElement(),
     modalTitle: fakeElement()
   };
-  return { dom, inputs };
+  return { dom };
 }

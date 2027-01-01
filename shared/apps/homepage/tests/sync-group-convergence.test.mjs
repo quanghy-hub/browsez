@@ -33,10 +33,6 @@ function fakeElement(extra = {}) {
 
 function modalDom() {
   return {
-    faviconPreviewChrome: fakeElement(),
-    faviconPreviewGoogle: fakeElement(),
-    faviconSourceInputs: [fakeElement(), fakeElement()],
-    faviconSourceOptions: fakeElement(),
     inputGroup: fakeElement(),
     inputGroupName: fakeElement(),
     inputName: fakeElement(),

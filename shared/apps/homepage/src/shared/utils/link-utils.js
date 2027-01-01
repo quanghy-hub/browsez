@@ -16,14 +16,12 @@ export function normalizeFaviconSource(source) {
 }
 
 /**
- * Default source for newly added links: the browser's own `_favicon/` cache
- * where it exists (Chromium), so typing/opening a link never leaks its
- * hostname to Google S2 by default. Platforms without `_favicon/` (Firefox)
- * use Google S2 (128px), with the site's `/favicon.ico` and `icon.horse` as
- * fallbacks in the controller.
+ * Always default to the unified best-icon pipeline (curated SVG -> Worker
+ * `/favicon` -> Google S2 128px / `icon.horse`, with Chromium `_favicon/`
+ * kept solely as an internal fallback when remote resolution fails).
  */
 export function getDefaultFaviconSource() {
-  return supportsChromeFavicon() ? FAVICON_SOURCES.chrome : FAVICON_SOURCES.google;
+  return FAVICON_SOURCES.google;
 }
 
 /** The site's own icon: the fallback when the browser has no icon cache to read. */

@@ -671,11 +671,6 @@ html.is-android #settings-btn {
   -webkit-tap-highlight-color: transparent;
 }
 
-/* Firefox has no `_favicon/` endpoint, so the Chrome icon source is not offered. */
-html.is-firefox .favicon-source-option-chrome {
-  display: none;
-}
-
 /* Coarse pointers: raise the smaller tap targets towards 44px without
  * changing the compact mouse layout above. */
 @media (pointer: coarse) {

@@ -238,32 +238,40 @@ test('does not refetch a small icon on every render', async (t) => {
   assert.equal(fetchCount, 1);
 });
 
-test('handles Chrome source directly without fetching when no upgraded icon is cached', (t) => {
-  restoreGlobalsAfter(t, ['chrome']);
+test('legacy Chrome-source links automatically resolve through the unified best-icon pipeline', async (t) => {
+  restoreGlobalsAfter(t, ['chrome', 'document', 'fetch', 'FileReader']);
   globalThis.chrome = { runtime: { id: 'extension-id' } };
-  let idleTaskScheduled = false;
+  globalThis.document = { querySelectorAll: () => [] };
+  globalThis.FileReader = class {
+    readAsDataURL() {
+      this.result = 'data:image/png;base64,SEk=';
+      this.onloadend?.();
+    }
+  };
+  const fetched = [];
+  globalThis.fetch = async (url) => {
+    fetched.push(url);
+    return {
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'image/png' }),
+      blob: async () => ({ size: 128 })
+    };
+  };
+
+  const cache = {};
+  let idleTask;
   const controller = createFaviconController({
-    // Cache may be consulted for a previously upgraded icon, but attach must
-    // not write to it (persisting happens only after a blurry-icon upgrade).
-    getFaviconCache: () => ({}),
-    persistFaviconCache: () => {
-      throw new Error('Chrome source attach must not persist cache');
-    },
-    queueIdleTask: () => {
-      idleTaskScheduled = true;
+    getFaviconCache: () => cache,
+    persistFaviconCache: () => {},
+    queueIdleTask: (task) => {
+      idleTask = task;
     }
   });
-  const img = { dataset: {} };
-  let appendedImg = null;
-
+  const img = { dataset: {}, style: {} };
   controller.attach({
-    element: { classList: { add() {} } },
-    iconWrap: {
-      appendChild: (node) => {
-        appendedImg = node;
-      },
-      textContent: ''
-    },
+    element: { classList: { add() {}, remove() {} } },
+    iconWrap: { appendChild() {}, textContent: '' },
     img,
     link: {
       faviconSource: FAVICON_SOURCES.chrome,
@@ -272,12 +280,14 @@ test('handles Chrome source directly without fetching when no upgraded icon is c
     }
   });
 
-  assert.equal(
-    img.src,
-    'chrome-extension://extension-id/_favicon/?pageUrl=https%3A%2F%2Fexample.com%2F&size=192'
-  );
-  assert.equal(appendedImg, img);
-  assert.equal(idleTaskScheduled, false);
+  assert.equal(img.src, undefined);
+  assert.ok(idleTask, 'legacy chrome link schedules unified best-icon fetch');
+  idleTask();
+  await flush();
+
+  assert.equal(fetched[0], 'https://www.google.com/s2/favicons?domain=example.com&sz=128');
+  assert.equal(img.src, 'data:image/png;base64,SEk=');
+  assert.equal(cache['https://example.com'].faviconSource, FAVICON_SOURCES.google);
 });
 
 test('falls back to Chromium _favicon when Google S2 responds without an icon', async (t) => {

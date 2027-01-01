@@ -7,7 +7,6 @@ import {
   getFaviconCandidates,
   isHttpUrl
 } from '../src/shared/utils/link-utils.js';
-import { loadFaviconPreview } from '../src/newtab/favicon-preview-loader.js';
 import { buildExportData } from '../src/newtab/sync-api.js';
 import { normalizeLinks, normalizeSettings } from '../src/newtab/storage.js';
 import { restoreGlobalsAfter } from './test-globals.mjs';
@@ -158,49 +157,4 @@ test('keeps only supported settings fields', () => {
     normalizeSettings({ removedProviderCredential: 'legacy-client-id', iconSize: 52 }),
     { iconSize: 52 }
   );
-});
-
-test('loadFaviconPreview resolves Chrome source directly without messaging', async (t) => {
-  restoreGlobalsAfter(t, ['chrome']);
-  globalThis.chrome = { runtime: { id: 'extension-id' } };
-
-  const pageUrl = 'https://example.com/';
-  const result = await loadFaviconPreview(
-    {
-      pageUrl,
-      source: FAVICON_SOURCES.chrome
-    },
-    {
-      requestDataUrl: () => {
-        throw new Error('Should not request data URL for chrome source');
-      }
-    }
-  );
-
-  assert.equal(
-    result,
-    'chrome-extension://extension-id/_favicon/?pageUrl=https%3A%2F%2Fexample.com%2F&size=192'
-  );
-});
-
-test('loadFaviconPreview for Chrome source without the endpoint uses candidates', async (t) => {
-  restoreGlobalsAfter(t, ['chrome']);
-  delete globalThis.chrome;
-
-  let seenUrls;
-  const result = await loadFaviconPreview(
-    { pageUrl: 'https://example.com/', source: FAVICON_SOURCES.chrome },
-    {
-      requestDataUrl: (urls) => {
-        seenUrls = urls;
-        return Promise.resolve('data:image/png;base64,AA==');
-      }
-    }
-  );
-
-  assert.deepEqual(seenUrls, [
-    'https://example.com/favicon.ico',
-    'https://icon.horse/icon/example.com?fallback=404'
-  ]);
-  assert.equal(result, 'data:image/png;base64,AA==');
 });

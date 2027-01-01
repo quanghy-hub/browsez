@@ -1,18 +1,11 @@
 import { createId } from '../shared/utils/id.js';
 import {
   autoTitle,
-  FAVICON_SOURCES,
   getDefaultFaviconSource,
   getFaviconUrl,
-  isHttpUrl,
-  normalizeFaviconSource
+  isHttpUrl
 } from '../shared/utils/link-utils.js';
 import { createDialogFocus } from './dialog-focus.js';
-import { createFaviconSourcePicker } from './favicon-source-picker.js';
-
-// Typing a URL used to fetch a favicon per keystroke (and, for the Google preview, send
-// every partial host name to Google). Wait until typing pauses.
-const FAVICON_PREVIEW_DEBOUNCE_MS = 300;
 
 /**
  * Keys inside the modal fields. Enter saves; Escape is deliberately not
@@ -59,10 +52,6 @@ export function createModalController({
     inputUrl,
     inputName,
     inputGroup,
-    faviconSourceOptions,
-    faviconSourceInputs,
-    faviconPreviewGoogle,
-    faviconPreviewChrome,
     inputGroupName,
     modalPin,
     modalDelete,
@@ -73,7 +62,6 @@ export function createModalController({
   let editingLinkId = null;
   let editingGroupName = null;
   let modalMode = null;
-  let faviconPreviewTimer = null;
   // Double-submit guard: while a save attempt is in flight (async saveData
   // included), further clicks/Enter repeats are ignored so a retry cannot
   // duplicate a link/group or race a second snapshot/rollback.
@@ -100,61 +88,6 @@ export function createModalController({
     deleteArmTimer = setTimeout(disarmDelete, DELETE_CONFIRM_MS);
   }
 
-  const faviconPicker = createFaviconSourcePicker({
-    inputs: faviconSourceInputs,
-    previews: [
-      { element: faviconPreviewGoogle, source: FAVICON_SOURCES.google },
-      { element: faviconPreviewChrome, source: FAVICON_SOURCES.chrome }
-    ]
-  });
-
-  function stopFaviconPreview() {
-    clearTimeout(faviconPreviewTimer);
-    faviconPreviewTimer = null;
-  }
-
-  function clearFaviconPreviews() {
-    [faviconPreviewGoogle, faviconPreviewChrome].forEach((el) => {
-      try {
-        el?.removeAttribute?.('src');
-      } catch {
-        /* best effort */
-      }
-    });
-  }
-
-  function scheduleFaviconPreview(pageUrl) {
-    if (!isPreviewableHttpUrl(pageUrl)) {
-      stopFaviconPreview();
-      return;
-    }
-    // The picker refresh() loads BOTH previews, including the Google S2 one.
-    // Only run it when the user actually picked the Google source; with the
-    // browser (`_favicon/`) source selected, typing a URL must not send its
-    // hostname to Google/icon.horse at all. Cancel any timer armed while
-    // Google was picked before bailing, or it would fire refresh() anyway
-    // and load icon.horse despite the chrome pick.
-    if (faviconPicker.getSelected() !== FAVICON_SOURCES.google) {
-      stopFaviconPreview();
-      return;
-    }
-    stopFaviconPreview();
-    faviconPreviewTimer = setTimeout(() => {
-      faviconPreviewTimer = null;
-      faviconPicker.refresh(pageUrl);
-    }, FAVICON_PREVIEW_DEBOUNCE_MS);
-  }
-
-  /**
-   * The picker only knows the two explicit sources, so "no radio checked" (a link stored
-   * with the browser default, which has no radio on a platform without `_favicon/`) keeps
-   * the link's own source instead of silently turning into Google.
-   */
-  function getPickedFaviconSource(fallback) {
-    if (!faviconSourceInputs.some((input) => input.checked)) return fallback;
-    return faviconPicker.getSelected();
-  }
-
   /** Resolves a group against the live list, repairing a stale selection instead of hiding it. */
   function resolveSelectedGroup(candidate) {
     const groups = getGroups();
@@ -170,7 +103,6 @@ export function createModalController({
   function openModal(mode, link = null, defaultGroup = null) {
     const groups = getGroups();
     modalMode = mode;
-    stopFaviconPreview();
     disarmDelete();
     inputUrl.setCustomValidity?.('');
     inputGroupName.setCustomValidity?.('');
@@ -224,16 +156,6 @@ export function createModalController({
         inputUrl.value = link.url;
         inputName.value = link.title;
         inputGroup.value = pickSafeGroup(link.parent);
-        faviconPicker.setSelected(link.faviconSource);
-        faviconSourceOptions.classList.remove('hidden');
-        // Avoid leaking chrome-source hostnames to Google S2 just by opening
-        // Edit Link: refresh previews only for an explicit Google source.
-        // Clear stale preview images either way so the previous link's icon
-        // is never shown for this one.
-        clearFaviconPreviews();
-        if (normalizeFaviconSource(link.faviconSource) === FAVICON_SOURCES.google) {
-          faviconPicker.refresh(link.url);
-        }
         editingLinkId = link._id;
         modalDelete.classList.remove('hidden');
       } else {
@@ -241,8 +163,6 @@ export function createModalController({
         inputUrl.value = '';
         inputName.value = '';
         inputGroup.value = resolveSelectedGroup(defaultGroup || getSelectedGroup());
-        faviconPicker.setSelected(getDefaultFaviconSource());
-        faviconSourceOptions.classList.remove('hidden');
         editingLinkId = null;
       }
       inputUrl.focus();
@@ -256,7 +176,6 @@ export function createModalController({
   function closeModal() {
     const wasOpen = isOpen();
     modalOverlay.classList.add('hidden');
-    stopFaviconPreview();
     disarmDelete();
     inputUrl.setCustomValidity?.('');
     inputGroupName.setCustomValidity?.('');
@@ -273,12 +192,6 @@ export function createModalController({
     inputUrl.value = url;
     inputName.value = title || (url ? autoTitle(url) : '');
     inputGroup.value = resolveSelectedGroup(group);
-    if (
-      isPreviewableHttpUrl(url.trim()) &&
-      getPickedFaviconSource(getDefaultFaviconSource()) === FAVICON_SOURCES.google
-    ) {
-      Promise.resolve(faviconPicker.refresh(url.trim())).catch(() => {});
-    }
     inputUrl.focus();
   }
 
@@ -466,16 +379,6 @@ export function createModalController({
     return succeed(result);
   }
 
-  function isPreviewableHttpUrl(value) {
-    if (!value || !isHttpUrl(value)) return false;
-    try {
-      const { hostname } = new URL(value);
-      return hostname === 'localhost' || hostname.includes('.');
-    } catch {
-      return false;
-    }
-  }
-
   function saveGroup() {
     if (saveInFlight) return;
     const groups = getGroups();
@@ -563,9 +466,7 @@ export function createModalController({
       }
       const snapshot = takeSnapshot();
       const previousGroup = link.parent;
-      const faviconSource = getPickedFaviconSource(
-        normalizeFaviconSource(link.faviconSource)
-      );
+      const faviconSource = getDefaultFaviconSource();
       link.url = url;
       link.faviconSource = faviconSource;
       link.faviconUrl = getFaviconUrl(url, faviconSource);
@@ -584,9 +485,8 @@ export function createModalController({
         return Number.isFinite(parsed) ? Math.max(max, parsed) : max;
       }, -1) + 1;
     const newId = createId('links');
-    // Default to Google S2 (128px) with icon.horse fallback for sharp icons,
-    // while honoring an explicit choice made in the picker.
-    const faviconSource = getPickedFaviconSource(getDefaultFaviconSource());
+    // Always use the unified best-icon pipeline (curated SVG -> Worker -> providers -> _favicon fallback).
+    const faviconSource = getDefaultFaviconSource();
     links.push({
       _id: newId,
       order,
@@ -652,27 +552,9 @@ export function createModalController({
   });
   inputUrl.addEventListener('input', () => {
     inputUrl.setCustomValidity('');
-    if (
-      (modalMode === 'edit-link' || modalMode === 'add-link') &&
-      isPreviewableHttpUrl(inputUrl.value.trim()) &&
-      faviconPicker.getSelected() === FAVICON_SOURCES.google
-    ) {
-      scheduleFaviconPreview(inputUrl.value.trim());
-    }
   });
   inputGroupName.addEventListener('input', () => {
     inputGroupName.setCustomValidity?.('');
-  });
-  // Switching the favicon source away from Google cancels an armed preview
-  // (and drops stale preview icons) so a pending timer cannot fire a
-  // Google/icon.horse load after the user picked the browser source.
-  faviconSourceInputs.forEach((input) => {
-    input?.addEventListener?.('change', () => {
-      if (faviconPicker.getSelected() !== FAVICON_SOURCES.google) {
-        stopFaviconPreview();
-        clearFaviconPreviews();
-      }
-    });
   });
 
   return {

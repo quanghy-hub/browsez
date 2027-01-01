@@ -6,7 +6,6 @@ import {
   getFaviconCandidates,
   getFaviconUrl,
   getIconHorseUrl,
-  normalizeFaviconSource,
   supportsChromeFavicon
 } from '../shared/utils/link-utils.js';
 import { fetchFaviconDataUrl, fetchWorkerFaviconDataUrl } from './favicon-fetch.js';
@@ -285,7 +284,7 @@ export function createFaviconController({
           setCacheEntry(key, {
             dataUrl,
             sourceUrl: sourceUrl || '',
-            faviconSource: normalizeFaviconSource(linkSnapshot.faviconSource),
+            faviconSource: FAVICON_SOURCES.google,
             edgeVersion: FAVICON_RESOLVER_VERSION
           });
         }
@@ -319,7 +318,7 @@ export function createFaviconController({
         setCacheEntry(key, {
           dataUrl,
           sourceUrl: sourceUrl || iconHorseUrl,
-          faviconSource: normalizeFaviconSource(linkSnapshot.faviconSource),
+          faviconSource: FAVICON_SOURCES.google,
           lowResCheckedAt: Date.now()
         });
         updateVisibleImages(key, dataUrl, target);
@@ -345,13 +344,9 @@ export function createFaviconController({
       faviconUrl: link.faviconUrl
     };
     const key = getFaviconCacheKey(linkSnapshot.url);
-    const hasCurated = Boolean(getCuratedIconUrl(linkSnapshot.url));
-    // Curated domains always resolve through the unified v3 SVG/Worker path
-    // even if a link still carries a legacy `chrome` source, so they never
-    // flash `_favicon/` on open and are cached persistently.
-    const faviconSource = hasCurated
-      ? FAVICON_SOURCES.google
-      : normalizeFaviconSource(linkSnapshot.faviconSource);
+    // Always resolve through the unified best-icon pipeline even for links
+    // saved or synced earlier with legacy `chrome` source.
+    const faviconSource = FAVICON_SOURCES.google;
     const pendingKey = `${key}::${faviconSource}`;
     // The candidate list follows the link's source: a link that does not use Google must
     // not be fetched from Google (only the site's own icon is tried).
@@ -452,9 +447,9 @@ export function createFaviconController({
       faviconUrl: link?.faviconUrl
     };
     const hasCurated = Boolean(getCuratedIconUrl(linkSnapshot.url));
-    const faviconSource = hasCurated
-      ? FAVICON_SOURCES.google
-      : normalizeFaviconSource(linkSnapshot.faviconSource);
+    // Always resolve through the unified best-icon pipeline; Chromium `_favicon/`
+    // is kept strictly as a temporary fallback on miss/offline.
+    const faviconSource = FAVICON_SOURCES.google;
     const key = getFaviconCacheKey(linkSnapshot.url);
     const tileIndex = Number.isInteger(index) ? index : attachCount++;
 
@@ -491,35 +486,6 @@ export function createFaviconController({
     };
 
     if (img.dataset && key) img.dataset.faviconKey = key;
-
-    if (faviconSource === FAVICON_SOURCES.chrome && supportsChromeFavicon()) {
-      // Reuse a previously upgraded (persisted) icon instead of re-fetching
-      // the blurry `_favicon/` image and re-upgrading on every new tab.
-      const cached = key ? getCacheEntry(linkSnapshot.url) : null;
-      const cachedUpgraded =
-        cached?.dataUrl?.startsWith?.('data:') && !isChromeFaviconUrl(cached.sourceUrl)
-          ? cached.dataUrl
-          : '';
-      img.src = cachedUpgraded || getFaviconUrl(linkSnapshot.url, FAVICON_SOURCES.chrome);
-      // Keep direct Chrome source render immediate, but upgrade visibly
-      // blurry (< 48px) non-curated legacy icons once loaded.
-      img.onload = () => {
-        if (img.dataset?.chromeUpgradeTried) return;
-        if (!img.naturalWidth || !img.naturalHeight) return;
-        const minSize = Math.min(img.naturalWidth, img.naturalHeight);
-        if (minSize >= 48) return;
-        if (img.dataset) img.dataset.chromeUpgradeTried = '1';
-        tryUpgradeBlurryChromeIcon(
-          { element, iconWrap, img },
-          linkSnapshot,
-          key,
-          minSize,
-          { persist: true }
-        );
-      };
-      iconWrap.appendChild(img);
-      return;
-    }
     img.onload = () => {
       // A local `_favicon/` fallback icon < 48px gets one non-looping upgrade
       // attempt (never stamping lowResCheckedAt onto chromeFallback entries).
