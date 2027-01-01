@@ -13,13 +13,15 @@ export function createHomeRenderer({
   onAddCurrent,
   onAddGroup,
   persistFaviconCache,
-  queueIdleTask
+  queueIdleTask,
+  waitForSyncConfig
 }) {
   const faviconController = createFaviconController({
     getFaviconCache,
     getSyncConfig,
     persistFaviconCache,
-    queueIdleTask
+    queueIdleTask,
+    waitForSyncConfig
   });
 
   function applySettings() {

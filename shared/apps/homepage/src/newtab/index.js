@@ -29,6 +29,7 @@ import { createUndoBar } from './undo-bar.js';
   let settingsController;
   let syncController;
   let modalController;
+  let credentialsReady = Promise.resolve();
   const IS_TOUCH_DEVICE =
     window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
 
@@ -80,7 +81,8 @@ import { createUndoBar } from './undo-bar.js';
     onAddCurrent: () => addCurrentPage(),
     onAddGroup: () => openAddGroupModal(),
     persistFaviconCache: (key) => store.persistFaviconCache(key),
-    queueIdleTask
+    queueIdleTask,
+    waitForSyncConfig: () => credentialsReady
   });
 
   function applySettings() {
@@ -555,18 +557,23 @@ import { createUndoBar } from './undo-bar.js';
   });
   setEditMode(false);
   const dataPromise = store.loadData();
-  // First paint waits only for the links themselves: the favicon cache and the
-  // saved sync settings load in parallel and must not hold back render() or
-  // the app-loading removal behind seven storage reads. A data failure still
-  // blocks the first render via showStartupError.
+  // First paint waits for links and the local favicon cache (two local reads)
+  // so cached icons paint on frame 0 without re-fetching every link; the five
+  // sync storage reads still load in parallel and do not delay first paint.
+  const faviconPromise = dataPromise.then(() =>
+    store.loadFaviconCache().catch((err) => {
+      console.error('Homepage favicon cache load failed', err);
+    })
+  );
+  credentialsReady = syncController.loadSavedCredentials();
   const syncLoadsPromise = Promise.allSettled([
     syncController.loadSavedRevision(),
     syncController.loadSavedReady(),
     syncController.loadSavedPending(),
-    syncController.loadSavedCredentials(),
+    credentialsReady,
     syncController.loadSavedStatuses()
   ]);
-  dataPromise
+  faviconPromise
     .then(() => {
       render();
     })
@@ -576,10 +583,6 @@ import { createUndoBar } from './undo-bar.js';
         document.body.classList.remove('app-loading');
       });
     });
-  // Favicon entries are looked up per link, so links load first.
-  dataPromise
-    .then(() => store.loadFaviconCache())
-    .catch((err) => console.error('Homepage favicon cache load failed', err));
   syncLoadsPromise
     .then(([savedRevisionResult, ...syncResults]) => {
       syncResults

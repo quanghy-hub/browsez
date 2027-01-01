@@ -71,6 +71,17 @@ function isPrivateOrReservedIpv4(parts) {
  * Residual limit: a public hostname *resolving* to a private IP cannot be
  * detected client-side either — that check needs the Worker resolver.
  */
+export function isPublicHttpUrl(url) {
+  if (typeof url !== 'string' || !url) return false;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    return isAllowedFaviconUrl(url);
+  } catch {
+    return false;
+  }
+}
+
 function isAllowedFaviconUrl(url) {
   if (typeof url !== 'string' || !url) return false;
   if (url.startsWith('data:image/')) return true;

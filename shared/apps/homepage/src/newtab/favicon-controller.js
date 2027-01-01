@@ -6,9 +6,10 @@ import {
   getFaviconCandidates,
   getFaviconUrl,
   getIconHorseUrl,
+  isHttpUrl,
   supportsChromeFavicon
 } from '../shared/utils/link-utils.js';
-import { fetchFaviconDataUrl, fetchWorkerFaviconDataUrl } from './favicon-fetch.js';
+import { fetchFaviconDataUrl, fetchWorkerFaviconDataUrl, isPublicHttpUrl } from './favicon-fetch.js';
 
 export const FAVICON_CACHE_TTL = 1000 * 60 * 60 * 24 * 14;
 // A letter fallback caused by a failed load (possibly just offline) is retried
@@ -26,7 +27,8 @@ export function createFaviconController({
   getFaviconCache,
   persistFaviconCache,
   queueIdleTask,
-  getSyncConfig = () => null
+  getSyncConfig = () => null,
+  waitForSyncConfig = null
 }) {
   const pendingByKey = new Map();
   let attachCount = 0;
@@ -243,26 +245,35 @@ export function createFaviconController({
           return fetchFaviconDataUrl(rest, { force });
         });
     }
-    const syncConfig = (() => {
-      try {
-        return getSyncConfig?.() || null;
-      } catch {
-        return null;
-      }
-    })();
-    if (syncConfig?.workerUrl && syncConfig?.apiCode) {
-      return fetchWorkerFaviconDataUrl(syncConfig.workerUrl, syncConfig.apiCode, pageUrl, {
-        force
-      }).catch((err) => {
+    const resolveRemote = () => {
+      const syncConfig = (() => {
         try {
-          console.debug?.('[favicon-controller] worker resolver fallback', err?.message || err);
+          return getSyncConfig?.() || null;
         } catch {
-          // ignore logging failures
+          return null;
         }
-        return fetchFaviconDataUrl(urls, { force });
-      });
+      })();
+      if (syncConfig?.workerUrl && syncConfig?.apiCode) {
+        return fetchWorkerFaviconDataUrl(syncConfig.workerUrl, syncConfig.apiCode, pageUrl, {
+          force
+        }).catch((err) => {
+          try {
+            console.debug?.('[favicon-controller] worker resolver fallback', err?.message || err);
+          } catch {
+            // ignore logging failures
+          }
+          return fetchFaviconDataUrl(urls, { force });
+        });
+      }
+      return fetchFaviconDataUrl(urls, { force });
+    };
+    if (typeof waitForSyncConfig === 'function') {
+      return Promise.resolve()
+        .then(() => waitForSyncConfig())
+        .catch(() => {})
+        .then(resolveRemote);
     }
-    return fetchFaviconDataUrl(urls, { force });
+    return resolveRemote();
   }
 
   function tryUpgradeBlurryChromeIcon(target, linkSnapshot, key, currentMinSize, { persist }) {
@@ -392,12 +403,13 @@ export function createFaviconController({
           return;
         }
         // When Google S2 answered without a real icon (404, placeholder globe, non-image),
-        // fall back to Chromium's local `_favicon/` endpoint instead of retrying Google.
+        // fall back to Chromium's local `_favicon/` endpoint for the short retry TTL (30m)
+        // so placeholder globes do not refetch on every new tab.
         if (
           faviconSource === FAVICON_SOURCES.google &&
           supportsChromeFavicon() &&
           !err?.networkError &&
-          showChromeFallback(target, linkSnapshot, key, { persist: !err?.transientError })
+          showChromeFallback(target, linkSnapshot, key, { persist: true })
         ) {
           return;
         }
@@ -448,8 +460,9 @@ export function createFaviconController({
     };
     const hasCurated = Boolean(getCuratedIconUrl(linkSnapshot.url));
     // Always resolve through the unified best-icon pipeline; Chromium `_favicon/`
-    // is kept strictly as a temporary fallback on miss/offline.
+    // is kept strictly as a temporary fallback on miss/offline (and direct for local hosts).
     const faviconSource = FAVICON_SOURCES.google;
+    const isLocalTarget = isHttpUrl(linkSnapshot.url) && !isPublicHttpUrl(linkSnapshot.url);
     const key = getFaviconCacheKey(linkSnapshot.url);
     const tileIndex = Number.isInteger(index) ? index : attachCount++;
 
@@ -481,16 +494,36 @@ export function createFaviconController({
         }
       }
       // A failed image load may just mean "offline": remember it only briefly.
-      if (key) rememberFallback(key, { transient: true });
+      if (!isLocalTarget && key) rememberFallback(key, { transient: true });
       showFallback(element, iconWrap, img, linkSnapshot.title);
     };
 
     if (img.dataset && key) img.dataset.faviconKey = key;
+    if (isLocalTarget) {
+      // Remote services can never resolve localhost/LAN icons: read Chromium's
+      // local `_favicon/` cache directly (or show the letter tile) with zero fetches.
+      if (supportsChromeFavicon()) {
+        const chromeUrl = getFaviconUrl(linkSnapshot.url, FAVICON_SOURCES.chrome);
+        if (chromeUrl) {
+          if (img.dataset) {
+            img.dataset.chromeFallbackTried = '1';
+            img.dataset.chromeUpgradeTried = '1';
+          }
+          img.src = chromeUrl;
+          iconWrap.appendChild(img);
+          return;
+        }
+      }
+      showFallback(element, iconWrap, img, linkSnapshot.title);
+      return;
+    }
     img.onload = () => {
       // A local `_favicon/` fallback icon < 48px gets one non-looping upgrade
       // attempt (never stamping lowResCheckedAt onto chromeFallback entries).
       if (isChromeFaviconUrl(img.src)) {
-        if (img.dataset?.chromeUpgradeTried) return;
+        if (img.dataset?.chromeUpgradeTried || isOffline()) return;
+        const current = getCacheEntry(linkSnapshot.url);
+        if (current?.chromeFallback) return;
         if (!img.naturalWidth || !img.naturalHeight) return;
         const minSize = Math.min(img.naturalWidth, img.naturalHeight);
         if (minSize >= 48) return;

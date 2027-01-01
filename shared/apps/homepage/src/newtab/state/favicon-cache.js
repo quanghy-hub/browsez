@@ -1,5 +1,6 @@
 import { STORAGE_KEYS } from '../../shared/constants/storage-keys.js';
 import { getFaviconCacheKey } from '../../shared/utils/link-utils.js';
+import { FAVICON_MAX_BYTES } from '../favicon-fetch.js';
 
 // Favicon entries are stored one key per icon and written in small batches so
 // a new icon never rewrites (or broadcasts to every open tab) the whole cache.
@@ -10,7 +11,8 @@ function faviconStorageKey(key) {
   return STORAGE_KEYS.faviconEntryPrefix + key;
 }
 
-export const FAVICON_DATA_URL_MAX_LENGTH = 512 * 1024;
+// Base64 expands FAVICON_MAX_BYTES by 4/3; add headroom for the data:image MIME prefix.
+export const FAVICON_DATA_URL_MAX_LENGTH = Math.ceil((FAVICON_MAX_BYTES * 4) / 3) + 128;
 const ALLOWED_FAVICON_MIME_TYPES = new Set([
   'png',
   'jpeg',

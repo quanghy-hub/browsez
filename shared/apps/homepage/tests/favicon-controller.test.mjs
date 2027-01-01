@@ -574,3 +574,176 @@ test('a new Google link refreshes a low-res icon cached from local _favicon', as
   assert.equal(cache[cacheKey].sourceUrl, googleUrl);
   assert.equal(cache[cacheKey].faviconSource, FAVICON_SOURCES.google);
 });
+
+test('local/LAN URLs use Chromium _favicon directly without remote fetches or upgrade loops', (t) => {
+  restoreGlobalsAfter(t, ['chrome', 'document', 'fetch']);
+  let fetchCalls = 0;
+  let idleCalls = 0;
+  globalThis.chrome = { runtime: { id: 'extension-id' } };
+  globalThis.document = { querySelectorAll: () => [] };
+  globalThis.fetch = async () => {
+    fetchCalls += 1;
+    return { ok: false, status: 404 };
+  };
+
+  const controller = createFaviconController({
+    getFaviconCache: () => ({}),
+    persistFaviconCache: () => {},
+    queueIdleTask: () => {
+      idleCalls += 1;
+    }
+  });
+  for (const url of ['http://localhost:8317/', 'http://127.0.0.1:3000/', 'http://tool.local/']) {
+    const img = { dataset: {}, style: {} };
+    controller.attach({
+      element: { classList: { add() {}, remove() {} } },
+      iconWrap: { appendChild() {}, textContent: '' },
+      img,
+      link: { title: 'CLI', url }
+    });
+    assert.equal(
+      img.src,
+      `chrome-extension://extension-id/_favicon/?pageUrl=${encodeURIComponent(url)}&size=192`
+    );
+    assert.equal(img.dataset.chromeUpgradeTried, '1');
+  }
+  assert.equal(fetchCalls, 0);
+  assert.equal(idleCalls, 0);
+
+  // Without Chromium `_favicon/`, local URLs show the letter tile with zero fetches.
+  delete globalThis.chrome;
+  const img = { dataset: {}, style: {} };
+  const iconWrap = { appendChild() {}, textContent: '' };
+  controller.attach({
+    element: { classList: { add() {}, remove() {} } },
+    iconWrap,
+    img,
+    link: { title: 'CLI', url: 'http://localhost:8317/' }
+  });
+  assert.equal(iconWrap.textContent, 'C');
+  assert.equal(fetchCalls, 0);
+  assert.equal(idleCalls, 0);
+});
+
+test('persists chromeFallback for the short retry TTL on a Google S2 placeholder globe response', async (t) => {
+  restoreGlobalsAfter(t, ['chrome', 'document', 'fetch', 'FileReader']);
+  const globe =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAAsSAAALEgHS3X78AAACiElEQVQ4EaVTzU8TURCf2tJuS7tQtlRb6UKBIkQwkRRSEzkQgyEc6lkOKgcOph78Y+CgjXjDs2i44FXY9AMTlQRUELZapVlouy3d7kKtb0Zr0MSLTvL2zb75eL838xtTvV6H/xELBptMJojeXLCXyobnyog4YhzXYvmCFi6qVSfaeRdXdrfaU1areV5KykmX06rcvzumjY/1ggkR3Jh+bNf1mr8v1D5bLuvR3qDgFbvbBJYIrE1mCIoCrKxsHuzK+Rzvsi29+6DEbTZz9unijEYI8ObBgXOzlcrx9OAlXyDYKUCzwwrDQx1wVDGg089Dt+gR3mxmhcUnaWeoxwMbm/vzDFzmDEKMMNhquRqduT1KwXiGt0vre6iSeAUHNDE0d26NBtAXY9BACQyjFusKuL2Ry+IPb/Y9ZglwuVscdHaknUChqLF/O4jn3V5dP4mhgRJgwSYm+gV0Oi3XrvYB30yvhGa7BS70eGFHPoTJyQHhMK+F0ZesRVVznvXw5Ixv7/C10moEo6OZXbWvlFAF9FVZDOqEABUMRIkMd8GnLwVWg9/RkJF9sA4oDfYQAuzzjqzwvnaRUFxn/X2ZlmGLXAE7AL52B4xHgqAUqrC1nSNuoJkQtLkdqReszz/9aRvq90NOKdOS1nch8TpL555WDp49f3uAMXhACRjD5j4ykuCtf5PP7Fm1b0DIsl/VHGezzP1KwOiZQobFF9YyjSRYQETRENSlVzI8iK9mWlzckpSSCQHVALmN9Az1euDho9Xo8vKGd2rqooA8yBcrwHgCqYR0kMkWci08t/R+W4ljDCanWTg9TJGwGNaNk3vYZ7VUdeKsYJGFNkfSzjXNrSX20s4/h6kB81/271ghG17l+rPTAAAAAElFTkSuQmCC';
+  globalThis.chrome = { runtime: { id: 'extension-id' } };
+  globalThis.document = { querySelectorAll: () => [] };
+  globalThis.FileReader = class {
+    readAsDataURL() {
+      this.result = globe;
+      this.onloadend?.();
+    }
+  };
+  let fetchCalls = 0;
+  globalThis.fetch = async (url) => {
+    fetchCalls += 1;
+    if (url.includes('www.google.com/s2/favicons')) {
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'image/png' }),
+        blob: async () => ({ size: 128 })
+      };
+    }
+    return { ok: false, status: 404 };
+  };
+
+  const cache = {};
+  let idleTask;
+  const controller = createFaviconController({
+    getFaviconCache: () => cache,
+    persistFaviconCache: () => {},
+    queueIdleTask: (task) => {
+      idleTask = task;
+    }
+  });
+  const img = { dataset: {}, isConnected: false, style: {} };
+  controller.attach({
+    element: { classList: { add() {}, remove() {} } },
+    iconWrap: { appendChild() {}, textContent: '' },
+    img,
+    link: { title: 'NoIcon', url: 'https://noicon.example.com/' }
+  });
+  idleTask();
+  await flush();
+
+  assert.equal(cache['https://noicon.example.com'].chromeFallback, true);
+  assert.equal(cache['https://noicon.example.com'].ttl, FAVICON_RETRY_TTL);
+
+  // Opening a new tab within the retry TTL reuses `_favicon/` without re-fetching,
+  // even if the `_favicon/` image itself is smaller than 48px.
+  fetchCalls = 0;
+  idleTask = null;
+  const img2 = { dataset: {}, isConnected: false, style: {} };
+  controller.attach({
+    element: { classList: { add() {}, remove() {} } },
+    iconWrap: { appendChild() {}, textContent: '' },
+    img: img2,
+    link: { title: 'NoIcon', url: 'https://noicon.example.com/' }
+  });
+  assert.equal(idleTask, null);
+  img2.naturalWidth = 16;
+  img2.naturalHeight = 16;
+  img2.onload();
+  await flush();
+  assert.equal(fetchCalls, 0);
+  assert.equal(cache['https://noicon.example.com'].lowResCheckedAt, undefined);
+});
+
+test('cache miss waits for sync credentials so cold-start fetches still use Worker /favicon', async (t) => {
+  restoreGlobalsAfter(t, ['document', 'fetch', 'FileReader']);
+  globalThis.document = { querySelectorAll: () => [] };
+  globalThis.FileReader = class {
+    readAsDataURL() {
+      this.result = 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=';
+      this.onloadend?.();
+    }
+  };
+  let creds = null;
+  let resolveCreds;
+  const waitForSyncConfig = () =>
+    new Promise((resolve) => {
+      resolveCreds = () => {
+        creds = { workerUrl: 'https://sync.example.com', apiCode: 'secret' };
+        resolve();
+      };
+    });
+  const seen = [];
+  globalThis.fetch = async (url) => {
+    seen.push(url);
+    return {
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'image/svg+xml', 'x-favicon-source': 'direct' }),
+      blob: async () => ({ size: 32 })
+    };
+  };
+
+  const cache = {};
+  let idleTask;
+  const controller = createFaviconController({
+    getFaviconCache: () => cache,
+    persistFaviconCache: () => {},
+    queueIdleTask: (task) => {
+      idleTask = task;
+    },
+    getSyncConfig: () => creds,
+    waitForSyncConfig
+  });
+  controller.attach({
+    element: { classList: { add() {}, remove() {} } },
+    iconWrap: { appendChild() {}, textContent: '' },
+    img: { dataset: {}, isConnected: false, style: {} },
+    link: { title: 'App', url: 'https://app.example.com/' }
+  });
+  idleTask();
+  await flush();
+  assert.equal(seen.length, 0, 'waits until sync credentials load');
+
+  resolveCreds();
+  await flush();
+  assert.deepEqual(seen, ['https://sync.example.com/favicon?domain=app.example.com']);
+});

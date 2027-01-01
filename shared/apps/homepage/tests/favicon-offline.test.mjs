@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import {
@@ -6,7 +7,8 @@ import {
   FAVICON_CACHE_TTL,
   FAVICON_RETRY_TTL
 } from '../src/newtab/favicon-controller.js';
-import { fetchFaviconDataUrl } from '../src/newtab/favicon-fetch.js';
+import { fetchFaviconDataUrl, FAVICON_MAX_BYTES } from '../src/newtab/favicon-fetch.js';
+import { FAVICON_DATA_URL_MAX_LENGTH, isRemoteFaviconEntry } from '../src/newtab/state/favicon-cache.js';
 import { StateStore } from '../src/newtab/state.js';
 import { mockChromeStorage, mockGlobal, tick } from './test-globals.mjs';
 
@@ -142,4 +144,25 @@ test('favicon cache uses one storage key per icon and migrates only remote icons
   assert.equal(setCalls.length, 1);
   assert.deepEqual(Object.keys(setCalls[0]), ['favicon:https://b.app']);
   await tick(5);
+});
+
+test('startup waits for local favicon cache before the first render()', () => {
+  const src = readFileSync(new URL('../src/newtab/index.js', import.meta.url), 'utf8');
+  const cacheLoad = src.indexOf('const faviconPromise = dataPromise.then(() =>');
+  assert.ok(cacheLoad >= 0, 'startup chains loadFaviconCache() onto dataPromise');
+  assert.match(src, /const faviconPromise = dataPromise\.then\(\(\) =>\s*store\.loadFaviconCache\(\)/);
+  assert.match(src, /faviconPromise\s*\.then\(\(\) => \{\s*render\(\);/);
+});
+
+test('FAVICON_DATA_URL_MAX_LENGTH accepts base64-encoded FAVICON_MAX_BYTES icons', () => {
+  const prefix = 'data:image/vnd.microsoft.icon;base64,';
+  const maxEncodedLen = prefix.length + Math.ceil((FAVICON_MAX_BYTES * 4) / 3);
+  assert.ok(FAVICON_DATA_URL_MAX_LENGTH >= maxEncodedLen);
+  assert.equal(
+    isRemoteFaviconEntry({
+      dataUrl: `${prefix}${'A'.repeat(Math.ceil((FAVICON_MAX_BYTES * 4) / 3))}`,
+      sourceUrl: 'https://example.com/favicon.ico'
+    }),
+    true
+  );
 });
